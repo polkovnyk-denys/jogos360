@@ -16,7 +16,7 @@ final class GoodmanConfig
 
     public static function value(string $name): string
     {
-        return trim((string) config('goodman.'.strtolower(substr($name, 8))));
+        return trim((string) config('goodman.'.strtolower($name)));
     }
 
     public static function https(string $url): bool
@@ -46,7 +46,7 @@ final class GoodmanConfig
     {
         $secret = (string) config('goodman.webhook_secret');
         if (! preg_match('/^[A-Za-z0-9_-]{16,256}$/D', $secret)) {
-            throw new RuntimeException('Настройте GOODMAN_WEBHOOK_SECRET.');
+            throw new RuntimeException('Настройте WEBHOOK_SECRET.');
         }
 
         return $secret;

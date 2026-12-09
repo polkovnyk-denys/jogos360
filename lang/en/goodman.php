@@ -11,7 +11,7 @@ return [
     'notifications' => '🔔 Notifications',
     'language' => '🌐 Language',
     'support_inbox' => '📥 Inbox',
-    'home_intro' => "Goodman courses\n\nChoose a course or continue learning.",
+    'home_intro' => "Jogos courses\n\nChoose a course or continue learning.",
     'back' => '← Back',
     'next' => 'Next →',
     'free_suffix' => ' · free',

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>@yield('title', 'Goodman')</title>
+    <title>@yield('title', 'Jogos')</title>
     <style>
         :root {
             color-scheme: light;

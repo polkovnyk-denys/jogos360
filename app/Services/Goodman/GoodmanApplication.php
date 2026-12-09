@@ -25,7 +25,7 @@ final class GoodmanApplication
         $this->token = (string) config('goodman.bot_token');
         $adminIds = trim((string) config('goodman.admins'));
         if ($adminIds !== '' && ! preg_match('/^[1-9][0-9]{0,17}(?:\s*,\s*[1-9][0-9]{0,17})*$/D', $adminIds)) {
-            throw new RuntimeException('Настройте GOODMAN_ADMIN_IDS.');
+            throw new RuntimeException('Настройте ADMIN_IDS.');
         }
         $this->admins = $adminIds === '' ? [] : array_map('intval', explode(',', $adminIds));
         $this->timezone = new DateTimeZone((string) config('goodman.timezone'));
@@ -34,7 +34,7 @@ final class GoodmanApplication
     public function telegram(): TelegramApi
     {
         if (! preg_match('/^[0-9]+:[A-Za-z0-9_-]+$/D', $this->token)) {
-            throw new RuntimeException('Настройте GOODMAN_BOT_TOKEN.');
+            throw new RuntimeException('Настройте BOT_TOKEN.');
         }
 
         return new TelegramApi($this->token);

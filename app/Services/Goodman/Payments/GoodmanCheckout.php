@@ -159,7 +159,7 @@ final class GoodmanCheckout
         }
         $plain = sodium_crypto_secretbox_open(substr($packed, $size), substr($packed, 0, $size), hex2bin($this->key));
         if ($plain === false) {
-            throw new RuntimeException('GOODMAN_PROJECT_KEY не подходит для настроек внешней оплаты.');
+            throw new RuntimeException('PROJECT_KEY не подходит для настроек внешней оплаты.');
         }
 
         return json_decode($plain, true, flags: JSON_THROW_ON_ERROR) + ['sealed' => $sealed];

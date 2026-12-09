@@ -19,7 +19,7 @@ final class PaddleGateway extends Gateway
         $reply = $request('https://api.paddle.com/transactions', $headers, self::json([
             'currency_code' => $currency, 'collection_mode' => 'automatic', 'custom_data' => $metadata,
             'items' => [['quantity' => 1, 'price' => [
-                'product_id' => $product, 'description' => 'Goodman course order '.$ref, 'billing_cycle' => null,
+                'product_id' => $product, 'description' => 'Jogos course order '.$ref, 'billing_cycle' => null,
                 'tax_mode' => 'external', 'unit_price' => ['amount' => (string) $cents, 'currency_code' => $currency],
                 'quantity' => ['minimum' => 1, 'maximum' => 1],
             ]]],

@@ -11,7 +11,7 @@ return [
     'notifications' => '🔔 Notificaciones',
     'language' => '🌐 Idioma',
     'support_inbox' => '📥 Bandeja',
-    'home_intro' => "Cursos de Goodman\n\nElige un curso o sigue aprendiendo.",
+    'home_intro' => "Cursos de Jogos\n\nElige un curso o sigue aprendiendo.",
     'back' => '← Atrás',
     'next' => 'Siguiente →',
     'free_suffix' => ' · gratis',

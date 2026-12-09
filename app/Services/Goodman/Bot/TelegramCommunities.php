@@ -35,7 +35,7 @@ trait TelegramCommunities
     {
         $invite = $this->row('SELECT invite FROM {{read:managed_chats}} WHERE chat_id = ?', [$chat])['invite'] ?? '';
         if ($invite === '') {
-            $link = ($this->api)('createChatInviteLink', ['chat_id' => $chat, 'name' => 'Goodman', 'creates_join_request' => true]);
+            $link = ($this->api)('createChatInviteLink', ['chat_id' => $chat, 'name' => 'Jogos', 'creates_join_request' => true]);
             $invite = $link['invite_link'];
             $this->query('INSERT INTO goodman_managed_chats (store_id, chat_id, invite) VALUES ({{store}}, ?, ?)', [$chat, $invite]);
         }

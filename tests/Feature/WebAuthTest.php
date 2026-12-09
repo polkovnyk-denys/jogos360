@@ -22,6 +22,8 @@ final class WebAuthTest extends TestCase
 
         $this->get('/')
             ->assertOk()
+            ->assertSee('Вход · Jogos')
+            ->assertSee('Jogos')
             ->assertSee('Вход в кабинет')
             ->assertSee('autocomplete="username"', false)
             ->assertSee('autocomplete="current-password"', false);
@@ -43,6 +45,7 @@ final class WebAuthTest extends TestCase
 
         $this->get('/')
             ->assertOk()
+            ->assertSee('Кабинет · Jogos')
             ->assertSee('Вы вошли в систему')
             ->assertSee('denis@example.com')
             ->assertSee('Выйти');
@@ -72,6 +75,7 @@ final class WebAuthTest extends TestCase
     {
         $this->get('/non-existent-route-check')
             ->assertNotFound()
+            ->assertSee('404 — Страница не найдена · Jogos')
             ->assertSee('Страница не найдена')
             ->assertSee('На главную');
     }

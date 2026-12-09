@@ -1,10 +1,10 @@
 @extends('goodman.layout')
 
-@section('title', $user ? 'Кабинет · Goodman' : 'Вход · Goodman')
+@section('title', $user ? 'Кабинет · Jogos' : 'Вход · Jogos')
 
 @section('content')
     @if ($user)
-        <span class="brand">Goodman</span>
+        <span class="brand">Jogos</span>
         <h1 id="account-heading">Вы вошли в систему</h1>
         <p class="lead">Активная сессия подтверждена для зарегистрированного аккаунта.</p>
 
@@ -26,7 +26,7 @@
             <a href="{{ url('/up') }}">Статус сервера</a>
         </div>
     @else
-        <span class="brand">Goodman</span>
+        <span class="brand">Jogos</span>
         <h1 id="login-heading">Вход в кабинет</h1>
         <p class="lead">Доступ открыт только для зарегистрированных пользователей.</p>
 

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ $title }} · Goodman</title>
+    <title>{{ $title }} · Jogos</title>
     <style>
         :root { color-scheme: light; color: #17272a; background: #f2f6f4; font: 100%/1.55 system-ui, sans-serif; }
         * { box-sizing: border-box; }

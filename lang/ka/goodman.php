@@ -11,7 +11,7 @@ return [
     'notifications' => '🔔 შეტყობინებები',
     'language' => '🌐 ენა',
     'support_inbox' => '📥 შემოსული',
-    'home_intro' => "Goodman-ის კურსები\n\nაირჩიეთ კურსი ან გააგრძელეთ სწავლა.",
+    'home_intro' => "Jogos-ის კურსები\n\nაირჩიეთ კურსი ან გააგრძელეთ სწავლა.",
     'back' => '← უკან',
     'next' => 'შემდეგი →',
     'free_suffix' => ' · უფასო',

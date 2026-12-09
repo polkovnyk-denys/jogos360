@@ -32,7 +32,7 @@ trait ManagesProjects
             substr($packed, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), $nonce, hex2bin($this->key),
         );
         if ($token === false) {
-            throw new RuntimeException('Ключ GOODMAN_PROJECT_KEY не подходит для подключённого бота.');
+            throw new RuntimeException('Ключ PROJECT_KEY не подходит для подключённого бота.');
         }
 
         return new TelegramApi($token);

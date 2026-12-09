@@ -35,7 +35,8 @@ trait CourseAdministration
         }
 
         match ($action) {
-            'admin' => $this->adminList($user, min($id, 1_000_000)),
+            'admin' => $this->adminList($user),
+            'products' => $this->productsList($user, min($id, 1_000_000)),
             'new_course' => $this->beginCourse($user, null),
             'admin_course' => $this->adminCourse($user, $id),
             'edit_course' => $this->beginCourse($user, $this->getCourse($id) ?? []),
@@ -116,24 +117,19 @@ trait CourseAdministration
         };
     }
 
-    private function adminList(int $user, int $page): void
+    private function adminList(int $user): void
     {
         $this->saveSession($user, null);
-        $limit = GoodmanConfig::PAGE + 1;
-        $courses = $this->query('SELECT * FROM {{read:courses}} ORDER BY id DESC LIMIT ? OFFSET ?', [$limit, $page * GoodmanConfig::PAGE])->fetchAll();
-        $buttons = [[$this->button($this->adminUi($user, 'btn_create_course'), 'new_course')],
+        $buttons = [[$this->button($this->adminUi($user, 'btn_products'), 'products:0')],
             [$this->button($this->adminUi($user, 'btn_chatbot'), 'cb_menu'), $this->button($this->adminUi($user, 'btn_payment_systems'), 'ext_cfg')],
             [$this->button($this->adminUi($user, 'btn_automation'), 'automation:0.0'), $this->button($this->adminUi($user, 'btn_support_team'), 'support_team:0')]];
         if ($this->control === null) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_support_inbox'), 'support_inbox:0')];
         }
-        foreach (array_slice($courses, 0, GoodmanConfig::PAGE) as $course) {
-            $prefix = $course['published'] ? '● ' : '○ ';
-            $buttons[] = [$this->button($prefix.$course['title'], "admin_course:{$course['id']}")];
-        }
         if ($this->project !== null) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_project_settings'), 'project_settings')];
         }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_home'), 'menu')];
         $cabinet = $this->adminUi($user, 'admin_cabinet_title');
         $text = $cabinet;
         $entities = null;
@@ -150,9 +146,28 @@ trait CourseAdministration
             $entity = TelegramApi::boldLineEntity($text, $cabinetTitle);
             $entities = $entity !== null ? [$entity] : [];
         }
-        $this->send($user, $text,
-            $this->pages($user, $buttons, 'admin:', $page, count($courses) === $limit, [$this->button($this->adminUi($user, 'btn_home'), 'menu')], true),
-            entities: $entities);
+        $this->send($user, $text, $buttons, entities: $entities);
+    }
+
+    /** Show the products section with creation button and existing courses/products. */
+    private function productsList(int $user, int $page): void
+    {
+        $this->saveSession($user, null);
+        $limit = GoodmanConfig::PAGE + 1;
+        $courses = $this->query(
+            'SELECT * FROM {{read:courses}} ORDER BY id DESC LIMIT ? OFFSET ?',
+            [$limit, $page * GoodmanConfig::PAGE],
+        )->fetchAll();
+        $buttons = [[$this->button($this->adminUi($user, 'btn_create_course'), 'new_course')]];
+        foreach (array_slice($courses, 0, GoodmanConfig::PAGE) as $course) {
+            $prefix = $course['published'] ? '● ' : '○ ';
+            $buttons[] = [$this->button($prefix.$course['title'], "admin_course:{$course['id']}")];
+        }
+        $this->send(
+            $user,
+            $this->adminUi($user, 'products_screen'),
+            $this->pages($user, $buttons, 'products:', $page, count($courses) === $limit, [$this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')], true),
+        );
     }
 
     private function adminCourse(int $user, int $id): void
@@ -160,7 +175,7 @@ trait CourseAdministration
         $this->saveSession($user, null);
         $course = $this->getCourse($id);
         if (! $course) {
-            $this->adminList($user, 0);
+            $this->productsList($user, 0);
 
             return;
         }
@@ -185,7 +200,7 @@ trait CourseAdministration
             $course['published']
                 ? [$this->button($this->adminUi($user, 'btn_course_link'), "share:{$id}"), $this->button($this->adminUi($user, 'btn_close_enroll'), "hide:{$id}")]
                 : [$this->button($this->adminUi($user, 'btn_publish'), "publish:{$id}")],
-            [$this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')],
+            [$this->button($this->adminUi($user, 'btn_to_products'), 'products:0'), $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')],
         ];
         if ($this->checkout !== null) {
             array_splice($buttons, 3, 0, [[$this->button($this->adminUi($user, 'btn_web_sales'), "ext_course:{$id}")]]);
@@ -213,7 +228,7 @@ trait CourseAdministration
     {
         $course = $this->getCourse($id);
         if (! $course) {
-            $this->adminList($user, 0);
+            $this->productsList($user, 0);
 
             return;
         }
@@ -353,7 +368,7 @@ trait CourseAdministration
     private function beginCourse(int $user, ?array $course): void
     {
         if ($course === []) {
-            $this->adminList($user, 0);
+            $this->productsList($user, 0);
 
             return;
         }
@@ -371,7 +386,7 @@ trait CourseAdministration
     private function beginLesson(int $user, int $course, ?array $lesson): void
     {
         if (! $this->getCourse($course)) {
-            $this->adminList($user, 0);
+            $this->productsList($user, 0);
 
             return;
         }
@@ -384,7 +399,7 @@ trait CourseAdministration
     {
         $this->saveSession($user, $session);
         $course = $session['course'] ?? $session['id'];
-        $action = $course ? "admin_course:{$course}" : 'admin:0';
+        $action = $course ? "admin_course:{$course}" : 'products:0';
         $this->send($user, $text, [[$this->button($this->adminUi($user, 'btn_cancel'), $action)]]);
     }
 

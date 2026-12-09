@@ -11,7 +11,7 @@ return [
     'notifications' => '🔔 Bildirimler',
     'language' => '🌐 Dil',
     'support_inbox' => '📥 Talepler',
-    'home_intro' => "Goodman kursları\n\nBir kurs seçin veya öğrenmeye devam edin.",
+    'home_intro' => "Jogos kursları\n\nBir kurs seçin veya öğrenmeye devam edin.",
     'back' => '← Geri',
     'next' => 'Sonraki →',
     'free_suffix' => ' · ücretsiz',

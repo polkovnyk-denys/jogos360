@@ -11,7 +11,7 @@ return [
     'notifications' => '🔔 Notifications',
     'language' => '🌐 Langue',
     'support_inbox' => '📥 Boîte',
-    'home_intro' => "Cours Goodman\n\nChoisissez un cours ou poursuivez votre apprentissage.",
+    'home_intro' => "Cours Jogos\n\nChoisissez un cours ou poursuivez votre apprentissage.",
     'back' => '← Retour',
     'next' => 'Suivant →',
     'free_suffix' => ' · gratuit',

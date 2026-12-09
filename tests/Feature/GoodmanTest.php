@@ -977,13 +977,13 @@ final class GoodmanTest extends TestCase
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendVideo')
             && $request['chat_id'] === 17
             && $request['video'] === 'video_welcome_123'
-            && str_contains($request['caption'], 'Goodman courses'));
+            && str_contains($request['caption'], 'Jogos courses'));
 
         $push($this->message(41, '/start', 8));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendVideo')
             && $request['chat_id'] === 41
             && $request['video'] === 'video_welcome_123'
-            && str_contains($request['caption'], 'Goodman courses'));
+            && str_contains($request['caption'], 'Jogos courses'));
 
         $push($this->telegramCallback(17, 'cb_msg_del_media:home_intro.en', 9));
         $this->assertDatabaseMissing('goodman_bot_messages', ['store_id' => 0, 'locale' => 'en', 'slot' => 'home_intro']);
@@ -1342,8 +1342,9 @@ final class GoodmanTest extends TestCase
         $this->assertStringContainsString(GoodmanLocale::adminText('en', 'project_header_bot', ['name' => 'Intl School', 'username' => 'intl_seller_bot']), $cabinet['text']);
         $this->assertStringContainsString(GoodmanLocale::adminText('en', 'admin_cabinet_title'), $cabinet['text']);
         $this->assertStringContainsString('Creator studio', $cabinet['text']);
-        $this->assertStringContainsString('Courses —', $cabinet['text']);
+        $this->assertStringContainsString('Products —', $cabinet['text']);
         $this->assertStringContainsString('Telegram Stars', $cabinet['text']);
+        $this->assertSame(['📦 Products'], array_column($cabinet['reply_markup']['inline_keyboard'][0], 'text'));
         $this->assertSame(['🤖 My bot', '💳 Payment systems'], array_column($cabinet['reply_markup']['inline_keyboard'][1], 'text'));
 
         $push($this->telegramCallback(301, "p{$projectId}|cb_menu", 9));
@@ -1476,11 +1477,22 @@ final class GoodmanTest extends TestCase
         $cabinetButtons = array_column(array_merge(...$cabinet['reply_markup']['inline_keyboard']), 'callback_data');
         $this->assertContains("p{$projectId}|project_settings", $cabinetButtons);
         $this->assertNotContains("p{$projectId}|disconnect", $cabinetButtons);
-        $this->assertSame('➕ Создать курс/продукт', $cabinet['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame('📦 Продукты', $cabinet['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|products:0", $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(401, "p{$projectId}|products:0", 205));
+        $productsEmpty = $lastFor(401);
+        $this->assertSame(GoodmanLocale::adminText('ru', 'products_screen'), $productsEmpty['text']);
+        $this->assertSame('bold', $productsEmpty['entities'][0]['type'] ?? null);
+        $this->assertSame(0, $productsEmpty['entities'][0]['offset'] ?? null);
+        $this->assertSame('➕ Создать продукт', $productsEmpty['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|new_course", $productsEmpty['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|admin:0", $productsEmpty['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
 
         // Author can create courses with only title and description (defaults to free and unlimited) before connecting a bot.
         $push($this->telegramCallback(401, "p{$projectId}|new_course", 7));
         $this->assertArrayNotHasKey('entities', $lastFor(401)->data());
+        $this->assertSame("p{$projectId}|products:0", $lastFor(401)['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
         $push($this->message(401, 'Курс без бота', 8));
         $this->assertSame(GoodmanLocale::adminText('ru', 'course_prompt_desc'), $lastFor(401)['text']);
         $push($this->message(401, 'Описание', 9));
@@ -1492,7 +1504,21 @@ final class GoodmanTest extends TestCase
         $this->assertStringContainsString('без ограничения срока', $courseCard['text']);
         $this->assertSame(['➕ Добавить Урок/Товар'], array_column($courseCard['reply_markup']['inline_keyboard'][0], 'text'));
         $this->assertSame(['✏️ Редактировать уроки'], array_column($courseCard['reply_markup']['inline_keyboard'][1], 'text'));
+        $courseKeyboard = $courseCard['reply_markup']['inline_keyboard'];
+        $this->assertSame(
+            ["p{$projectId}|products:0", "p{$projectId}|admin:0"],
+            array_column(end($courseKeyboard), 'callback_data'),
+        );
         $this->assertDatabaseHas('goodman_courses', ['store_id' => $projectId, 'id' => 1, 'title' => 'Курс без бота', 'stars' => 0, 'days' => 0]);
+
+        $push($this->telegramCallback(401, "p{$projectId}|admin:0", 206));
+        $cabinetAfterCreate = array_column(array_merge(...$lastFor(401)['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertNotContains("p{$projectId}|admin_course:1", $cabinetAfterCreate);
+
+        $push($this->telegramCallback(401, "p{$projectId}|products:0", 207));
+        $productsWithCourse = $lastFor(401);
+        $this->assertSame('○ Курс без бота', $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|admin_course:1", $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
 
         // Editing an existing course via Settings still supports configuring Stars price and access days.
         $push($this->telegramCallback(401, "p{$projectId}|edit_course:1", 210));
@@ -1595,10 +1621,20 @@ final class GoodmanTest extends TestCase
         $this->assertDatabaseHas('goodman_projects', ['id' => $projectId, 'bot_id' => null, 'enabled' => 0]);
 
         foreach (array_keys(GoodmanLocale::NAMES) as $locale) {
+            foreach (['home_intro'] as $buyerKey) {
+                $buyerText = GoodmanLocale::text($locale, $buyerKey);
+                $this->assertStringContainsString('Jogos', $buyerText);
+                $this->assertStringNotContainsString('Goodman', $buyerText);
+            }
+            foreach (['projects_screen', 'disconnect_confirm_text', 'ann_intro', 'ann_body_hdr'] as $brandKey) {
+                $brandText = GoodmanLocale::adminText($locale, $brandKey, ['username' => 'bot']);
+                $this->assertStringContainsString('Jogos', $brandText);
+                $this->assertStringNotContainsString('Goodman', $brandText);
+            }
             foreach ([
                 'project_name_prompt', 'project_name_invalid', 'project_created', 'project_rename_prompt', 'project_renamed',
                 'btn_connect_bot', 'btn_change_bot', 'btn_disconnect_bot', 'btn_rename_project', 'btn_to_bot_settings',
-                'btn_project_settings', 'project_settings_screen',
+                'btn_project_settings', 'project_settings_screen', 'btn_products', 'products_screen', 'btn_to_products', 'btn_create_course',
                 'project_header_bot', 'project_header_no_bot', 'connect_bot_busy', 'disconnect_bot_confirm_text',
                 'disconnect_bot_done', 'disconnect_project_confirm_text', 'disconnect_project_done',
                 'bot_required_for_action', 'bot_required_for_media', 'cb_bots_project_connected', 'cb_bots_project_empty',
@@ -1606,6 +1642,43 @@ final class GoodmanTest extends TestCase
                 $this->assertNotSame("goodman_admin.{$key}", GoodmanLocale::adminText($locale, $key));
             }
         }
+    }
+
+    public function test_products_section_lists_paginated_products_on_main_bot(): void
+    {
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        for ($i = 1; $i <= 9; $i++) {
+            $this->course(0, $i, "Продукт {$i}");
+        }
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('goodman.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/goodman/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        $push($this->message(17, '/admin', 1));
+        $cabinet = $lastFor(17);
+        $cabinetCallbacks = array_column(array_merge(...$cabinet['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertSame('products:0', $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertNotContains('admin_course:9', $cabinetCallbacks);
+
+        $push($this->telegramCallback(17, 'products:0', 2));
+        $page0 = $lastFor(17);
+        $this->assertSame(GoodmanLocale::adminText('ru', 'products_screen'), $page0['text']);
+        $this->assertSame('new_course', $page0['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame('● Продукт 9', $page0['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('● Продукт 2', $page0['reply_markup']['inline_keyboard'][8][0]['text'] ?? null);
+        $this->assertSame('products:1', $page0['reply_markup']['inline_keyboard'][9][0]['callback_data'] ?? null);
+        $this->assertSame('admin:0', $page0['reply_markup']['inline_keyboard'][10][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(17, 'products:1', 3));
+        $page1 = $lastFor(17);
+        $this->assertSame('● Продукт 1', $page1['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('products:0', $page1['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null);
+        $this->assertSame('admin:0', $page1['reply_markup']['inline_keyboard'][3][0]['callback_data'] ?? null);
     }
 
     public function test_platform_admin_menu_consolidates_admin_tools_and_blocks_non_admins(): void
@@ -1702,6 +1775,36 @@ final class GoodmanTest extends TestCase
                 'add_author_prompt', 'assign_author_prompt',
             ] as $key) {
                 $this->assertNotSame("goodman_admin.{$key}", GoodmanLocale::adminText($locale, $key));
+            }
+        }
+    }
+
+    public function test_env_variables_use_project_agnostic_names(): void
+    {
+        config([
+            'goodman.tochka_client_id' => 'client-123',
+            'goodman.tochka_client_secret' => 'secret-456',
+        ]);
+        $this->assertSame('client-123', GoodmanConfig::value('TOCHKA_CLIENT_ID'));
+        $this->assertSame('secret-456', GoodmanConfig::value('TOCHKA_CLIENT_SECRET'));
+
+        $envExample = file_get_contents(base_path('.env.example'));
+        $configFile = file_get_contents(config_path('goodman.php'));
+        $this->assertStringNotContainsString('GOODMAN_', $envExample);
+        $this->assertStringNotContainsString('GOODMAN_', $configFile);
+
+        foreach ([
+            'BOT_TOKEN', 'SERVICE_BOT_TOKEN', 'SERVICE_CHAT_ID', 'ADMIN_IDS', 'SUPPORT',
+            'TERMS_URL', 'TIMEZONE', 'WEBHOOK_URL', 'WEBHOOK_SECRET', 'CHECKOUT_URL',
+            'PROJECT_KEY', 'API_TOKEN', 'TOCHKA_CLIENT_ID', 'TOCHKA_CLIENT_SECRET',
+        ] as $key) {
+            $this->assertStringContainsString("{$key}=", $envExample);
+            $this->assertStringContainsString("env('{$key}'", $configFile);
+        }
+
+        foreach (array_keys(GoodmanLocale::NAMES) as $locale) {
+            foreach (['projects_need_config', 'pay_need_checkout', 'pay_need_checkout_short', 'pay_test_bot_only'] as $textKey) {
+                $this->assertStringNotContainsString('GOODMAN_', GoodmanLocale::adminText($locale, $textKey));
             }
         }
     }

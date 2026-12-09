@@ -1,6 +1,6 @@
 @extends('goodman.layout')
 
-@section('title', '404 — Страница не найдена · Goodman')
+@section('title', '404 — Страница не найдена · Jogos')
 
 @section('content')
     <span class="brand">Ошибка 404</span>

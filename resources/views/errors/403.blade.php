@@ -1,6 +1,6 @@
 @extends('goodman.layout')
 
-@section('title', '403 — Доступ запрещён · Goodman')
+@section('title', '403 — Доступ запрещён · Jogos')
 
 @section('content')
     <span class="brand">Ошибка 403</span>

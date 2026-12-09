@@ -11,7 +11,7 @@ return [
     'notifications' => '🔔 Notifikasi',
     'language' => '🌐 Bahasa',
     'support_inbox' => '📥 Masuk',
-    'home_intro' => "Kursus Goodman\n\nPilih kursus atau lanjutkan belajar.",
+    'home_intro' => "Kursus Jogos\n\nPilih kursus atau lanjutkan belajar.",
     'back' => '← Kembali',
     'next' => 'Berikutnya →',
     'free_suffix' => ' · gratis',

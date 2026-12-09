@@ -32,7 +32,7 @@ final class GoodmanWebhook extends Command
         } else {
             $url = GoodmanConfig::webhookUrl();
             if (! GoodmanConfig::https($url) || strpbrk($url, '?#') !== false) {
-                $this->error('Укажите публичный HTTPS-адрес в GOODMAN_WEBHOOK_URL.');
+                $this->error('Укажите публичный HTTPS-адрес в WEBHOOK_URL.');
 
                 return self::FAILURE;
             }

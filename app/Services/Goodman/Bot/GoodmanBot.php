@@ -162,7 +162,7 @@ final class GoodmanBot
         if (isset($update['callback_query'])) {
             $action = explode(':', $update['callback_query']['data'], 2)[0];
             if (! in_array($action, [
-                'admin', 'new_course', 'admin_course', 'edit_course', 'new_lesson', 'edit_lessons', 'edit_lesson',
+                'admin', 'products', 'new_course', 'admin_course', 'edit_course', 'new_lesson', 'edit_lessons', 'edit_lesson',
                 'publish', 'hide', 'share', 'sales', 'refund_info', 'refund_confirm',
                 'settings', 'welcome_setting', 'automation', 'new_rule', 'rule_info', 'rule_on', 'rule_off', 'rule_event', 'rule_step',
                 'broadcast', 'broadcast_scope', 'broadcast_send', 'broadcast_info', 'broadcast_stop',
@@ -294,7 +294,7 @@ final class GoodmanBot
                 case 'admin':
                     if ($admin) {
                         $this->saveSession($user, null);
-                        $this->adminList($user, 0);
+                        $this->adminList($user);
                     } else {
                         $this->send($user, $this->ui($user, 'creators_only'));
                     }
@@ -353,7 +353,7 @@ final class GoodmanBot
         }
 
         if ($this->control !== null) {
-            $this->adminList($user, 0);
+            $this->adminList($user);
 
             return;
         }

@@ -18,10 +18,10 @@ trait TochkaConnection
 
     private function tochkaToken(array $parameters): array
     {
-        $clientId = GoodmanConfig::value('GOODMAN_TOCHKA_CLIENT_ID');
-        $clientSecret = GoodmanConfig::value('GOODMAN_TOCHKA_CLIENT_SECRET');
+        $clientId = GoodmanConfig::value('TOCHKA_CLIENT_ID');
+        $clientSecret = GoodmanConfig::value('TOCHKA_CLIENT_SECRET');
         if ($clientId === '' || $clientSecret === '') {
-            throw new CheckoutError('Администратору Goodman нужно зарегистрировать OAuth-приложение Точки.', 503);
+            throw new CheckoutError('Администратору Jogos нужно зарегистрировать OAuth-приложение Точки.', 503);
         }
         $token = $this->request('https://enter.tochka.com/connect/token', ['Content-Type: application/x-www-form-urlencoded'],
             http_build_query($parameters + ['client_id' => $clientId, 'client_secret' => $clientSecret], '', '&', PHP_QUERY_RFC3986));
@@ -50,7 +50,7 @@ trait TochkaConnection
             [hash('sha256', $state), $customer, $merchant, time() + 900]);
 
         return 'https://enter.tochka.com/connect/authorize?'.http_build_query([
-            'client_id' => GoodmanConfig::value('GOODMAN_TOCHKA_CLIENT_ID'), 'response_type' => 'code', 'state' => $state,
+            'client_id' => GoodmanConfig::value('TOCHKA_CLIENT_ID'), 'response_type' => 'code', 'state' => $state,
             'redirect_uri' => $this->tochkaRedirect(), 'scope' => self::TOCHKA_SCOPE, 'consent_id' => $consentId,
         ], '', '&', PHP_QUERY_RFC3986);
     }
