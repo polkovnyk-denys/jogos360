@@ -160,8 +160,7 @@ trait CourseAdministration
         )->fetchAll();
         $buttons = [[$this->button($this->adminUi($user, 'btn_create_course'), 'new_course')]];
         foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
-            $prefix = $course['published'] ? '● ' : '○ ';
-            $buttons[] = [$this->button($prefix.$course['title'], "admin_course:{$course['id']}")];
+            $buttons[] = [$this->button($course['title'], "admin_course:{$course['id']}")];
         }
         $this->send(
             $user,

@@ -216,7 +216,7 @@ return [
     'cb_donate' => '💸 Bağışlar',
     'cb_promo' => '🎁 Promosyon kodları',
     'cb_bots_project_text' => "🤖 Proje sohbet botu yönetimi (#:project)\n\nSatın alma koşullarını ve desteği ayarlayabilir, diğer bağlı botlara geçebilir veya bu projenin bağlantısını kesebilirsiniz.",
-    'cb_bots_project_connected' => "🤖 «:name» projesi bot durumu\n\nBağlı bot: @:username (ID: :bot_id)\n\nBotu değiştirebilir veya bağlantısını kesebilir, projeyi yeniden adlandırabilir ya da diğer projelere geçebilirsiniz.",
+    'cb_bots_project_connected' => "🤖 «:name» projesi bot durumu\n\nBağlı bot: @:username (ID: :bot_id)\n\nBotu değiştirebilir veya bağlantısını kesebilirsiniz.",
     'cb_bots_project_empty' => "🤖 «:name» projesi bot durumu\n\nDurum: bağlı bot yok.\n\nÖğrencilerin kurslara erişmesi ve ödeme yapması için @BotFather’dan bir Telegram botu bağlayın.",
     'btn_to_bot_list' => '🤖 Bot listesine dön',
     'btn_terms_support' => '📄 Koşullar ve destek',

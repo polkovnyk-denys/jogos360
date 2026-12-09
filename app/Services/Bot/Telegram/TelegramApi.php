@@ -76,7 +76,8 @@ final class TelegramApi
         return $data['result'];
     }
 
-    public function transfer(TelegramApi $target, int $user, string $kind, string $id): string
+    /** Transfer a Telegram file to the target bot and remove the temporary upload message from the author's chat. */
+    public function transfer(TelegramApi $target, int $user, string $kind, string $id, ?string $fileName = null): string
     {
         $file = ($this)('getFile', ['file_id' => $id]);
         $path = $file['file_path'] ?? '';
@@ -89,17 +90,31 @@ final class TelegramApi
         }
         try {
             $encodedPath = implode('/', array_map('rawurlencode', explode('/', $path)));
-            $download = curl_init("https://api.telegram.org/file/bot{$this->token}/{$encodedPath}");
-            curl_setopt_array($download, [CURLOPT_FILE => $stream, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 15, CURLOPT_FAILONERROR => true]);
-            if (curl_exec($download) === false) {
+            $temporary = stream_get_meta_data($stream)['uri'];
+            try {
+                $download = Http::connectTimeout(3)->timeout(15)->withoutRedirecting()
+                    ->sink($temporary)
+                    ->get("https://api.telegram.org/file/bot{$this->token}/{$encodedPath}");
+            } catch (ConnectionException) {
                 throw new TelegramError('Не удалось загрузить материал для переноса.');
             }
-            $temporary = stream_get_meta_data($stream)['uri'];
+            if (! $download->successful()) {
+                throw new TelegramError('Не удалось загрузить материал для переноса.');
+            }
             $method = 'send'.str_replace('_', '', ucwords($kind, '_'));
-            rewind($stream);
+            $uploadName = ($fileName !== null && $fileName !== '' && $fileName !== '.' && $fileName !== '..')
+                ? $fileName
+                : basename($path);
+            if (filesize($temporary) > 20 * 1024 * 1024) {
+                throw new TelegramError('Telegram не предоставил файл для переноса.', 400);
+            }
+            $bytes = file_get_contents($temporary);
+            if ($bytes === false) {
+                throw new RuntimeException('Не удалось прочитать временный файл для переноса.');
+            }
             try {
                 $response = Http::connectTimeout(3)->timeout(20)->withoutRedirecting()
-                    ->attach($kind, $stream, basename($path),
+                    ->attach($kind, $bytes, $uploadName,
                         ['Content-Type' => mime_content_type($temporary) ?: 'application/octet-stream'])
                     ->post($target->url($method), ['chat_id' => $user, 'disable_notification' => 'true']);
             } catch (ConnectionException) {
@@ -109,6 +124,12 @@ final class TelegramApi
             $media = $kind === 'photo' ? end($result['photo']) : ($result[$kind] ?? []);
             if (! isset($media['file_id'])) {
                 throw new TelegramError('Бот проекта не получил материал.', 400);
+            }
+            if (isset($result['message_id'])) {
+                try {
+                    $target('deleteMessage', ['chat_id' => $user, 'message_id' => $result['message_id']]);
+                } catch (TelegramError) {
+                }
             }
 
             return $media['file_id'];

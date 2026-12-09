@@ -328,8 +328,11 @@ final class CourseBot
                         return;
                     }
                     if ($this->transfer !== null) {
+                        $fileName = is_string($message[$content[0]]['file_name'] ?? null)
+                            ? basename($message[$content[0]]['file_name'])
+                            : null;
                         try {
-                            $content[1] = ($this->transfer)($user, $content[0], $content[1]);
+                            $content[1] = ($this->transfer)($user, $content[0], $content[1], $fileName);
                         } catch (TelegramError $exception) {
                             $this->send($user, 'Не удалось перенести файл. Откройте бота проекта и нажмите «Старт». Файлы больше 20 МБ отправляйте в /admin самого бота проекта.');
 

@@ -1517,7 +1517,7 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(401, "p{$projectId}|products:0", 207));
         $productsWithCourse = $lastFor(401);
-        $this->assertSame('○ Курс без бота', $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('Курс без бота', $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
         $this->assertSame("p{$projectId}|admin_course:1", $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
 
         // Editing an existing course via Settings still supports configuring Stars price and access days.
@@ -1669,14 +1669,14 @@ final class BotTest extends TestCase
         $page0 = $lastFor(17);
         $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $page0['text']);
         $this->assertSame('new_course', $page0['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $this->assertSame('● Продукт 9', $page0['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
-        $this->assertSame('● Продукт 2', $page0['reply_markup']['inline_keyboard'][8][0]['text'] ?? null);
+        $this->assertSame('Продукт 9', $page0['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('Продукт 2', $page0['reply_markup']['inline_keyboard'][8][0]['text'] ?? null);
         $this->assertSame('products:1', $page0['reply_markup']['inline_keyboard'][9][0]['callback_data'] ?? null);
         $this->assertSame('admin:0', $page0['reply_markup']['inline_keyboard'][10][0]['callback_data'] ?? null);
 
         $push($this->telegramCallback(17, 'products:1', 3));
         $page1 = $lastFor(17);
-        $this->assertSame('● Продукт 1', $page1['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('Продукт 1', $page1['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
         $this->assertSame('products:0', $page1['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null);
         $this->assertSame('admin:0', $page1['reply_markup']['inline_keyboard'][3][0]['callback_data'] ?? null);
     }
@@ -1811,6 +1811,71 @@ final class BotTest extends TestCase
         config(['app.url' => 'https://bot.test/', 'bot.webhook_url' => '', 'bot.checkout_url' => '']);
         $this->assertSame('https://bot.test/api/bot/telegram', BotConfig::webhookUrl());
         $this->assertSame('https://bot.test/api/bot/checkout', BotConfig::checkout('main')['baseUrl'] ?? null);
+    }
+
+    public function test_transferring_lesson_media_preserves_filename_and_deletes_temp_message(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot995:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 995, 'username' => 'sales_project_bot']]),
+            'api.telegram.org/bot995:*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true,
+                'result' => ['file_path' => 'documents/file_1.zip', 'file_size' => 12],
+            ]),
+            'api.telegram.org/file/bot123:example_key/documents/file_1.zip' => Http::response('zip-content', 200),
+            'api.telegram.org/bot995:*/sendDocument' => Http::response([
+                'ok' => true,
+                'result' => ['message_id' => 777, 'document' => ['file_id' => 'project_doc_file_id']],
+            ]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->message(405, '/start', 1));
+        $push($this->telegramCallback(405, 'set_language:ru', 2));
+        $push($this->telegramCallback(405, 'connect_project', 3));
+        $push($this->message(405, 'Школа растяжки', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Школа растяжки')->value('id');
+        $push($this->telegramCallback(405, "p{$projectId}|connect_bot", 5));
+        $push($this->message(405, '995:sales_bot_token_secret', 6));
+
+        $push($this->telegramCallback(405, "p{$projectId}|new_course", 7));
+        $push($this->message(405, 'Курс по растяжке', 8));
+        $push($this->message(405, 'Описание курса', 9));
+
+        $push($this->telegramCallback(405, "p{$projectId}|new_lesson:1", 10));
+        $push($this->message(405, 'Урок 1', 11));
+        $push($this->message(405, '0', 12));
+        $push([
+            'update_id' => 13,
+            'message' => [
+                'message_id' => 13,
+                'document' => ['file_id' => 'ctrl_zip_id', 'file_name' => 'Sora.zip'],
+                'caption' => 'Архив к уроку',
+                'chat' => ['id' => 405, 'type' => 'private'],
+                'date' => time(),
+            ],
+        ]);
+
+        $this->assertDatabaseHas('bot_lessons', [
+            'store_id' => $projectId,
+            'course_id' => 1,
+            'title' => 'Урок 1',
+            'kind' => 'document',
+            'file_id' => 'project_doc_file_id',
+            'body' => 'Архив к уроку',
+        ]);
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/bot995:sales_bot_token_secret/sendDocument')
+            && str_contains($request->body(), 'filename="Sora.zip"'));
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/bot995:sales_bot_token_secret/deleteMessage')
+            && $request['chat_id'] === 405
+            && $request['message_id'] === 777);
     }
 
     private function enableServiceNotifications(): void

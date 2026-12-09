@@ -79,7 +79,7 @@ trait ManagesProjects
             $this->timezone,
             $managed ? ($this->controller)(...) : null,
             $managed ? (int) $project['id'] : null,
-            $managed && $api !== null ? fn (int $user, string $kind, string $file) => $this->controller->transfer($api, $user, $kind, $file) : null,
+            $managed && $api !== null ? fn (int $user, string $kind, string $file, ?string $fileName = null) => $this->controller->transfer($api, $user, $kind, $file, $fileName) : null,
             supportOwners: $owner === false ? $this->admins : [(int) $owner],
             checkoutConfig: BotConfig::checkout((string) $project['id'], (bool) $project['enabled'] && $hasBot),
             projectMeta: [

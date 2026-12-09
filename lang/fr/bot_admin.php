@@ -216,7 +216,7 @@ return [
     'cb_donate' => '💸 Dons',
     'cb_promo' => '🎁 Codes promo',
     'cb_bots_project_text' => "🤖 Gestion du chatbot du projet (#:project)\n\nVous pouvez configurer les conditions de vente et le support, basculer vers d'autres bots connectés ou déconnecter ce projet.",
-    'cb_bots_project_connected' => "🤖 Statut du bot « :name »\n\nBot connecté : @:username (ID : :bot_id)\n\nVous pouvez changer ou déconnecter le bot, renommer le projet ou passer à un autre projet.",
+    'cb_bots_project_connected' => "🤖 Statut du bot « :name »\n\nBot connecté : @:username (ID : :bot_id)\n\nVous pouvez changer ou déconnecter le bot.",
     'cb_bots_project_empty' => "🤖 Statut du bot « :name »\n\nStatut : aucun bot connecté.\n\nConnectez un bot Telegram depuis @BotFather pour permettre l’accès aux cours et les paiements.",
     'btn_to_bot_list' => '🤖 Liste des bots',
     'btn_terms_support' => '📄 Conditions & support',

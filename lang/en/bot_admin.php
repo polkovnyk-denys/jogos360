@@ -211,7 +211,7 @@ return [
     'cb_donate' => '💸 Donations',
     'cb_promo' => '🎁 Promo codes',
     'cb_bots_project_text' => "🤖 Project bot management (#:project)\n\nYou can configure purchase terms and support, switch to other connected bots, or disconnect this project.",
-    'cb_bots_project_connected' => "🤖 Bot status for \":name\"\n\nConnected bot: @:username (ID: :bot_id)\n\nYou can change or disconnect the bot, rename the project, or switch to other projects.",
+    'cb_bots_project_connected' => "🤖 Bot status for \":name\"\n\nConnected bot: @:username (ID: :bot_id)\n\nYou can change or disconnect the bot.",
     'cb_bots_project_empty' => "🤖 Bot status for \":name\"\n\nStatus: no bot connected.\n\nConnect a Telegram bot from @BotFather so students can open courses and pay.",
     'btn_to_bot_list' => '🤖 Back to bots',
     'btn_terms_support' => '📄 Terms & support',

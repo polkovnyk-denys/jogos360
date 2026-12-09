@@ -211,7 +211,7 @@ return [
     'cb_donate' => '💸 Donasi',
     'cb_promo' => '🎁 Kode promo',
     'cb_bots_project_text' => "🤖 Pengelolaan bot proyek (#:project)\n\nAtur syarat & dukungan atau putuskan proyek.",
-    'cb_bots_project_connected' => "🤖 Status bot proyek «:name»\n\nBot terhubung: @:username (ID: :bot_id)\n\nAnda dapat mengganti atau memutus bot, mengubah nama proyek, atau pindah ke proyek lain.",
+    'cb_bots_project_connected' => "🤖 Status bot proyek «:name»\n\nBot terhubung: @:username (ID: :bot_id)\n\nAnda dapat mengganti atau memutus bot.",
     'cb_bots_project_empty' => "🤖 Status bot proyek «:name»\n\nStatus: belum ada bot terhubung.\n\nHubungkan bot Telegram dari @BotFather agar siswa dapat membuka kursus dan membayar.",
     'btn_to_bot_list' => '🤖 Daftar bot',
     'btn_terms_support' => '📄 Syarat & dukungan',

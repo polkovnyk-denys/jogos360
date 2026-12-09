@@ -216,7 +216,7 @@ return [
     'cb_donate' => '💸 Δωρεές',
     'cb_promo' => '🎁 Κωδικοί προσφοράς',
     'cb_bots_project_text' => "🤖 Διαχείριση chat-bot έργου (#:project)\n\nΜπορείτε να ρυθμίσετε τους όρους αγοράς και την υποστήριξη, να μεταβείτε σε άλλα συνδεδεμένα bots ή να αποσυνδέσετε αυτό το έργο.",
-    'cb_bots_project_connected' => "🤖 Κατάσταση bot έργου «:name»\n\nΣυνδεδεμένο bot: @:username (ID: :bot_id)\n\nΜπορείτε να αλλάξετε ή να αποσυνδέσετε το bot, να μετονομάσετε το έργο ή να μεταβείτε σε άλλα έργα.",
+    'cb_bots_project_connected' => "🤖 Κατάσταση bot έργου «:name»\n\nΣυνδεδεμένο bot: @:username (ID: :bot_id)\n\nΜπορείτε να αλλάξετε ή να αποσυνδέσετε το bot.",
     'cb_bots_project_empty' => "🤖 Κατάσταση bot έργου «:name»\n\nΚατάσταση: δεν έχει συνδεθεί bot.\n\nΣυνδέστε ένα Telegram bot από το @BotFather για πρόσβαση μαθητών και πληρωμές.",
     'btn_to_bot_list' => '🤖 Στη λίστα bots',
     'btn_terms_support' => '📄 Όροι & υποστήριξη',

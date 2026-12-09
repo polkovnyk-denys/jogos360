@@ -211,7 +211,7 @@ return [
     'cb_donate' => '💸 Dotacje',
     'cb_promo' => '🎁 Kody promocyjne',
     'cb_bots_project_text' => "🤖 Zarządzanie botem projektu (#:project)\n\nKonfiguruj regulamin i wsparcie lub odłącz projekt.",
-    'cb_bots_project_connected' => "🤖 Status bota projektu «:name»\n\nPodłączony bot: @:username (ID: :bot_id)\n\nMożesz zmienić lub odłączyć bota, zmienić nazwę projektu albo przejść do innych projektów.",
+    'cb_bots_project_connected' => "🤖 Status bota projektu «:name»\n\nPodłączony bot: @:username (ID: :bot_id)\n\nMożesz zmienić lub odłączyć bota.",
     'cb_bots_project_empty' => "🤖 Status bota projektu «:name»\n\nStatus: brak podłączonego bota.\n\nPodłącz bota Telegram z @BotFather, aby uczniowie mogli korzystać z kursów i płatności.",
     'btn_to_bot_list' => '🤖 Do listy botów',
     'btn_terms_support' => '📄 Regulamin i wsparcie',
