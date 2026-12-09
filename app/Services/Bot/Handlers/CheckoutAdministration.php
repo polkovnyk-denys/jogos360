@@ -311,8 +311,12 @@ trait CheckoutAdministration
         if ($this->row("SELECT 1 FROM {{read:access_grants}} WHERE user_id = ? AND source LIKE 'test:%' LIMIT 1", [$user])) {
             return true;
         }
+        if ($this->row("SELECT 1 FROM {{read:product_subscriptions}} WHERE user_id = ? AND revoked = 0 AND source LIKE 'test:%' LIMIT 1", [$user])) {
+            return true;
+        }
         foreach ($this->testExternalOrderIds($user) as $orderId) {
-            if ($this->row('SELECT 1 FROM {{read:access_grants}} WHERE user_id = ? AND source = ? LIMIT 1', [$user, "external:{$orderId}"])) {
+            if ($this->row('SELECT 1 FROM {{read:access_grants}} WHERE user_id = ? AND source = ? LIMIT 1', [$user, "external:{$orderId}"])
+                || $this->row('SELECT 1 FROM {{read:product_subscriptions}} WHERE user_id = ? AND revoked = 0 AND source = ? LIMIT 1', [$user, "external:{$orderId}"])) {
                 return true;
             }
         }
@@ -330,12 +334,14 @@ trait CheckoutAdministration
             )->fetchAll(PDO::FETCH_COLUMN);
 
             $this->query("DELETE FROM bot_access_grants WHERE {{store}} = store_id AND user_id = ? AND source LIKE 'test:%'", [$user]);
+            $this->query("UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND user_id = ? AND source LIKE 'test:%'", [$user]);
             foreach ($orderIds as $orderId) {
                 $source = "external:{$orderId}";
                 foreach ($this->query('SELECT DISTINCT course_id FROM {{read:access_grants}} WHERE user_id = ? AND source = ?', [$user, $source])->fetchAll(PDO::FETCH_COLUMN) as $courseId) {
                     $affectedCourses[] = $courseId;
                 }
                 $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND user_id = ? AND source = ?', [$user, $source]);
+                $this->query('UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND user_id = ? AND source = ?', [$user, $source]);
                 $this->query("UPDATE bot_external_orders SET state = 'revoked' WHERE {{store}} = store_id AND id = ? AND provider = 'test' AND state = 'paid'", [$orderId]);
             }
             $this->query(
@@ -509,7 +515,9 @@ trait CheckoutAdministration
         if (! $order) {
             return;
         }
-        $back = [$this->button($this->adminUi($user, 'btn_to_orders'), "ext_orders:{$order['course_id']}.0")];
+        $back = ! empty($order['tariff_id'])
+            ? [$this->button($this->adminUi($user, 'btn_to_orders'), "tariff_orders:{$order['tariff_id']}.0")]
+            : [$this->button($this->adminUi($user, 'btn_to_orders'), "ext_orders:{$order['course_id']}.0")];
         if ($action === 'ext_revoke' && $order['state'] === 'paid') {
             $this->send($user, $this->adminUi($user, 'ext_revoke_prompt', ['id' => $id]), [
                 [$this->button($this->adminUi($user, 'btn_confirm_revoke'), "ext_confirm:{$id}")], $back,
@@ -569,46 +577,71 @@ trait CheckoutAdministration
 
     private function claimExternalOrder(int $user, string $code): void
     {
-        $courseId = $this->transaction(function () use ($user, $code): ?int {
+        $result = $this->transaction(function () use ($user, $code): ?array {
             $order = $this->checkout?->orderByCode($code);
             if (! $order || $order['state'] !== 'paid' || ($order['claimed_by'] !== null && $order['claimed_by'] !== $user)) {
                 return null;
             }
 
-            $course = $order['course_id'];
+            $course = (int) $order['course_id'];
+            $productId = $order['product_id'] !== null ? (int) $order['product_id'] : null;
             if ($order['claimed_by'] === null) {
                 $now = time();
-                $existing = $this->access($user, $course);
-                $start = max($now, $existing['expires_at'] ?? $now);
-                $this->grant($user, $course, "external:{$order['id']}", $start, $order['days']);
+                $source = "external:{$order['id']}";
+                if ($productId !== null && $product = $this->getProduct($productId)) {
+                    $tariff = ! empty($order['tariff_id']) ? $this->getTariff((int) $order['tariff_id']) : null;
+                    $this->grantProductAccess($user, $product, $tariff, $source, $now, (int) $order['days'], 'purchase', "external_purchase:{$order['id']}");
+                } else {
+                    $existing = $this->access($user, $course);
+                    $start = max($now, $existing['expires_at'] ?? $now);
+                    $this->grant($user, $course, $source, $start, $order['days']);
+                    $this->enqueue('purchase', "external_purchase:{$order['id']}", $user, $course, $now);
+                }
                 $this->checkout->recordClaim($order['id'], $user, $now);
-                $this->enqueue('purchase', "external_purchase:{$order['id']}", $user, $course, $now);
             }
 
-            return $course;
+            return ['course' => $course, 'product' => $productId];
         });
-        if ($courseId === null) {
+        if ($result === null) {
             $this->send($user, $this->ui($user, 'claim_failed'), [
                     [$this->button($this->ui($user, 'support'), 'support')],
                 ]);
 
             return;
         }
-        $this->course($user, $courseId);
+        if ($result['product'] !== null) {
+            $this->send($user, $this->ui($user, 'payment_received'), [
+                [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
+                [$this->button($this->ui($user, 'home'), 'menu')],
+            ]);
+
+            return;
+        }
+        $this->course($user, $result['course']);
     }
 
     private function revokeExternalAccess(array $order, bool $refunded): void
     {
         if ($order['gift_id'] !== null) {
             $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND source = ?', ["gift:{$order['gift_id']}"]);
+            $this->query('UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND source = ?', ["gift:{$order['gift_id']}"]);
         }
         if ($order['claimed_by'] === null) {
             return;
         }
-        $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND user_id = ? AND course_id = ? AND source = ?',
-            [$order['claimed_by'], $order['course_id'], "external:{$order['id']}"]);
+        $source = "external:{$order['id']}";
+        $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND user_id = ? AND source = ?',
+            [$order['claimed_by'], $source]);
+        $this->query('UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND user_id = ? AND source = ?',
+            [$order['claimed_by'], $source]);
         if ($refunded) {
-            $this->enqueue('refund', "external_refund:{$order['id']}", $order['claimed_by'], $order['course_id'], time());
+            if ($order['product_id'] !== null) {
+                foreach ($this->productResourceCourseIds((int) $order['product_id']) as $cId) {
+                    $this->enqueue('refund', "external_refund:{$order['id']}:c{$cId}", $order['claimed_by'], $cId, time());
+                }
+            } else {
+                $this->enqueue('refund', "external_refund:{$order['id']}", $order['claimed_by'], $order['course_id'], time());
+            }
         }
     }
 }

@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'არასწორი დროის სარტყელი. მაგალითად: Europe/Kyiv ან UTC.',
     'email_prompt' => 'გამოგზავნეთ თქვენი ელფოსტა (ან "-" წასაშლელად):',
     'email_invalid' => 'არასწორი ელფოსტა. გამოგზავნეთ მისამართი name@example.com ან "-".',
+    'product_closed' => 'ეს პროდუქტი ამჟამად მიუწვდომელია ან დახურულია ავტორის მიერ.',
+    'product_resources_header' => 'შემავალი კურსები:',
+    'free_badge' => 'უფასო',
+    'tariff_price_line' => 'ფასი — :price',
+    'tariff_after_trial' => 'შემდეგ: :period — :price',
+    'product_enrolled' => '✅ წვდომა გახსნილია! კურსები დაემატა „🎓 კურსებში“.',
+    'btn_renew_product' => '🔄 განახლება / ტარიფის არჩევა',
 ];

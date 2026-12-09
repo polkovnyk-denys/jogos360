@@ -1,0 +1,907 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Bot\Handlers;
+
+use App\Services\Bot\BotConfig;
+use App\Services\Bot\BotLocale;
+use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Payments\PaymentGateways;
+
+trait ProductTariffs
+{
+    private const TARIFF_CURRENCIES = ['XTR', 'UAH', 'USD', 'RUB', 'EUR', 'PLN', 'KZT', 'TRY', 'BYN', 'UZS', 'KGS', 'FREE'];
+
+    private function getTariff(int $id): ?array
+    {
+        return $this->row('SELECT * FROM {{read:tariffs}} WHERE id = ?', [$id]);
+    }
+
+    private function getTariffFolder(int $id): ?array
+    {
+        return $this->row('SELECT * FROM {{read:tariff_folders}} WHERE id = ?', [$id]);
+    }
+
+    private function formatMoneyAmount(string $currency, int $amount): string
+    {
+        if ($currency === 'FREE' || $amount <= 0) {
+            return '';
+        }
+        if ($currency === 'XTR') {
+            return $amount.' ⭐';
+        }
+        if ($amount % 100 === 0) {
+            return intdiv($amount, 100).' '.$currency;
+        }
+
+        return CheckoutService::textAmount($amount).' '.$currency;
+    }
+
+    private function formatTariffPriceLabel(string $locale, string $currency, int $amount, bool $admin = false): string
+    {
+        $formatted = $this->formatMoneyAmount($currency, $amount);
+        if ($formatted !== '') {
+            return $formatted;
+        }
+
+        return $admin
+            ? BotLocale::adminText($locale, 'tariff_free')
+            : BotLocale::text($locale, 'unlimited');
+    }
+
+    private function tariffSummaryButtonLabel(string $locale, array $tariff): string
+    {
+        $days = (int) $tariff['days'];
+        $period = BotLocale::duration($locale, $days);
+        $formatted = $this->formatMoneyAmount($tariff['currency'], (int) $tariff['amount']);
+        $price = $formatted !== '' ? $formatted : BotLocale::adminText($locale, 'tariff_free');
+        if ($tariff['kind'] === 'trial') {
+            $trialPeriod = BotLocale::duration($locale, (int) $tariff['trial_days']);
+            $trialFormatted = $this->formatMoneyAmount($tariff['currency'], (int) $tariff['trial_amount']);
+            $trialPrice = $trialFormatted !== '' ? $trialFormatted : BotLocale::adminText($locale, 'tariff_free');
+
+            return "{$tariff['title']} | {$trialPeriod} ({$trialPrice}) → {$period} | {$price}";
+        }
+
+        return "{$tariff['title']} | {$period} | {$price}";
+    }
+
+    private function tariffCurrencyOptions(bool $forAdmin = true): array
+    {
+        $rows = [];
+        $items = [
+            ['Telegram Stars ⭐', 'XTR'],
+            ['UAH', 'UAH'],
+            ['USD', 'USD'],
+            ['RUB', 'RUB'],
+            ['EUR', 'EUR'],
+            ['PLN', 'PLN'],
+            ['KZT', 'KZT'],
+            ['TRY', 'TRY'],
+            ['BYN', 'BYN'],
+            ['UZS', 'UZS'],
+            ['KGS', 'KGS'],
+            [$forAdmin ? '🎁 Бесплатно' : 'FREE', 'FREE'],
+        ];
+
+        return array_chunk($items, 3);
+    }
+
+    private function productTariffs(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,18})\.([0-9]{1,6})$/D', $argument, $match)) {
+            return;
+        }
+        $this->showProductTariffs($user, (int) $match[1], (int) $match[2], (int) $match[3]);
+    }
+
+    private function showProductTariffs(int $user, int $productId, int $folderId, int $page): void
+    {
+        $this->saveSession($user, null);
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $folder = $folderId > 0 ? $this->getTariffFolder($folderId) : null;
+        if ($folderId > 0 && (! $folder || (int) $folder['product_id'] !== $productId)) {
+            $folderId = 0;
+            $folder = null;
+        }
+
+        $locale = $this->adminLocale($user);
+        $buttons = [];
+        if ($folderId === 0) {
+            $folders = $this->query(
+                'SELECT * FROM {{read:tariff_folders}} WHERE product_id = ? ORDER BY sort_order, id',
+                [$productId],
+            )->fetchAll();
+            foreach ($folders as $f) {
+                $buttons[] = [$this->button('📁 '.$f['title'], "prod_tariffs:{$productId}.{$f['id']}.0")];
+            }
+        }
+
+        $limit = BotConfig::PAGE + 1;
+        $tariffs = $folderId > 0
+            ? $this->query(
+                'SELECT * FROM {{read:tariffs}} WHERE product_id = ? AND folder_id = ? ORDER BY sort_order, id DESC LIMIT ? OFFSET ?',
+                [$productId, $folderId, $limit, $page * BotConfig::PAGE],
+            )->fetchAll()
+            : $this->query(
+                'SELECT * FROM {{read:tariffs}} WHERE product_id = ? AND folder_id IS NULL ORDER BY sort_order, id DESC LIMIT ? OFFSET ?',
+                [$productId, $limit, $page * BotConfig::PAGE],
+            )->fetchAll();
+
+        foreach (array_slice($tariffs, 0, BotConfig::PAGE) as $tariff) {
+            $prefix = $tariff['enabled'] ? '' : '⏸ ';
+            $buttons[] = [$this->button($prefix.$this->tariffSummaryButtonLabel($locale, $tariff), "prod_tariff:{$tariff['id']}")];
+        }
+
+        $controlRow = [$this->button($this->adminUi($user, 'btn_add_tariff'), "prod_tariff_new:{$productId}.{$folderId}")];
+        if ($folderId === 0) {
+            $controlRow[] = $this->button($this->adminUi($user, 'btn_create_folder'), "prod_folder_new:{$productId}");
+        }
+        $buttons[] = $controlRow;
+
+        if ($folderId > 0) {
+            $buttons[] = [
+                $this->button($this->adminUi($user, 'btn_rename_folder'), "prod_folder_rename:{$folderId}"),
+                $this->button($this->adminUi($user, 'btn_delete_folder'), "prod_folder_del:{$folderId}"),
+            ];
+        }
+
+        $backTarget = $folderId > 0 ? "prod_tariffs:{$productId}.0.0" : "admin_product:{$productId}";
+        $header = $this->productHeader($user, $product);
+        $sectionTitle = $folder !== null
+            ? $this->adminUi($user, 'tariffs_folder_heading', ['folder' => $folder['title']])
+            : $this->adminUi($user, 'tariffs_heading');
+        $text = $header."\n\n".$sectionTitle."\n\n".$this->adminUi($user, 'tariffs_intro');
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '🗓', '📁']);
+
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, "prod_tariffs:{$productId}.{$folderId}.", $page, count($tariffs) === $limit, [$this->button($this->adminUi($user, 'btn_back'), $backTarget)], true),
+            entities: $entities ?: null,
+        );
+    }
+
+    private function beginTariffCreate(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,18})$/D', $argument, $match)) {
+            return;
+        }
+        $productId = (int) $match[1];
+        $folderId = (int) $match[2];
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            return;
+        }
+        $this->saveSession($user, null);
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_new_heading')
+            ."\n\n".$this->adminUi($user, 'tariff_choose_type');
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']);
+        $this->send($user, $text, [
+            [
+                $this->button($this->adminUi($user, 'btn_tariff_regular'), "prod_tariff_kind:{$productId}.{$folderId}.regular"),
+                $this->button($this->adminUi($user, 'btn_tariff_trial'), "prod_tariff_kind:{$productId}.{$folderId}.trial"),
+            ],
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$productId}.{$folderId}.0")],
+        ], entities: $entities ?: null);
+    }
+
+    private function chooseTariffKind(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,18})\.(regular|trial)$/D', $argument, $match)) {
+            return;
+        }
+        $productId = (int) $match[1];
+        $folderId = (int) $match[2];
+        $kind = $match[3];
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            return;
+        }
+        $this->saveSession($user, [
+            'type' => 'tariff_create',
+            'step' => 'title',
+            'product_id' => $productId,
+            'folder_id' => $folderId,
+            'kind' => $kind,
+        ]);
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_new_heading')
+            ."\n\n".$this->adminUi($user, 'tariff_prompt_title');
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']);
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$productId}.{$folderId}.0")],
+        ], entities: $entities ?: null);
+    }
+
+    private function chooseTariffCurrency(int $user, string $currency): void
+    {
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'tariff_create' || ($session['step'] ?? '') !== 'currency'
+            || ! in_array($currency, self::TARIFF_CURRENCIES, true)) {
+            return;
+        }
+        $productId = (int) $session['product_id'];
+        $folderId = (int) $session['folder_id'];
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+
+        if ($currency === 'FREE') {
+            $nextStep = $session['kind'] === 'trial' ? 'trial_days' : 'days';
+            $this->saveSession($user, [...$session, 'step' => $nextStep, 'currency' => 'FREE', 'amount' => 0, 'trial_amount' => 0]);
+            if ($nextStep === 'trial_days') {
+                $this->promptTariffTrialDays($user, $product, $folderId);
+            } else {
+                $this->promptTariffDays($user, $product, $folderId);
+            }
+
+            return;
+        }
+
+        $this->saveSession($user, [...$session, 'step' => 'price', 'currency' => $currency]);
+        $prompt = $currency === 'XTR'
+            ? $this->adminUi($user, 'tariff_prompt_price_stars')
+            : $this->adminUi($user, 'tariff_prompt_price_fiat', ['currency' => $currency]);
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_new_heading')
+            ."\n\n".$prompt;
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$productId}.{$folderId}.0")],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
+    }
+
+    private function chooseTariffDaysPreset(int $user, string $argument): void
+    {
+        if (! ctype_digit($argument)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') === 'tariff_create' && in_array($session['step'] ?? '', ['days', 'trial_days'], true)) {
+            $this->tariffInput($user, $session, $argument);
+        } elseif (($session['type'] ?? '') === 'tariff_edit' && in_array($session['field'] ?? '', ['days', 'trial_days'], true)) {
+            $this->tariffEditInput($user, $session, $argument);
+        }
+    }
+
+    private function promptTariffCurrency(int $user, array $product, int $folderId): void
+    {
+        $buttons = [];
+        foreach ($this->tariffCurrencyOptions() as $row) {
+            $buttons[] = array_map(
+                fn (array $pair): array => $this->button($pair[0], 'prod_tariff_cur:'.$pair[1]),
+                $row,
+            );
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$product['id']}.{$folderId}.0")];
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_new_heading')
+            ."\n\n".$this->adminUi($user, 'tariff_choose_currency');
+        $this->send($user, $text, $buttons, entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
+    }
+
+    private function promptTariffTrialDays(int $user, array $product, int $folderId): void
+    {
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_new_heading')
+            ."\n\n".$this->adminUi($user, 'tariff_prompt_trial_days');
+        $this->send($user, $text, [
+            [
+                $this->button('3 '.BotLocale::adminText($this->adminLocale($user), 'unit_days_short'), 'prod_tariff_days:3'),
+                $this->button('7 '.BotLocale::adminText($this->adminLocale($user), 'unit_days_short'), 'prod_tariff_days:7'),
+                $this->button('14 '.BotLocale::adminText($this->adminLocale($user), 'unit_days_short'), 'prod_tariff_days:14'),
+            ],
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$product['id']}.{$folderId}.0")],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
+    }
+
+    private function promptTariffDays(int $user, array $product, int $folderId, string $cancelAction = ''): void
+    {
+        $locale = $this->adminLocale($user);
+        $cancel = $cancelAction !== '' ? $cancelAction : "prod_tariffs:{$product['id']}.{$folderId}.0";
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_prompt_days');
+        $this->send($user, $text, [
+            [
+                $this->button(BotLocale::duration($locale, 1), 'prod_tariff_days:1'),
+                $this->button(BotLocale::duration($locale, 7), 'prod_tariff_days:7'),
+            ],
+            [
+                $this->button(BotLocale::duration($locale, 30), 'prod_tariff_days:30'),
+                $this->button(BotLocale::duration($locale, 365), 'prod_tariff_days:365'),
+            ],
+            [$this->button(BotLocale::duration($locale, 0), 'prod_tariff_days:0')],
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancel)],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚']) ?: null);
+    }
+
+    private function parseTariffAmount(string $currency, string $text): ?int
+    {
+        if ($currency === 'XTR') {
+            $value = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 25000]]);
+
+            return $value === false ? null : $value;
+        }
+        $cents = CheckoutService::cents($text);
+        if ($cents === null) {
+            return null;
+        }
+        if ($currency === 'USD' && $cents > 0 && $cents < 50) {
+            return null;
+        }
+
+        return $cents;
+    }
+
+    private function tariffInput(int $user, array $session, string $text): void
+    {
+        $productId = (int) ($session['product_id'] ?? 0);
+        $folderId = (int) ($session['folder_id'] ?? 0);
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        $step = $session['step'] ?? '';
+
+        if ($step === 'title') {
+            if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
+                $this->send($user, $this->adminUi($user, 'tariff_title_invalid'));
+
+                return;
+            }
+            $this->saveSession($user, [...$session, 'step' => 'currency', 'title' => $text]);
+            $this->promptTariffCurrency($user, $product, $folderId);
+
+            return;
+        }
+
+        if ($step === 'price') {
+            $currency = (string) ($session['currency'] ?? 'XTR');
+            $amount = $this->parseTariffAmount($currency, $text);
+            if ($amount === null) {
+                $this->send($user, $currency === 'XTR'
+                    ? $this->adminUi($user, 'course_price_invalid')
+                    : $this->adminUi($user, 'ext_price_invalid', ['currency' => $currency]));
+
+                return;
+            }
+            $nextStep = $session['kind'] === 'trial' ? 'trial_days' : 'days';
+            $this->saveSession($user, [...$session, 'step' => $nextStep, 'amount' => $amount]);
+            if ($nextStep === 'trial_days') {
+                $this->promptTariffTrialDays($user, $product, $folderId);
+            } else {
+                $this->promptTariffDays($user, $product, $folderId);
+            }
+
+            return;
+        }
+
+        if ($step === 'trial_days') {
+            $days = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
+            if ($days === false) {
+                $this->send($user, $this->adminUi($user, 'tariff_trial_days_invalid'));
+
+                return;
+            }
+            if (($session['currency'] ?? '') === 'FREE') {
+                $this->saveSession($user, [...$session, 'step' => 'days', 'trial_days' => $days, 'trial_amount' => 0]);
+                $this->promptTariffDays($user, $product, $folderId);
+
+                return;
+            }
+            $this->saveSession($user, [...$session, 'step' => 'trial_amount', 'trial_days' => $days]);
+            $prompt = $session['currency'] === 'XTR'
+                ? $this->adminUi($user, 'tariff_prompt_trial_price_stars')
+                : $this->adminUi($user, 'tariff_prompt_trial_price_fiat', ['currency' => $session['currency']]);
+            $this->send($user, $prompt, [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$productId}.{$folderId}.0")],
+            ]);
+
+            return;
+        }
+
+        if ($step === 'trial_amount') {
+            $currency = (string) ($session['currency'] ?? 'XTR');
+            $amount = $this->parseTariffAmount($currency, $text);
+            if ($amount === null) {
+                $this->send($user, $currency === 'XTR'
+                    ? $this->adminUi($user, 'course_price_invalid')
+                    : $this->adminUi($user, 'ext_price_invalid', ['currency' => $currency]));
+
+                return;
+            }
+            $this->saveSession($user, [...$session, 'step' => 'days', 'trial_amount' => $amount]);
+            $this->promptTariffDays($user, $product, $folderId);
+
+            return;
+        }
+
+        if ($step === 'days') {
+            $days = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 3650]]);
+            if ($days === false) {
+                $this->send($user, $this->adminUi($user, 'course_days_invalid'));
+
+                return;
+            }
+            $tariffId = $this->transaction(function () use ($session, $productId, $folderId, $days): int {
+                $this->query(
+                    'INSERT INTO bot_tariffs (store_id, id, product_id, folder_id, kind, title, currency, amount, days, trial_days, trial_amount, enabled, sort_order, created_at)
+                     VALUES ({{store}}, {{next:tariffs}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)',
+                    [
+                        $productId,
+                        $folderId > 0 ? $folderId : null,
+                        $session['kind'],
+                        $session['title'],
+                        $session['currency'],
+                        (int) ($session['amount'] ?? 0),
+                        $days,
+                        (int) ($session['trial_days'] ?? 0),
+                        (int) ($session['trial_amount'] ?? 0),
+                        time(),
+                    ],
+                );
+
+                return (int) $this->database->lastInsertId();
+            });
+            $this->saveSession($user, null);
+            $this->tariffCard($user, $tariffId);
+        }
+    }
+
+    private function tariffCard(int $user, int $id): void
+    {
+        $this->saveSession($user, null);
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $product = $this->getProduct((int) $tariff['product_id']);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $locale = $this->adminLocale($user);
+        $folderId = (int) ($tariff['folder_id'] ?? 0);
+        $folder = $folderId > 0 ? ($this->getTariffFolder($folderId)['title'] ?? $this->adminUi($user, 'tariff_folder_none')) : $this->adminUi($user, 'tariff_folder_none');
+        $typeLabel = $this->adminUi($user, $tariff['kind'] === 'trial' ? 'tariff_type_trial' : 'tariff_type_regular');
+        $priceLabel = $this->formatTariffPriceLabel($locale, $tariff['currency'], (int) $tariff['amount'], true);
+        if ($tariff['amount'] === 0 || $tariff['currency'] === 'FREE') {
+            $priceLabel = $this->adminUi($user, 'tariff_free');
+        }
+        $termLabel = BotLocale::duration($locale, (int) $tariff['days']);
+        $statusLabel = $this->adminUi($user, $tariff['enabled'] ? 'tariff_status_on' : 'tariff_status_off');
+        $trialLine = '';
+        if ($tariff['kind'] === 'trial') {
+            $trialPrice = (int) $tariff['trial_amount'] > 0
+                ? $this->formatMoneyAmount($tariff['currency'], (int) $tariff['trial_amount'])
+                : $this->adminUi($user, 'tariff_free');
+            $trialLine = "\n".$this->adminUi($user, 'tariff_trial_line', [
+                'days' => BotLocale::duration($locale, (int) $tariff['trial_days']),
+                'price' => $trialPrice,
+            ]);
+        }
+
+        $text = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_card_body', [
+                'title' => $tariff['title'],
+                'type' => $typeLabel,
+                'currency' => $tariff['currency'],
+                'price' => $priceLabel,
+                'term' => $termLabel,
+                'folder' => $folder,
+                'status' => $statusLabel,
+                'trial' => $trialLine,
+            ]);
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '🗓']);
+
+        $buttons = [
+            [
+                $this->button($this->adminUi($user, 'btn_prod_rename'), "tariff_edit:{$id}.title"),
+                $this->button($this->adminUi($user, 'btn_tariff_price'), "tariff_edit:{$id}.price"),
+            ],
+            [
+                $this->button($this->adminUi($user, 'btn_tariff_currency'), "tariff_cur:{$id}"),
+                $this->button($this->adminUi($user, 'btn_tariff_days'), "tariff_edit:{$id}.days"),
+            ],
+        ];
+        if ($tariff['kind'] === 'trial') {
+            $buttons[] = [
+                $this->button($this->adminUi($user, 'btn_tariff_trial_days'), "tariff_edit:{$id}.trial_days"),
+                $this->button($this->adminUi($user, 'btn_tariff_trial_price'), "tariff_edit:{$id}.trial_price"),
+            ];
+        }
+        $buttons[] = [
+            $this->button($this->adminUi($user, 'btn_tariff_folder'), "tariff_folder:{$id}"),
+            $this->button($this->adminUi($user, 'btn_tariff_orders'), "tariff_orders:{$id}.0"),
+        ];
+        if ($this->checkout !== null && $tariff['currency'] === 'USD') {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_ext_catalog'), "tariff_ext:{$id}")];
+        }
+        $buttons[] = [
+            $this->button($this->adminUi($user, $tariff['enabled'] ? 'btn_disable' : 'btn_enable'), "tariff_toggle:{$id}"),
+            $this->button($this->adminUi($user, 'btn_prod_delete'), "tariff_del:{$id}"),
+        ];
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariffs:{$tariff['product_id']}.{$folderId}.0")];
+
+        $this->send($user, $text, $buttons, entities: $entities ?: null);
+    }
+
+    private function beginTariffEdit(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.(title|price|days|trial_days|trial_price)$/D', $argument, $match)) {
+            return;
+        }
+        $id = (int) $match[1];
+        $field = $match[2];
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            return;
+        }
+        $product = $this->getProduct((int) $tariff['product_id']);
+        $this->saveSession($user, ['type' => 'tariff_edit', 'tariff_id' => $id, 'field' => $field]);
+
+        if ($field === 'days' && $product) {
+            $this->promptTariffDays($user, $product, (int) ($tariff['folder_id'] ?? 0), "prod_tariff:{$id}");
+
+            return;
+        }
+
+        $prompt = match ($field) {
+            'title' => $this->adminUi($user, 'tariff_prompt_title'),
+            'price' => $tariff['currency'] === 'XTR'
+                ? $this->adminUi($user, 'tariff_prompt_price_stars')
+                : $this->adminUi($user, 'tariff_prompt_price_fiat', ['currency' => $tariff['currency']]),
+            'trial_days' => $this->adminUi($user, 'tariff_prompt_trial_days'),
+            'trial_price' => $tariff['currency'] === 'XTR'
+                ? $this->adminUi($user, 'tariff_prompt_trial_price_stars')
+                : $this->adminUi($user, 'tariff_prompt_trial_price_fiat', ['currency' => $tariff['currency']]),
+            default => $this->adminUi($user, 'tariff_prompt_days'),
+        };
+        $this->send($user, $prompt, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariff:{$id}")],
+        ]);
+    }
+
+    private function tariffEditInput(int $user, array $session, string $text): void
+    {
+        $id = (int) ($session['tariff_id'] ?? 0);
+        $field = (string) ($session['field'] ?? '');
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+
+        if ($field === 'title') {
+            if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
+                $this->send($user, $this->adminUi($user, 'tariff_title_invalid'));
+
+                return;
+            }
+            $this->query('UPDATE bot_tariffs SET title = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
+        } elseif ($field === 'price' || $field === 'trial_price') {
+            $currency = $tariff['currency'] === 'FREE' ? 'USD' : $tariff['currency'];
+            $amount = $this->parseTariffAmount($currency, $text);
+            if ($amount === null) {
+                $this->send($user, $currency === 'XTR'
+                    ? $this->adminUi($user, 'course_price_invalid')
+                    : $this->adminUi($user, 'ext_price_invalid', ['currency' => $currency]));
+
+                return;
+            }
+            $col = $field === 'price' ? 'amount' : 'trial_amount';
+            $this->query("UPDATE bot_tariffs SET {$col} = ?, currency = ? WHERE {{store}} = store_id AND id = ?", [$amount, $amount === 0 && $tariff['currency'] === 'FREE' ? 'FREE' : $currency, $id]);
+        } elseif ($field === 'days') {
+            $days = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 3650]]);
+            if ($days === false) {
+                $this->send($user, $this->adminUi($user, 'course_days_invalid'));
+
+                return;
+            }
+            $this->query('UPDATE bot_tariffs SET days = ? WHERE {{store}} = store_id AND id = ?', [$days, $id]);
+        } elseif ($field === 'trial_days') {
+            $days = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
+            if ($days === false) {
+                $this->send($user, $this->adminUi($user, 'tariff_trial_days_invalid'));
+
+                return;
+            }
+            $this->query('UPDATE bot_tariffs SET trial_days = ? WHERE {{store}} = store_id AND id = ?', [$days, $id]);
+        }
+
+        $this->saveSession($user, null);
+        $this->tariffCard($user, $id);
+    }
+
+    private function editTariffCurrencyMenu(int $user, int $id): void
+    {
+        if (! $this->getTariff($id)) {
+            return;
+        }
+        $buttons = [];
+        foreach ($this->tariffCurrencyOptions() as $row) {
+            $buttons[] = array_map(
+                fn (array $pair): array => $this->button($pair[0], "tariff_cur_set:{$id}.{$pair[1]}"),
+                $row,
+            );
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")];
+        $this->send($user, $this->adminUi($user, 'tariff_choose_currency'), $buttons);
+    }
+
+    private function setTariffCurrency(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([A-Z]+)$/D', $argument, $match)
+            || ! in_array($match[2], self::TARIFF_CURRENCIES, true)) {
+            return;
+        }
+        $id = (int) $match[1];
+        $currency = $match[2];
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            return;
+        }
+        if ($currency === 'FREE') {
+            $this->query('UPDATE bot_tariffs SET currency = ?, amount = 0, trial_amount = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
+        } else {
+            $this->query('UPDATE bot_tariffs SET currency = ? WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
+        }
+        $this->tariffCard($user, $id);
+    }
+
+    private function tariffFolderMenu(int $user, int $id): void
+    {
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            return;
+        }
+        $folders = $this->query(
+            'SELECT * FROM {{read:tariff_folders}} WHERE product_id = ? ORDER BY sort_order, id',
+            [$tariff['product_id']],
+        )->fetchAll();
+        $buttons = [
+            [$this->button(($tariff['folder_id'] === null ? '● ' : '').$this->adminUi($user, 'tariff_folder_none'), "tariff_folder_set:{$id}.0")],
+        ];
+        foreach ($folders as $f) {
+            $prefix = (int) $tariff['folder_id'] === (int) $f['id'] ? '● ' : '';
+            $buttons[] = [$this->button($prefix.'📁 '.$f['title'], "tariff_folder_set:{$id}.{$f['id']}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")];
+        $this->send($user, $this->adminUi($user, 'tariff_folder_choose'), $buttons);
+    }
+
+    private function setTariffFolder(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,18})$/D', $argument, $match)) {
+            return;
+        }
+        $id = (int) $match[1];
+        $folderId = (int) $match[2];
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            return;
+        }
+        if ($folderId > 0) {
+            $folder = $this->getTariffFolder($folderId);
+            if (! $folder || (int) $folder['product_id'] !== (int) $tariff['product_id']) {
+                return;
+            }
+        }
+        $this->query('UPDATE bot_tariffs SET folder_id = ? WHERE {{store}} = store_id AND id = ?', [$folderId > 0 ? $folderId : null, $id]);
+        $this->tariffCard($user, $id);
+    }
+
+    private function toggleTariffEnabled(int $user, int $id): void
+    {
+        $this->query('UPDATE bot_tariffs SET enabled = 1 - enabled WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->tariffCard($user, $id);
+    }
+
+    private function confirmTariffDelete(int $user, int $id, bool $confirmed): void
+    {
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            return;
+        }
+        if (! $confirmed) {
+            $this->send($user, $this->adminUi($user, 'tariff_delete_confirm', ['title' => $tariff['title']]), [
+                [$this->button($this->adminUi($user, 'btn_confirm_delete'), "tariff_del_yes:{$id}")],
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariff:{$id}")],
+            ]);
+
+            return;
+        }
+        $productId = (int) $tariff['product_id'];
+        $folderId = (int) ($tariff['folder_id'] ?? 0);
+        $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
+            $this->query('DELETE FROM bot_tariffs WHERE {{store}} = store_id AND id = ?', [$id]);
+        });
+        $this->showProductTariffs($user, $productId, $folderId, 0);
+    }
+
+    private function tariffExternalCatalogMenu(int $user, int $id): void
+    {
+        $tariff = $this->getTariff($id);
+        if (! $tariff || ! $this->checkout) {
+            return;
+        }
+        $buttons = [];
+        foreach (PaymentGateways::CATALOG as $provider => $field) {
+            $linked = $this->checkout->tariffProduct($id, $provider) !== null;
+            $label = CheckoutService::PROVIDERS[$provider].' · '.$this->adminUi($user, $linked ? 'prod_linked' : 'prod_link');
+            $buttons[] = [$this->button($label, "tariff_ext_set:{$id}.{$provider}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")];
+        $this->send($user, $this->adminUi($user, 'tariff_ext_title', ['title' => $tariff['title']]), $buttons);
+    }
+
+    private function beginTariffExternalProduct(int $user, string $argument): void
+    {
+        if (! $this->checkout || ! preg_match('/^([1-9][0-9]{0,17})\.([a-z]+)$/D', $argument, $match)
+            || ! isset(PaymentGateways::CATALOG[$match[2]]) || ! $this->getTariff((int) $match[1])) {
+            return;
+        }
+        $tariffId = (int) $match[1];
+        $provider = $match[2];
+        $saved = $this->checkout->tariffProduct($tariffId, $provider);
+        $current = $saved === null ? '' : $this->adminUi($user, 'ext_prod_current', ['saved' => $saved]);
+        $this->saveSession($user, ['type' => 'tariff_ext_product', 'tariff_id' => $tariffId, 'provider' => $provider]);
+        $this->send($user, $this->adminUi($user, 'ext_prod_prompt', ['field' => PaymentGateways::CATALOG[$provider]]).$current, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "tariff_ext:{$tariffId}")],
+        ]);
+    }
+
+    private function saveTariffExternalProduct(int $user, array $session, string $value): void
+    {
+        $tariffId = (int) ($session['tariff_id'] ?? 0);
+        $provider = (string) ($session['provider'] ?? '');
+        if (! $this->checkout || ! $this->getTariff($tariffId)) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        if ($value !== '0' && ! PaymentGateways::validProduct($provider, $value)) {
+            $this->send($user, $this->adminUi($user, 'ext_prod_invalid'));
+
+            return;
+        }
+        $this->checkout->setTariffProduct($tariffId, $provider, $value === '0' ? null : $value);
+        $this->saveSession($user, null);
+        $this->tariffExternalCatalogMenu($user, $tariffId);
+    }
+
+    private function tariffOrders(int $user, int $tariffId, int $page): void
+    {
+        $tariff = $this->getTariff($tariffId);
+        if (! $tariff) {
+            return;
+        }
+        $limit = BotConfig::PAGE + 1;
+        $buttons = [];
+        if ($tariff['currency'] === 'XTR') {
+            $payments = $this->query(
+                'SELECT p.id, p.refunded_at, o.user_id, o.stars FROM {{read:payments:p}}
+                 JOIN {{read:orders:o}} USING (payload) WHERE o.tariff_id = ? ORDER BY p.id DESC LIMIT ? OFFSET ?',
+                [$tariffId, $limit, $page * BotConfig::PAGE],
+            )->fetchAll();
+            foreach (array_slice($payments, 0, BotConfig::PAGE) as $p) {
+                $status = $p['refunded_at'] ? $this->adminUi($user, 'sales_refunded_tag') : "{$p['stars']} ⭐";
+                $buttons[] = [$this->button("#{$p['id']} · {$p['user_id']} · {$status}", "refund_info:{$p['id']}")];
+            }
+            $hasNext = count($payments) === $limit;
+        } elseif ($this->checkout !== null) {
+            $orders = $this->checkout->tariffOrders($tariffId, $limit, $page * BotConfig::PAGE);
+            foreach (array_slice($orders, 0, BotConfig::PAGE) as $o) {
+                $state = $o['state'] === 'pending' && $o['transfer_reference'] !== null
+                    ? $this->adminUi($user, 'order_manual_review')
+                    : $this->externalState($user, $o['state']);
+                $label = $o['provider'] === 'promo'
+                    ? $this->adminUi($user, 'order_promo_provider')
+                    : (CheckoutService::PROVIDERS[$o['provider']] ?? $o['provider']);
+                $buttons[] = [$this->button("#{$o['id']} · {$label} · {$state}", "ext_order:{$o['id']}")];
+            }
+            $hasNext = count($orders) === $limit;
+        } else {
+            $hasNext = false;
+        }
+
+        $text = $buttons === [] ? $this->adminUi($user, 'ext_orders_empty') : $this->adminUi($user, 'ext_orders_title');
+        $this->send($user, $text, $this->pages(
+            $user, $buttons, "tariff_orders:{$tariffId}.", $page, $hasNext, [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$tariffId}")], true,
+        ));
+    }
+
+    private function beginFolderCreate(int $user, int $productId): void
+    {
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'folder_create', 'product_id' => $productId]);
+        $this->send($user, $this->adminUi($user, 'folder_prompt_title'), [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$productId}.0.0")],
+        ]);
+    }
+
+    private function beginFolderRename(int $user, int $folderId): void
+    {
+        $folder = $this->getTariffFolder($folderId);
+        if (! $folder) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'folder_rename', 'folder_id' => $folderId]);
+        $this->send($user, $this->adminUi($user, 'folder_prompt_title'), [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$folder['product_id']}.{$folderId}.0")],
+        ]);
+    }
+
+    private function saveFolderTitle(int $user, array $session, string $text): void
+    {
+        if ($text === '' || mb_strlen($text) > 40 || str_contains($text, "\n")) {
+            $this->send($user, $this->adminUi($user, 'prompt_title_invalid'));
+
+            return;
+        }
+        if (($session['type'] ?? '') === 'folder_create') {
+            $productId = (int) $session['product_id'];
+            if (! $this->getProduct($productId)) {
+                $this->saveSession($user, null);
+
+                return;
+            }
+            $folderId = $this->transaction(function () use ($productId, $text): int {
+                $this->query(
+                    'INSERT INTO bot_tariff_folders (store_id, id, product_id, title, sort_order) VALUES ({{store}}, {{next:tariff_folders}}, ?, ?, 0)',
+                    [$productId, $text],
+                );
+
+                return (int) $this->database->lastInsertId();
+            });
+            $this->saveSession($user, null);
+            $this->showProductTariffs($user, $productId, $folderId, 0);
+
+            return;
+        }
+        if (($session['type'] ?? '') === 'folder_rename') {
+            $folderId = (int) $session['folder_id'];
+            $folder = $this->getTariffFolder($folderId);
+            $this->saveSession($user, null);
+            if (! $folder) {
+                return;
+            }
+            $this->query('UPDATE bot_tariff_folders SET title = ? WHERE {{store}} = store_id AND id = ?', [$text, $folderId]);
+            $this->showProductTariffs($user, (int) $folder['product_id'], $folderId, 0);
+        }
+    }
+
+    private function deleteTariffFolder(int $user, int $folderId): void
+    {
+        $folder = $this->getTariffFolder($folderId);
+        if (! $folder) {
+            return;
+        }
+        $productId = (int) $folder['product_id'];
+        $this->transaction(function () use ($folderId): void {
+            $this->query('UPDATE bot_tariffs SET folder_id = NULL WHERE {{store}} = store_id AND folder_id = ?', [$folderId]);
+            $this->query('DELETE FROM bot_tariff_folders WHERE {{store}} = store_id AND id = ?', [$folderId]);
+        });
+        $this->showProductTariffs($user, $productId, 0, 0);
+    }
+}

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
+use App\Services\Bot\BotLocale;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Telegram\TelegramError;
 
@@ -212,7 +213,7 @@ trait GiftsAndDonations
 
     private function claimGift(int $user, string $token): void
     {
-        $courseId = $this->transaction(function () use ($user, $token): ?int {
+        $result = $this->transaction(function () use ($user, $token): ?array {
             $gift = $this->row("SELECT * FROM {{read:gifts}} WHERE token = ? AND state = 'active'", [$token]);
             if (! $gift) {
                 return null;
@@ -226,23 +227,128 @@ trait GiftsAndDonations
                 return null;
             }
             $course = (int) $gift['course_id'];
-            $existing = $this->access($user, $course);
-            $start = max($now, $existing['expires_at'] ?? $now);
-            $this->grant($user, $course, "gift:{$gift['id']}", $start, (int) $gift['days']);
-            $this->enqueue('purchase', "gift_purchase:{$gift['id']}", $user, $course, $now);
+            $productId = $gift['product_id'] !== null ? (int) $gift['product_id'] : null;
+            if ($productId !== null && $product = $this->getProduct($productId)) {
+                $tariff = ! empty($gift['tariff_id']) ? $this->getTariff((int) $gift['tariff_id']) : null;
+                $this->grantProductAccess($user, $product, $tariff, "gift:{$gift['id']}", $now, (int) $gift['days'], 'purchase', "gift_purchase:{$gift['id']}");
+            } else {
+                $existing = $this->access($user, $course);
+                $start = max($now, $existing['expires_at'] ?? $now);
+                $this->grant($user, $course, "gift:{$gift['id']}", $start, (int) $gift['days']);
+                $this->enqueue('purchase', "gift_purchase:{$gift['id']}", $user, $course, $now);
+            }
 
-            return $course;
+            return ['course' => $course, 'product' => $productId];
         });
 
-        if ($courseId === null) {
+        if ($result === null) {
             $this->send($user, $this->ui($user, 'gift_failed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
             ]);
 
             return;
         }
-        $this->send($user, $this->ui($user, 'gift_claimed'));
-        $this->course($user, $courseId);
+        $this->send($user, $this->ui($user, 'gift_claimed'), $result['product'] !== null ? [
+            [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
+            [$this->button($this->ui($user, 'home'), 'menu')],
+        ] : []);
+        if ($result['product'] === null) {
+            $this->course($user, $result['course']);
+        }
+    }
+
+    private function giftProductMenu(int $user, int $productId): void
+    {
+        $product = $this->getProduct($productId);
+        if (! $product || ! $product['published'] || ! $this->giftsEnabled()) {
+            $this->product($user, $productId);
+
+            return;
+        }
+        $tariffs = $this->query(
+            'SELECT * FROM {{read:tariffs}} WHERE product_id = ? AND enabled = 1 ORDER BY id',
+            [$productId],
+        )->fetchAll();
+        $locale = $this->language($user);
+        $buttons = [];
+        foreach ($tariffs as $tariff) {
+            $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+            $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
+            $term = BotLocale::duration($locale, $days);
+            if ($tariff['currency'] === 'XTR' && $amount > 0 && $this->paymentsEnabled()) {
+                $buttons[] = [$this->button("🎁 {$tariff['title']} · {$term} ({$amount} ⭐)", "gift_tariff_stars:{$tariff['id']}")];
+            } elseif ($this->checkout !== null && ! in_array($tariff['currency'], ['XTR', 'FREE'], true) && $amount > 0
+                && $this->checkout->availableForTariff((int) $tariff['id'], $tariff['currency'], $amount)) {
+                $price = $this->formatMoneyAmount($tariff['currency'], $amount);
+                $buttons[] = [['text' => "🎁 {$tariff['title']} · {$term} ({$price})", 'url' => $this->checkout->link('product', [
+                    'product' => $productId, 'tariff' => $tariff['id'], 'gift' => 1, 'lang' => $locale,
+                ])]];
+            } elseif ($this->isTestPaymentEnabled()) {
+                $buttons[] = [$this->button("🧪 🎁 {$tariff['title']} · {$term}", "gift_tariff_test:{$tariff['id']}")];
+            }
+        }
+        if ($buttons === []) {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "product:{$productId}")],
+            ]);
+
+            return;
+        }
+        $buttons[] = [$this->button($this->ui($user, 'back'), "product:{$productId}")];
+        $this->send($user, $this->ui($user, 'gift_intro', ['title' => $product['title']]), $buttons);
+    }
+
+    private function buyTariffGiftWithStars(int $user, int $tariffId): void
+    {
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        $amount = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount']) : 0;
+        $days = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days']) : 0;
+        if (! $product || ! $product['published'] || ! $tariff['enabled'] || $tariff['currency'] !== 'XTR' || $amount <= 0
+            || ! $this->giftsEnabled() || ! $this->paymentsEnabled()) {
+            return;
+        }
+        $courseIds = $this->productResourceCourseIds((int) $product['id']);
+        $firstCourse = $courseIds[0] ?? 0;
+        $payload = bin2hex(random_bytes(16));
+        $this->transaction(function () use ($user, $product, $tariff, $firstCourse, $amount, $days, $payload): void {
+            $token = bin2hex(random_bytes(12));
+            $this->query(
+                "INSERT INTO bot_gifts (store_id, id, token, course_id, product_id, tariff_id, days, buyer_user_id, source, state, created_at)
+                 VALUES ({{store}}, {{next:gifts}}, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                [$token, $firstCourse, $product['id'], $tariff['id'], $days, $user, "order:{$payload}", time()],
+            );
+            $giftId = (int) $this->database->lastInsertId();
+            $this->query(
+                'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, days, issued_at, gift_id)
+                 VALUES ({{store}}, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [$payload, $user, $firstCourse, $product['id'], $tariff['id'], $amount, $days, time(), $giftId],
+            );
+        });
+        $this->invoice($user, $payload);
+    }
+
+    private function buyTariffTestGift(int $user, int $tariffId): void
+    {
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        if (! $product || ! $product['published'] || ! $tariff['enabled'] || ! $this->giftsEnabled() || ! $this->isTestPaymentEnabled()) {
+            return;
+        }
+        $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
+        $firstCourse = $this->productResourceCourseIds((int) $product['id'])[0] ?? 0;
+        $token = $this->transaction(function () use ($user, $product, $tariff, $firstCourse, $days): string {
+            $token = bin2hex(random_bytes(12));
+            $now = time();
+            $this->query(
+                "INSERT INTO bot_gifts (store_id, id, token, course_id, product_id, tariff_id, days, buyer_user_id, source, state, created_at)
+                 VALUES ({{store}}, {{next:gifts}}, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+                [$token, $firstCourse, $product['id'], $tariff['id'], $days, $user, "test:{$now}", $now],
+            );
+
+            return $token;
+        });
+        $this->sendGiftShare($user, $token);
     }
 
     private function donateMenu(int $user): void

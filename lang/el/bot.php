@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'Μη έγκυρη ζώνη ώρας. Παράδειγμα: Europe/Kyiv ή UTC.',
     'email_prompt' => 'Στείλτε το email σας (ή στείλτε "-" για διαγραφή):',
     'email_invalid' => 'Μη έγκυρο email. Στείλτε διεύθυνση όπως name@example.com ή "-".',
+    'product_closed' => 'Αυτό το προϊόν δεν είναι διαθέσιμο ή έχει κλείσει από τον δημιουργό.',
+    'product_resources_header' => 'Περιλαμβανόμενα μαθήματα:',
+    'free_badge' => 'δωρεάν',
+    'tariff_price_line' => 'Τιμή — :price',
+    'tariff_after_trial' => 'Έπειτα: :period — :price',
+    'product_enrolled' => '✅ Η πρόσβαση άνοιξε! Τα μαθήματα προστέθηκαν στα «🎓 Μαθήματα».',
+    'btn_renew_product' => '🔄 Ανανέωση / Επιλογή πλάνου',
 ];

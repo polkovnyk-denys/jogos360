@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'Geçersiz saat dilimi. Örnek: Europe/Kyiv veya UTC.',
     'email_prompt' => 'E-posta adresinizi gönderin (veya silmek için "-" gönderin):',
     'email_invalid' => 'Geçersiz e-posta. Lütfen name@example.com şeklinde bir adres veya "-" gönderin.',
+    'product_closed' => 'Bu ürün şu anda kullanılamıyor veya oluşturucu tarafından kapatıldı.',
+    'product_resources_header' => 'Dahil edilen kurslar:',
+    'free_badge' => 'ücretsiz',
+    'tariff_price_line' => 'Ücret — :price',
+    'tariff_after_trial' => 'Sonra: :period — :price',
+    'product_enrolled' => '✅ Erişim verildi! Kurslar "🎓 Kurslar" bölümüne eklendi.',
+    'btn_renew_product' => '🔄 Yenile / Plan seç',
 ];

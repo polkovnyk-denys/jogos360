@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'Zona waktu tidak valid. Contoh: Europe/Kyiv atau UTC.',
     'email_prompt' => 'Kirim alamat email Anda (atau kirim "-" untuk menghapus):',
     'email_invalid' => 'Email tidak valid. Kirim alamat seperti name@example.com atau "-".',
+    'product_closed' => 'Produk ini sedang tidak tersedia atau ditutup oleh pembuat.',
+    'product_resources_header' => 'Kursus yang termasuk:',
+    'free_badge' => 'gratis',
+    'tariff_price_line' => 'Harga — :price',
+    'tariff_after_trial' => 'Selanjutnya: :period — :price',
+    'product_enrolled' => '✅ Akses dibuka! Kursus ditambahkan ke "🎓 Kursus".',
+    'btn_renew_product' => '🔄 Perpanjang / Pilih paket',
 ];

@@ -105,6 +105,39 @@ trait TelegramStars
             return null;
         }
 
+        $raw = $this->row(
+            'SELECT o.* FROM {{read:orders:o}}
+             WHERE o.payload = ? AND o.user_id = ? AND o.issued_at >= ?
+               AND NOT EXISTS (SELECT 1 FROM {{read:payments:p}} WHERE p.payload = o.payload)',
+            [$payload, $user, time() - 1800],
+        );
+        if (! $raw) {
+            return null;
+        }
+
+        if ($raw['product_id'] !== null) {
+            $product = $this->getProduct((int) $raw['product_id']);
+            $tariff = ! empty($raw['tariff_id']) ? $this->getTariff((int) $raw['tariff_id']) : null;
+            if (! $product || ! $product['published'] || ! $tariff || ! $tariff['enabled'] || $tariff['currency'] !== 'XTR') {
+                return null;
+            }
+            $expectedDays = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
+            $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+            if ($expectedDays !== (int) $raw['days']) {
+                return null;
+            }
+            $order = $raw + ['title' => $product['title'], 'course_stars' => $baseAmount];
+            if ($raw['promo_id'] === null) {
+                return $baseAmount === (int) $raw['stars'] ? $order : null;
+            }
+            $promo = $this->findValidProductPromo((string) $raw['promo_code'], (int) $raw['product_id']);
+            if (! $promo || (int) $promo['id'] !== (int) $raw['promo_id']) {
+                return null;
+            }
+
+            return self::discountedAmount($baseAmount, (int) $promo['percent']) === (int) $raw['stars'] ? $order : null;
+        }
+
         $order = $this->row(
             'SELECT o.*, c.title, c.stars AS course_stars FROM {{read:orders:o}} JOIN {{read:courses:c}} ON c.id = o.course_id
              WHERE o.payload = ? AND o.user_id = ? AND o.issued_at >= ? AND c.published = 1
@@ -149,9 +182,12 @@ trait TelegramStars
                 $this->clearStarsEmailRequest($user);
                 $this->query('UPDATE bot_orders SET email_requested_at = ? WHERE store_id = {{store}} AND payload = ? AND user_id = ?',
                     [time(), $payload, $user]);
+                $backBtn = $order['product_id'] !== null
+                    ? $this->button($this->ui($user, 'back'), "product:{$order['product_id']}")
+                    : $this->button($this->ui($user, 'back_course'), "course:{$order['course_id']}");
                 $this->sendSlot($user, 'order_email', $this->ui($user, 'order_email'), [
                         [$this->button($this->ui($user, 'skip_email'), "invoice_skip:{$payload}")],
-                        [$this->button($this->ui($user, 'back_course'), "course:{$order['course_id']}")],
+                        [$backBtn],
                     ]);
 
                 return;
@@ -167,7 +203,7 @@ trait TelegramStars
                 'title' => $order['title'],
                 'description' => $this->ui($user, 'course_access_prefix').$this->duration($order['days'], $user).'.',
                 'payload' => $payload,
-                'start_parameter' => "course_{$order['course_id']}",
+                'start_parameter' => $order['product_id'] !== null ? "product_{$order['product_id']}" : "course_{$order['course_id']}",
                 'currency' => 'XTR',
                 'prices' => [['label' => $this->ui($user, 'course_access'), 'amount' => $order['stars']]],
             ]);
@@ -254,11 +290,17 @@ trait TelegramStars
                 return false;
             }
             $now = time();
-            $pending = $this->row(
-                'SELECT 1 FROM {{read:orders:o}} WHERE o.user_id = ? AND o.course_id = ? AND o.checkout_at > ? AND o.checkout_id <> ?
-                 AND NOT EXISTS (SELECT 1 FROM {{read:payments:p}} WHERE p.payload = o.payload)',
-                [$user, $order['course_id'], $now - 300, $queryId],
-            );
+            $pending = $order['product_id'] !== null
+                ? $this->row(
+                    'SELECT 1 FROM {{read:orders:o}} WHERE o.user_id = ? AND o.product_id = ? AND o.checkout_at > ? AND o.checkout_id <> ?
+                     AND NOT EXISTS (SELECT 1 FROM {{read:payments:p}} WHERE p.payload = o.payload)',
+                    [$user, $order['product_id'], $now - 300, $queryId],
+                )
+                : $this->row(
+                    'SELECT 1 FROM {{read:orders:o}} WHERE o.user_id = ? AND o.product_id IS NULL AND o.course_id = ? AND o.checkout_at > ? AND o.checkout_id <> ?
+                     AND NOT EXISTS (SELECT 1 FROM {{read:payments:p}} WHERE p.payload = o.payload)',
+                    [$user, $order['course_id'], $now - 300, $queryId],
+                );
             if ($pending) {
                 return false;
             }
@@ -343,11 +385,27 @@ trait TelegramStars
                 return true;
             }
 
-            $this->grant($order['user_id'], $order['course_id'], "payment:{$payment['id']}", $payment['paid_at'], $order['days']);
+            if ($order['product_id'] !== null && $product = $this->getProduct((int) $order['product_id'])) {
+                $tariff = ! empty($order['tariff_id']) ? $this->getTariff((int) $order['tariff_id']) : null;
+                $this->grantProductAccess(
+                    $order['user_id'],
+                    $product,
+                    $tariff,
+                    "payment:{$payment['id']}",
+                    $payment['paid_at'],
+                    $order['days'],
+                    $inserted ? 'purchase' : '',
+                    "purchase:{$payment['id']}",
+                );
+            } else {
+                $this->grant($order['user_id'], $order['course_id'], "payment:{$payment['id']}", $payment['paid_at'], $order['days']);
+                if ($inserted) {
+                    $this->enqueue('purchase', "purchase:{$payment['id']}", $order['user_id'], $order['course_id'], $payment['paid_at']);
+                }
+            }
             if ($inserted) {
-                $this->enqueue('purchase', "purchase:{$payment['id']}", $order['user_id'], $order['course_id'], $payment['paid_at']);
                 ServiceNotifications::coursePaid(
-                    $order['store_id'], $payment['id'], $order['course_id'], 'stars', $order['buyer_email'], $order['stars'], 'XTR',
+                    $order['store_id'], $payment['id'], $order['course_id'] ?: (int) ($order['product_id'] ?? 0), 'stars', $order['buyer_email'], $order['stars'], 'XTR',
                 );
             }
 
@@ -360,29 +418,43 @@ trait TelegramStars
 
                 return;
             }
-            $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), [
-                    [$this->button($this->ui($user, 'open_course'), "course:{$order['course_id']}")],
-                ]);
+            $buttons = $order['product_id'] !== null
+                ? [[$this->button($this->ui($user, 'my_courses'), 'mine:0')], [$this->button($this->ui($user, 'home'), 'menu')]]
+                : [[$this->button($this->ui($user, 'open_course'), "course:{$order['course_id']}")]];
+            $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), $buttons);
         }
     }
 
     private function revokePayment(array $payment, int $timestamp): void
     {
         $this->query('UPDATE bot_payments SET refunded_at = COALESCE(refunded_at, ?) WHERE {{store}} = store_id AND id = ?', [$timestamp, $payment['id']]);
-        $order = $this->row('SELECT user_id, course_id, gift_id FROM {{read:orders}} WHERE payload = ?', [$payment['payload']]);
+        $order = $this->row('SELECT user_id, course_id, product_id, gift_id FROM {{read:orders}} WHERE payload = ?', [$payment['payload']]);
         if ($order && $order['gift_id'] !== null) {
             $this->query("UPDATE bot_gifts SET state = 'revoked' WHERE {{store}} = store_id AND id = ?", [$order['gift_id']]);
             $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND source = ?', ["gift:{$order['gift_id']}"]);
+            $this->query('UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND source = ?', ["gift:{$order['gift_id']}"]);
 
             return;
         }
-        $this->query(
-            'DELETE FROM bot_access_grants WHERE {{store}} = store_id AND source = ? AND (user_id, course_id) =
-             (SELECT user_id, course_id FROM {{read:orders}} WHERE payload = ?)',
-            ["payment:{$payment['id']}", $payment['payload']],
-        );
-        if ($payment['refunded_at'] === null) {
-            $this->enqueue('refund', "refund:{$payment['id']}", $order['user_id'], $order['course_id'], $timestamp);
+        $source = "payment:{$payment['id']}";
+        if ($order) {
+            $this->query(
+                'DELETE FROM bot_access_grants WHERE {{store}} = store_id AND source = ? AND user_id = ?',
+                [$source, $order['user_id']],
+            );
+            $this->query(
+                'UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND source = ? AND user_id = ?',
+                [$source, $order['user_id']],
+            );
+        }
+        if ($payment['refunded_at'] === null && $order) {
+            if ($order['product_id'] !== null) {
+                foreach ($this->productResourceCourseIds((int) $order['product_id']) as $cId) {
+                    $this->enqueue('refund', "refund:{$payment['id']}:c{$cId}", $order['user_id'], $cId, $timestamp);
+                }
+            } else {
+                $this->enqueue('refund', "refund:{$payment['id']}", $order['user_id'], $order['course_id'], $timestamp);
+            }
         }
     }
 
@@ -412,13 +484,14 @@ trait TelegramStars
     private function refund(int $user, int $id, bool $confirmed): void
     {
         $payment = $this->row(
-            'SELECT p.*, o.user_id, o.course_id, o.stars FROM {{read:payments:p}} JOIN {{read:orders:o}} USING (payload) WHERE p.id = ?',
+            'SELECT p.*, o.user_id, o.course_id, o.tariff_id, o.stars FROM {{read:payments:p}} JOIN {{read:orders:o}} USING (payload) WHERE p.id = ?',
             [$id],
         );
         if (! $payment) {
             return;
         }
-        $buttons = [[$this->button($this->adminUi($user, 'btn_to_payments'), "sales:{$payment['course_id']}.0")]];
+        $backAction = ! empty($payment['tariff_id']) ? "tariff_orders:{$payment['tariff_id']}.0" : "sales:{$payment['course_id']}.0";
+        $buttons = [[$this->button($this->adminUi($user, 'btn_to_payments'), $backAction)]];
         if ($payment['refunded_at']) {
             $this->send($user, $this->adminUi($user, 'refund_already', ['id' => $id]), $buttons);
 

@@ -27,11 +27,19 @@ final class CourseBot
     use CustomerCourses;
     use GiftsAndDonations;
     use LearnerAccount;
+    use ProductAdministration;
+    use ProductNotifications;
+    use ProductStorefront;
+    use ProductTariffs;
     use PromoAdministration;
     use SupportDesk;
     use TelegramCommunities;
     use TelegramStars;
     use WebCheckout;
+
+    private ?string $callbackQueryId = null;
+
+    private bool $callbackAnswered = false;
 
     private ?CheckoutService $checkout;
 
@@ -162,8 +170,17 @@ final class CourseBot
         if (isset($update['callback_query'])) {
             $action = explode(':', $update['callback_query']['data'], 2)[0];
             if (! in_array($action, [
-                'admin', 'products', 'new_course', 'admin_course', 'edit_course', 'new_lesson', 'edit_lessons', 'edit_lesson',
-                'publish', 'hide', 'share', 'sales', 'refund_info', 'refund_confirm',
+                'admin', 'courses', 'products', 'new_product', 'admin_product', 'prod_toggle', 'prod_media_add',
+                'prod_media_del', 'prod_desc_add', 'prod_desc_del', 'prod_rename', 'prod_preview', 'prod_delete',
+                'prod_delete_yes', 'prod_resources', 'prod_res_toggle', 'prod_tariffs', 'prod_tariff_new',
+                'prod_tariff_kind', 'prod_tariff_cur', 'prod_tariff_days', 'prod_tariff', 'tariff_edit', 'tariff_cur',
+                'tariff_cur_set', 'tariff_folder', 'tariff_folder_set', 'tariff_toggle', 'tariff_ext', 'tariff_ext_set',
+                'tariff_orders', 'tariff_del', 'tariff_del_yes', 'prod_folder_new', 'prod_folder_rename', 'prod_folder_del',
+                'prod_notify', 'prod_notify_card', 'prod_notify_edit', 'prod_notify_del_media', 'prod_notify_days',
+                'prod_notify_toggle', 'prod_notify_preview', 'prod_notify_del', 'prod_notify_new', 'prod_notify_type',
+                'new_course', 'admin_course', 'rename_course', 'desc_course', 'del_course', 'del_course_yes',
+                'new_lesson', 'edit_lessons', 'edit_lesson',
+                'sales', 'refund_info', 'refund_confirm',
                 'settings', 'welcome_setting', 'automation', 'new_rule', 'rule_info', 'rule_on', 'rule_off', 'rule_event', 'rule_step',
                 'broadcast', 'broadcast_scope', 'broadcast_send', 'broadcast_info', 'broadcast_stop',
                 'support_team', 'support_add', 'support_remove',
@@ -316,7 +333,8 @@ final class CourseBot
         if ($admin && ($session = $this->row('SELECT data FROM {{read:admin_sessions}} WHERE user_id = ?', [$user]))) {
             $session = json_decode($session['data'], true, flags: JSON_THROW_ON_ERROR);
             $content = null;
-            if (($session['type'] === 'lesson' && $session['step'] === 'content') || $session['type'] === 'custom_msg') {
+            if (($session['type'] === 'lesson' && $session['step'] === 'content')
+                || in_array($session['type'], ['custom_msg', 'prod_media', 'prod_notify_msg'], true)) {
                 $content = $this->lessonContent($message);
                 if ($content && $content[1] !== null) {
                     if ($this->control !== null && ! $this->hasBot()) {
@@ -365,83 +383,121 @@ final class CourseBot
 
     private function callback(array $callback): void
     {
+        $this->callbackQueryId = $callback['id'] ?? null;
+        $this->callbackAnswered = false;
         try {
-            ($this->control ?? $this->api)('answerCallbackQuery', ['callback_query_id' => $callback['id']]);
+            $chat = $callback['message']['chat'] ?? [];
+            $user = $callback['from']['id'];
+            if (($chat['type'] ?? null) !== 'private' || ($chat['id'] ?? null) !== $user) {
+                return;
+            }
+            [$action, $argument] = array_pad(explode(':', $callback['data'] ?? '', 2), 2, '');
+            $id = ctype_digit($argument) && strlen($argument) <= 18 ? (int) $argument : 0;
+            $page = min($id, 1_000_000);
+            if ($this->control === null) {
+                $this->query('DELETE FROM bot_support_composers WHERE {{store}} = store_id AND user_id = ?', [$user]);
+            }
+
+            if ($this->control === null && ServiceNotifications::enabled() && ! in_array($action, ['invoice', 'invoice_skip', 'tariff_terms', 'tariff_skip_email'], true)) {
+                $this->clearStarsEmailRequest($user);
+            }
+            if ($this->control === null && $action !== 'form_ans') {
+                $this->clearSubscriberState($user);
+            }
+
+            match ($action) {
+                'menu' => $this->menu($user),
+                'cancel_form' => $this->menu($user),
+                'form_ans' => $this->submitFormChoice($user, $argument),
+                'check_sub' => $this->checkSubscription($user),
+                'catalog' => $this->catalog($user, false, $page),
+                'product' => $this->product($user, $id),
+                'prod_folder' => $this->productFolder($user, $argument),
+                'tariff' => $this->customerTariff($user, $argument),
+                'buy_tariff' => $this->tariffPurchaseTerms($user, $argument),
+                'tariff_terms' => $this->tariffPurchaseTerms($user, $argument, accepted: true),
+                'tariff_skip_email' => $this->submitTariffStarsEmail($user, $id, ''),
+                'test_buy_tariff' => $this->testTariffPurchase($user, $id),
+                'promo_prod' => $this->beginEnterProductPromo($user, $id),
+                'gift_prod' => $this->giftProductMenu($user, $id),
+                'gift_tariff_stars' => $this->buyTariffGiftWithStars($user, $id),
+                'gift_tariff_test' => $this->buyTariffTestGift($user, $id),
+                'mine' => $this->catalog($user, true, $page),
+                'course' => $this->course($user, $id),
+                'join' => $this->join($user, $id),
+                'test_buy' => $this->testPurchase($user, $id),
+                'buy' => $this->purchaseTerms($user, $id),
+                'enter_promo' => $this->beginEnterPromo($user, $id),
+                'doc' => $this->sendLegalSlot($user, $argument),
+                'gift_buy' => $this->giftMenu($user, $id),
+                'gift_stars' => $this->buyGiftWithStars($user, $id),
+                'gift_test' => $this->buyTestGift($user, $id),
+                'donate' => $this->donateMenu($user),
+                'donate_stars' => $this->donateWithStars($user, $id),
+                'donate_stars_custom' => $this->beginCustomStarsDonate($user),
+                'donate_test' => $this->donateTest($user),
+                'invoice' => $this->invoice($user, $argument),
+                'invoice_skip' => $this->invoice($user, $argument, skipEmail: true),
+                'learn' => $this->courseLessons($user, $argument),
+                'communities' => $this->courseCommunities($user, $id),
+                'lesson' => $this->openLesson($user, $id, false),
+                'done' => $this->openLesson($user, $id, true),
+                'support' => $this->support($user),
+                'support_write' => $this->composeSupport($user, $id),
+                'support_ticket' => $this->supportTicket($user, $id, 0),
+                'support_history' => $this->supportHistory($user, $argument),
+                'support_message' => $this->supportMessage($user, $id),
+                'support_close' => $this->closeSupportTicket($user, $id),
+                'support_mine' => $this->supportList($user, 'mine', $page),
+                'support_inbox' => $this->supportList($user, 'open', $page),
+                'support_closed' => $this->supportList($user, 'closed', $page),
+                'language' => $this->languageMenu($user),
+                'set_language' => $this->chooseLanguage($user, $argument),
+                'my_account' => $this->learnerAccount($user),
+                'my_subs' => $this->mySubscriptions($user, $page),
+                'my_tz' => $this->learnerTimezoneMenu($user),
+                'my_tz_set' => $this->setLearnerTimezone($user, $argument),
+                'my_tz_input' => $this->beginLearnerTimezoneInput($user),
+                'my_email' => $this->beginLearnerEmailInput($user),
+                'welcome_setting' => $this->beginSetting($user, $argument),
+                'rule_event' => $this->beginRule($user, $argument),
+                'rule_step' => $this->ruleChoice($user, $argument),
+                'broadcast_scope' => $this->beginBroadcast($user, $argument),
+                'notifications', 'mute', 'unmute' => $this->notifications($user, $action),
+                default => $this->adminAction($user, $action, $id, $argument),
+            };
+        } finally {
+            if ($this->callbackQueryId !== null && ! $this->callbackAnswered) {
+                try {
+                    ($this->control ?? $this->api)('answerCallbackQuery', ['callback_query_id' => $this->callbackQueryId]);
+                } catch (TelegramError $exception) {
+                    if ($exception->getCode() !== 400) {
+                        throw $exception;
+                    }
+                }
+            }
+            $this->callbackQueryId = null;
+            $this->callbackAnswered = false;
+        }
+    }
+
+    private function answerCallbackAlert(string $text, bool $showAlert = false): void
+    {
+        if ($this->callbackQueryId === null || $this->callbackAnswered) {
+            return;
+        }
+        $this->callbackAnswered = true;
+        try {
+            ($this->control ?? $this->api)('answerCallbackQuery', [
+                'callback_query_id' => $this->callbackQueryId,
+                'text' => $text,
+                'show_alert' => $showAlert,
+            ]);
         } catch (TelegramError $exception) {
             if ($exception->getCode() !== 400) {
                 throw $exception;
             }
         }
-
-        $chat = $callback['message']['chat'] ?? [];
-        $user = $callback['from']['id'];
-        if (($chat['type'] ?? null) !== 'private' || ($chat['id'] ?? null) !== $user) {
-            return;
-        }
-        [$action, $argument] = array_pad(explode(':', $callback['data'] ?? '', 2), 2, '');
-        $id = ctype_digit($argument) && strlen($argument) <= 18 ? (int) $argument : 0;
-        $page = min($id, 1_000_000);
-        if ($this->control === null) {
-            $this->query('DELETE FROM bot_support_composers WHERE {{store}} = store_id AND user_id = ?', [$user]);
-        }
-
-        if ($this->control === null && ServiceNotifications::enabled() && ! in_array($action, ['invoice', 'invoice_skip'], true)) {
-            $this->clearStarsEmailRequest($user);
-        }
-        if ($this->control === null && $action !== 'form_ans') {
-            $this->clearSubscriberState($user);
-        }
-
-        match ($action) {
-            'menu' => $this->menu($user),
-            'cancel_form' => $this->menu($user),
-            'form_ans' => $this->submitFormChoice($user, $argument),
-            'check_sub' => $this->checkSubscription($user),
-            'catalog' => $this->catalog($user, false, $page),
-            'mine' => $this->catalog($user, true, $page),
-            'course' => $this->course($user, $id),
-            'join' => $this->join($user, $id),
-            'test_buy' => $this->testPurchase($user, $id),
-            'buy' => $this->purchaseTerms($user, $id),
-            'enter_promo' => $this->beginEnterPromo($user, $id),
-            'doc' => $this->sendLegalSlot($user, $argument),
-            'gift_buy' => $this->giftMenu($user, $id),
-            'gift_stars' => $this->buyGiftWithStars($user, $id),
-            'gift_test' => $this->buyTestGift($user, $id),
-            'donate' => $this->donateMenu($user),
-            'donate_stars' => $this->donateWithStars($user, $id),
-            'donate_stars_custom' => $this->beginCustomStarsDonate($user),
-            'donate_test' => $this->donateTest($user),
-            'invoice' => $this->invoice($user, $argument),
-            'invoice_skip' => $this->invoice($user, $argument, skipEmail: true),
-            'learn' => $this->courseLessons($user, $argument),
-            'communities' => $this->courseCommunities($user, $id),
-            'lesson' => $this->openLesson($user, $id, false),
-            'done' => $this->openLesson($user, $id, true),
-            'support' => $this->support($user),
-            'support_write' => $this->composeSupport($user, $id),
-            'support_ticket' => $this->supportTicket($user, $id, 0),
-            'support_history' => $this->supportHistory($user, $argument),
-            'support_message' => $this->supportMessage($user, $id),
-            'support_close' => $this->closeSupportTicket($user, $id),
-            'support_mine' => $this->supportList($user, 'mine', $page),
-            'support_inbox' => $this->supportList($user, 'open', $page),
-            'support_closed' => $this->supportList($user, 'closed', $page),
-            'language' => $this->languageMenu($user),
-            'set_language' => $this->chooseLanguage($user, $argument),
-            'my_account' => $this->learnerAccount($user),
-            'my_subs' => $this->mySubscriptions($user, $page),
-            'my_tz' => $this->learnerTimezoneMenu($user),
-            'my_tz_set' => $this->setLearnerTimezone($user, $argument),
-            'my_tz_input' => $this->beginLearnerTimezoneInput($user),
-            'my_email' => $this->beginLearnerEmailInput($user),
-            'welcome_setting' => $this->beginSetting($user, $argument),
-            'rule_event' => $this->beginRule($user, $argument),
-            'rule_step' => $this->ruleChoice($user, $argument),
-            'broadcast_scope' => $this->beginBroadcast($user, $argument),
-            'notifications', 'mute', 'unmute' => $this->notifications($user, $action),
-            default => $this->adminAction($user, $action, $id, $argument),
-        };
     }
 
     public function tick(): void
@@ -449,6 +505,7 @@ final class CourseBot
         $this->deliverSupportMessages();
         $this->expireManagedMembers();
         $this->runAutomations();
+        $this->deliverProductNotifications();
         foreach ($this->checkout?->pendingTochkaOrders() ?? [] as $order) {
             try {
                 $signal = $this->checkout->providerStatus($order);

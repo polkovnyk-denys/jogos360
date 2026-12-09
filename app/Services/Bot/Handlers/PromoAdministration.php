@@ -229,13 +229,48 @@ trait PromoAdministration
         ]);
     }
 
+    private function findValidProductPromo(string $code, int $productId): ?array
+    {
+        return $this->checkout?->findPromo($code, 0, $productId);
+    }
+
+    private function beginEnterProductPromo(int $user, int $productId): void
+    {
+        $product = $this->getProduct($productId);
+        if (! $product || ! $product['published'] || ! ($this->checkout?->hasActiveProductPromos($productId) ?? false)) {
+            $this->product($user, $productId);
+
+            return;
+        }
+        $this->saveSubscriberState($user, ['type' => 'buyer_prod_promo', 'product' => $productId]);
+        $this->send($user, $this->ui($user, 'promo_prompt'), [
+            [$this->button($this->ui($user, 'back'), "product:{$productId}")],
+        ]);
+    }
+
     private function submitBuyerPromo(int $user, string $text): bool
     {
         if ($this->control !== null || $text === '' || str_starts_with($text, '/')) {
             return false;
         }
         $state = $this->subscriberState($user);
-        if (($state['type'] ?? '') !== 'buyer_promo') {
+        $type = $state['type'] ?? '';
+        if ($type === 'buyer_prod_promo') {
+            $productId = (int) ($state['product'] ?? 0);
+            $promo = $this->findValidProductPromo($text, $productId);
+            if (! $promo) {
+                $this->send($user, $this->ui($user, 'promo_invalid'), [
+                    [$this->button($this->ui($user, 'back'), "product:{$productId}")],
+                ]);
+
+                return true;
+            }
+            $this->clearSubscriberState($user);
+            $this->product($user, $productId, 0, false, $promo);
+
+            return true;
+        }
+        if ($type !== 'buyer_promo') {
             return false;
         }
         $courseId = (int) $state['course'];

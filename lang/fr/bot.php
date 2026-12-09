@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'Fuseau horaire invalide. Exemple : Europe/Kyiv ou UTC.',
     'email_prompt' => 'Envoyez votre adresse e-mail (ou envoyez « - » pour la supprimer) :',
     'email_invalid' => 'Adresse e-mail invalide. Envoyez une adresse comme name@example.com ou « - ».',
+    'product_closed' => 'Ce produit est actuellement indisponible ou fermé par le créateur.',
+    'product_resources_header' => 'Cours inclus :',
+    'free_badge' => 'gratuit',
+    'tariff_price_line' => 'Prix — :price',
+    'tariff_after_trial' => 'Ensuite : :period — :price',
+    'product_enrolled' => '✅ Accès accordé ! Les cours ont été ajoutés à « 🎓 Cours ».',
+    'btn_renew_product' => '🔄 Renouveler / Choisir une offre',
 ];

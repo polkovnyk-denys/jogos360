@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'Некорректный часовой пояс. Например: Europe/Kyiv или UTC.',
     'email_prompt' => 'Отправьте свой e-mail (или отправьте «-», чтобы удалить):',
     'email_invalid' => 'Некорректный e-mail. Отправьте адрес вида name@example.com или «-».',
+    'product_closed' => 'Этот продукт сейчас недоступен или закрыт автором.',
+    'product_resources_header' => 'Включённые курсы:',
+    'free_badge' => 'бесплатно',
+    'tariff_price_line' => 'Стоимость — :price',
+    'tariff_after_trial' => 'Далее: :period — :price',
+    'product_enrolled' => '✅ Доступ открыт! Курсы добавлены в раздел «🎓 Курсы».',
+    'btn_renew_product' => '🔄 Продлить / Выбрать тариф',
 ];

@@ -1,0 +1,462 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Bot\Handlers;
+
+use App\Services\Bot\BotConfig;
+use App\Services\Bot\Telegram\TelegramApi;
+
+trait ProductAdministration
+{
+    private function getProduct(int $id): ?array
+    {
+        return $this->row('SELECT * FROM {{read:products}} WHERE id = ?', [$id]);
+    }
+
+    private function getProductByPublicId(string $publicId): ?array
+    {
+        return $this->row('SELECT * FROM {{read:products}} WHERE public_id = ?', [$publicId]);
+    }
+
+    private function adminSessionData(int $user): array
+    {
+        $row = $this->row('SELECT data FROM {{read:admin_sessions}} WHERE user_id = ?', [$user]);
+
+        return $row ? (json_decode($row['data'], true, flags: JSON_THROW_ON_ERROR) ?: []) : [];
+    }
+
+    private function productHeader(int $user, array $product): string
+    {
+        $prefix = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+
+        return $prefix.$this->adminUi($user, 'product_title_line', ['title' => $product['title']]);
+    }
+
+    private function boldEntitiesForLines(string $text, array $prefixes): array
+    {
+        $entities = [];
+        $lines = explode("\n", $text);
+        foreach ($lines as $line) {
+            foreach ($prefixes as $prefix) {
+                if ($prefix !== '' && str_starts_with($line, $prefix)) {
+                    $entity = TelegramApi::boldLineEntity($text, $line);
+                    if ($entity !== null) {
+                        $entities[] = $entity;
+                    }
+                    break;
+                }
+            }
+        }
+
+        return $entities;
+    }
+
+    private function productMediaLabel(int $user, ?string $kind): string
+    {
+        if ($kind === null || $kind === '') {
+            return $this->adminUi($user, 'media_none');
+        }
+
+        return $this->adminUi(
+            $user,
+            in_array($kind, ['photo', 'video', 'animation', 'document', 'audio', 'voice', 'video_note'], true)
+                ? 'media_'.$kind
+                : 'media_document',
+        );
+    }
+
+    private function productDirectUrl(int $user, array $product): string
+    {
+        if ($this->hasBot() && $this->botUsername() !== '') {
+            return 'https://t.me/'.$this->botUsername().'?start='.$product['public_id'];
+        }
+
+        return $product['public_id'].' ('.$this->adminUi($user, 'bot_not_connected_short').')';
+    }
+
+    private function productResourceCourseIds(int $productId): array
+    {
+        return array_map('intval', $this->query(
+            'SELECT course_id FROM {{read:product_resources}} WHERE product_id = ? ORDER BY course_id',
+            [$productId],
+        )->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    private function generateProductPublicId(): string
+    {
+        $alphabet = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        $max = strlen($alphabet) - 1;
+        do {
+            $suffix = '';
+            for ($i = 0; $i < 16; $i++) {
+                $suffix .= $alphabet[random_int(0, $max)];
+            }
+            $publicId = 'prt_'.$suffix;
+        } while ($this->row('SELECT 1 FROM {{read:products}} WHERE public_id = ?', [$publicId]) !== null);
+
+        return $publicId;
+    }
+
+    private function productsList(int $user, int $page): void
+    {
+        $this->saveSession($user, null);
+        $limit = BotConfig::PAGE + 1;
+        $products = $this->query(
+            'SELECT * FROM {{read:products}} ORDER BY id DESC LIMIT ? OFFSET ?',
+            [$limit, $page * BotConfig::PAGE],
+        )->fetchAll();
+        $buttons = [[$this->button($this->adminUi($user, 'btn_create_product'), 'new_product')]];
+        foreach (array_slice($products, 0, BotConfig::PAGE) as $product) {
+            $buttons[] = [$this->button($product['title'], "admin_product:{$product['id']}")];
+        }
+        $this->send(
+            $user,
+            $this->adminUi($user, 'products_screen'),
+            $this->pages($user, $buttons, 'products:', $page, count($products) === $limit, [$this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')], true),
+        );
+    }
+
+    private function beginProductCreate(int $user): void
+    {
+        $this->saveSession($user, ['type' => 'product_create']);
+        $this->send($user, $this->adminUi($user, 'product_prompt_title'), [
+            [$this->button($this->adminUi($user, 'btn_cancel'), 'products:0')],
+        ]);
+    }
+
+    private function saveNewProduct(int $user, string $text): void
+    {
+        if ($text === '' || mb_strlen($text) > 80 || str_contains($text, "\n")) {
+            $this->send($user, $this->adminUi($user, 'product_title_invalid'));
+
+            return;
+        }
+
+        $productId = $this->transaction(function () use ($user, $text): int {
+            $publicId = $this->generateProductPublicId();
+            $this->query(
+                'INSERT INTO bot_products (store_id, id, public_id, title, published, created_at)
+                 VALUES ({{store}}, {{next:products}}, ?, ?, 0, ?)',
+                [$publicId, $text, time()],
+            );
+            $id = (int) $this->database->lastInsertId();
+            $this->initDefaultProductNotifications($id, $this->adminLocale($user));
+
+            return $id;
+        });
+
+        $this->saveSession($user, null);
+        $this->productCard($user, $productId);
+    }
+
+    private function productCard(int $user, int $id): void
+    {
+        $this->saveSession($user, null);
+        $product = $this->getProduct($id);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+
+        $tariffs = (int) $this->row('SELECT COUNT(*) AS count FROM {{read:tariffs}} WHERE product_id = ?', [$id])['count'];
+        $resources = (int) $this->row('SELECT COUNT(*) AS count FROM {{read:product_resources}} WHERE product_id = ?', [$id])['count'];
+        $notifications = (int) $this->row('SELECT COUNT(*) AS count FROM {{read:product_notifications}} WHERE product_id = ? AND enabled = 1', [$id])['count'];
+        $isOpen = (bool) $product['published'];
+        $status = $this->adminUi($user, $isOpen ? 'product_status_open' : 'product_status_closed');
+        $media = $this->productMediaLabel($user, $product['media_kind']);
+        $descStatus = $this->adminUi($user, ($product['description'] ?? '') !== '' ? 'product_desc_added' : 'product_desc_none');
+
+        $header = $this->productHeader($user, $product);
+        $info = $this->adminUi($user, 'product_card_body', [
+            'public_id' => $product['public_id'],
+            'tariffs' => $tariffs,
+            'resources' => $resources,
+            'notifications' => $notifications,
+            'status' => $status,
+            'media' => $media,
+            'desc_status' => $descStatus,
+            'url' => $this->productDirectUrl($user, $product),
+        ]);
+        $text = $header."\n\n".$info;
+        $entities = $this->boldEntitiesForLines($text, [
+            '🗂',
+            '📚',
+            $this->adminUi($user, 'product_info_heading'),
+            $this->adminUi($user, 'product_link_heading'),
+        ]);
+
+        $hasMedia = ($product['media_kind'] ?? '') !== '' && ($product['file_id'] ?? '') !== '';
+        $hasDesc = ($product['description'] ?? '') !== '';
+
+        $buttons = [
+            [
+                $this->button($this->adminUi($user, 'btn_prod_tariffs'), "prod_tariffs:{$id}.0.0"),
+                $this->button($this->adminUi($user, 'btn_prod_resources'), "prod_resources:{$id}.0"),
+            ],
+            [
+                $this->button($this->adminUi($user, 'btn_prod_notifications'), "prod_notify:{$id}.0"),
+                $this->button($this->adminUi($user, 'btn_prod_status', ['status' => $status]), "prod_toggle:{$id}"),
+            ],
+            [
+                $hasMedia
+                    ? $this->button($this->adminUi($user, 'btn_prod_media_del'), "prod_media_del:{$id}")
+                    : $this->button($this->adminUi($user, 'btn_prod_media_add'), "prod_media_add:{$id}"),
+                $hasDesc
+                    ? $this->button($this->adminUi($user, 'btn_prod_desc_del'), "prod_desc_del:{$id}")
+                    : $this->button($this->adminUi($user, 'btn_prod_desc_add'), "prod_desc_add:{$id}"),
+            ],
+            [
+                $this->button($this->adminUi($user, 'btn_prod_rename'), "prod_rename:{$id}"),
+                $this->button($this->adminUi($user, 'btn_prod_preview'), "prod_preview:{$id}"),
+            ],
+            [
+                $this->button($this->adminUi($user, 'btn_prod_delete'), "prod_delete:{$id}"),
+            ],
+            [
+                $this->button($this->adminUi($user, 'btn_back'), 'products:0'),
+            ],
+        ];
+
+        $this->send($user, $text, $buttons, entities: $entities ?: null);
+    }
+
+    private function toggleProductStatus(int $user, int $id): void
+    {
+        $product = $this->getProduct($id);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $next = $product['published'] ? 0 : 1;
+        $this->query('UPDATE bot_products SET published = ? WHERE {{store}} = store_id AND id = ?', [$next, $id]);
+        $this->answerCallbackAlert($this->adminUi($user, $next ? 'prod_opened_alert' : 'prod_closed_alert'), true);
+        $this->productCard($user, $id);
+    }
+
+    private function beginProductMedia(int $user, int $id): void
+    {
+        if (! $this->getProduct($id)) {
+            return;
+        }
+        if (! $this->hasBot()) {
+            $this->send($user, $this->adminUi($user, 'bot_required_for_media'));
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'prod_media', 'product_id' => $id]);
+        $product = $this->getProduct($id);
+        $text = $this->productHeader($user, $product)."\n\n".$this->adminUi($user, 'prod_media_prompt');
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "admin_product:{$id}")],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚']) ?: null);
+    }
+
+    private function saveProductMedia(int $user, array $session, array $message, ?array $content = null): void
+    {
+        $id = (int) ($session['product_id'] ?? 0);
+        if (! $this->getProduct($id)) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        $content ??= $this->lessonContent($message);
+        if ($content === null || $content[0] === 'text') {
+            $this->send($user, $this->adminUi($user, 'prod_media_invalid'));
+
+            return;
+        }
+        [$kind, $fileId] = $content;
+        if (! is_string($fileId) || $fileId === '') {
+            $this->send($user, $this->adminUi($user, 'prod_media_invalid'));
+
+            return;
+        }
+        $this->query('UPDATE bot_products SET media_kind = ?, file_id = ? WHERE {{store}} = store_id AND id = ?', [$kind, $fileId, $id]);
+        $this->saveSession($user, null);
+        $this->productCard($user, $id);
+    }
+
+    private function deleteProductMedia(int $user, int $id): void
+    {
+        $this->query('UPDATE bot_products SET media_kind = NULL, file_id = NULL WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->productCard($user, $id);
+    }
+
+    private function beginProductDescription(int $user, int $id): void
+    {
+        $product = $this->getProduct($id);
+        if (! $product) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'prod_desc', 'product_id' => $id]);
+        $text = $this->productHeader($user, $product)."\n\n".$this->adminUi($user, 'prod_desc_prompt');
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "admin_product:{$id}")],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚']) ?: null);
+    }
+
+    private function saveProductDescription(int $user, int $id, string $text): void
+    {
+        if (! $this->getProduct($id)) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        if ($text === '' || mb_strlen($text) > 1500) {
+            $this->send($user, $this->adminUi($user, 'course_desc_invalid'));
+
+            return;
+        }
+        $this->query('UPDATE bot_products SET description = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
+        $this->saveSession($user, null);
+        $this->productCard($user, $id);
+    }
+
+    private function deleteProductDescription(int $user, int $id): void
+    {
+        $this->query('UPDATE bot_products SET description = NULL WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->productCard($user, $id);
+    }
+
+    private function beginProductRename(int $user, int $id): void
+    {
+        $product = $this->getProduct($id);
+        if (! $product) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'prod_rename', 'product_id' => $id]);
+        $text = $this->productHeader($user, $product)."\n\n".$this->adminUi($user, 'product_prompt_title');
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "admin_product:{$id}")],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚']) ?: null);
+    }
+
+    private function saveProductRename(int $user, int $id, string $text): void
+    {
+        if (! $this->getProduct($id)) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        if ($text === '' || mb_strlen($text) > 80 || str_contains($text, "\n")) {
+            $this->send($user, $this->adminUi($user, 'product_title_invalid'));
+
+            return;
+        }
+        $this->query('UPDATE bot_products SET title = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
+        $this->saveSession($user, null);
+        $this->productCard($user, $id);
+    }
+
+    private function confirmProductDelete(int $user, int $id, bool $confirmed): void
+    {
+        $product = $this->getProduct($id);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        if (! $confirmed) {
+            $text = $this->productHeader($user, $product)."\n\n".$this->adminUi($user, 'prod_delete_confirm', ['title' => $product['title']]);
+            $this->send($user, $text, [
+                [$this->button($this->adminUi($user, 'btn_confirm_delete'), "prod_delete_yes:{$id}")],
+                [$this->button($this->adminUi($user, 'btn_cancel'), "admin_product:{$id}")],
+            ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚']) ?: null);
+
+            return;
+        }
+        $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_product_notification_logs WHERE {{store}} = store_id AND notification_id IN (SELECT id FROM {{read:product_notifications}} WHERE product_id = ?)', [$id]);
+            $this->query('DELETE FROM bot_product_notifications WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_product_subscriptions WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id IN (SELECT id FROM {{read:tariffs}} WHERE product_id = ?)', [$id]);
+            $this->query('DELETE FROM bot_tariffs WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_tariff_folders WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_product_resources WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_products WHERE {{store}} = store_id AND id = ?', [$id]);
+        });
+        $this->productsList($user, 0);
+    }
+
+    private function previewProduct(int $user, int $id): void
+    {
+        $product = $this->getProduct($id);
+        if (! $product) {
+            return;
+        }
+        $this->sendProductOffer($user, $product, folderId: 0, preview: true);
+    }
+
+    private function productResources(int $user, int $productId, int $page): void
+    {
+        $this->saveSession($user, null);
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $selected = array_flip($this->productResourceCourseIds($productId));
+        $limit = BotConfig::PAGE + 1;
+        $courses = $this->query(
+            'SELECT * FROM {{read:courses}} ORDER BY id ASC LIMIT ? OFFSET ?',
+            [$limit, $page * BotConfig::PAGE],
+        )->fetchAll();
+
+        $buttons = [];
+        foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
+            $prefix = isset($selected[(int) $course['id']]) ? '✅ ' : '';
+            $buttons[] = [$this->button($prefix.$course['title'], "prod_res_toggle:{$productId}.{$course['id']}.{$page}")];
+        }
+        if ($courses === [] && $page === 0) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_to_courses_section'), 'courses:0')];
+        }
+
+        $header = ($this->project !== null ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n" : '')
+            .$this->adminUi($user, 'prod_edit_heading', ['title' => $product['title']]);
+        $prompt = $this->adminUi($user, $courses !== [] || $page > 0 ? 'prod_resources_prompt' : 'prod_resources_empty');
+        $text = $header."\n\n".$prompt;
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📝']);
+
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, "prod_resources:{$productId}.", $page, count($courses) === $limit, [$this->button($this->adminUi($user, 'btn_back'), "admin_product:{$productId}")], true),
+            entities: $entities ?: null,
+        );
+    }
+
+    private function toggleProductResource(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            return;
+        }
+        $productId = (int) $match[1];
+        $courseId = (int) $match[2];
+        $page = (int) $match[3];
+        if (! $this->getProduct($productId) || ! $this->getCourse($courseId)) {
+            return;
+        }
+        $exists = $this->row(
+            'SELECT 1 FROM {{read:product_resources}} WHERE product_id = ? AND course_id = ?',
+            [$productId, $courseId],
+        );
+        if ($exists) {
+            $this->query(
+                'DELETE FROM bot_product_resources WHERE {{store}} = store_id AND product_id = ? AND course_id = ?',
+                [$productId, $courseId],
+            );
+        } else {
+            $this->query(
+                'INSERT OR IGNORE INTO bot_product_resources (store_id, product_id, course_id) VALUES ({{store}}, ?, ?)',
+                [$productId, $courseId],
+            );
+        }
+        $this->productResources($user, $productId, $page);
+    }
+}

@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'តំបន់ពេលវេលាមិនត្រឹមត្រូវ។ ឧទាហរណ៍៖ Europe/Kyiv ឬ UTC។',
     'email_prompt' => 'សូមផ្ញើអ៊ីមែលរបស់អ្នក (ឬផ្ញើ "-" ដើម្បីលុប)៖',
     'email_invalid' => 'អ៊ីមែលមិនត្រឹមត្រូវ។ សូមផ្ញើអាសយដ្ឋានដូចជា name@example.com ឬ "-"។',
+    'product_closed' => 'ផលិតផលនេះមិនអាចប្រើបាន ឬត្រូវបានបិទដោយអ្នកបង្កើត។',
+    'product_resources_header' => 'វគ្គសិក្សាដែលរួមបញ្ចូល៖',
+    'free_badge' => 'ឥតគិតថ្លៃ',
+    'tariff_price_line' => 'តម្លៃ — :price',
+    'tariff_after_trial' => 'បន្ទាប់៖ :period — :price',
+    'product_enrolled' => '✅ បានបើកសិទ្ធិ! វគ្គសិក្សាត្រូវបានបន្ថែមទៅ «🎓 វគ្គសិក្សា»។',
+    'btn_renew_product' => '🔄 បន្ត / ជ្រើសរើសគម្រោង',
 ];

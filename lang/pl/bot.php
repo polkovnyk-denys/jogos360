@@ -203,4 +203,11 @@ return [
     'tz_invalid' => 'Nieprawidłowa strefa czasowa. Przykład: Europe/Kyiv lub UTC.',
     'email_prompt' => 'Wyślij swój adres e-mail (lub wyślij "-", aby go usunąć):',
     'email_invalid' => 'Nieprawidłowy e-mail. Wyślij adres w formacie name@example.com lub "-".',
+    'product_closed' => 'Ten produkt jest obecnie niedostępny lub zamknięty przez twórcę.',
+    'product_resources_header' => 'Zawarte kursy:',
+    'free_badge' => 'bezpłatnie',
+    'tariff_price_line' => 'Cena — :price',
+    'tariff_after_trial' => 'Następnie: :period — :price',
+    'product_enrolled' => '✅ Dostęp przyznany! Kursy dodano do sekcji „🎓 Kursy”.',
+    'btn_renew_product' => '🔄 Odnów / Wybierz plan',
 ];

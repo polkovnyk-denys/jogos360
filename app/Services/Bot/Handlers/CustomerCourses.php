@@ -167,7 +167,8 @@ trait CustomerCourses
 
     private function hasPublishedCourses(): bool
     {
-        return $this->row('SELECT 1 FROM {{read:courses}} WHERE published = 1 LIMIT 1') !== null;
+        return $this->row('SELECT 1 FROM {{read:courses}} WHERE published = 1 LIMIT 1') !== null
+            || $this->row('SELECT 1 FROM {{read:products}} WHERE published = 1 LIMIT 1') !== null;
     }
 
     private function routeStartTarget(int $user, string $argument): void
@@ -178,6 +179,11 @@ trait CustomerCourses
             return;
         }
         $this->sendLearnerKeyboard($user);
+        if (preg_match('/^prt_[A-Za-z0-9]{12,24}$/D', $argument)) {
+            $this->openProductByPublicId($user, $argument);
+
+            return;
+        }
         if (preg_match('/^course_([1-9][0-9]{0,17})$/D', $argument, $link)) {
             $this->course($user, (int) $link[1]);
 
@@ -349,30 +355,43 @@ trait CustomerCourses
         }
         $offset = $page * BotConfig::PAGE;
         $limit = BotConfig::PAGE + 1;
-        $courses = $mine
-            ? $this->query(
+        if ($mine) {
+            $courses = $this->query(
                 'SELECT c.* FROM {{read:courses:c}} JOIN {{read:enrollments:e}} ON c.id = e.course_id WHERE e.user_id = ?
                  ORDER BY c.id DESC LIMIT ? OFFSET ?',
                 [$user, $limit, $offset],
-            )->fetchAll()
-            : $this->query('SELECT * FROM {{read:courses}} WHERE published = 1 ORDER BY id DESC LIMIT ? OFFSET ?', [$limit, $offset])->fetchAll();
-        $buttons = [];
-        foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
-            $label = $course['title'];
-            if (! $mine) {
-                $label .= $course['stars'] > 0 ? " · {$course['stars']} ⭐" : $this->ui($user, 'free_suffix');
+            )->fetchAll();
+            $buttons = [];
+            foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
+                $buttons[] = [$this->button($course['title'], "course:{$course['id']}")];
             }
-            $buttons[] = [$this->button($label, "course:{$course['id']}")];
-        }
-        $title = $mine ? $this->ui($user, 'my_courses') : $this->ui($user, 'course_catalog');
-        $text = $courses ? $title : $title."\n\n".$this->ui($user, 'no_courses');
-        $paged = $this->pages($user, $buttons, $mine ? 'mine:' : 'catalog:', $page, count($courses) === $limit,
-            [$this->button($this->ui($user, 'home'), 'menu')]);
-        if ($mine) {
+            $title = $this->ui($user, 'my_courses');
+            $text = $courses ? $title : $title."\n\n".$this->ui($user, 'no_courses');
+            $paged = $this->pages($user, $buttons, 'mine:', $page, count($courses) === $limit, [$this->button($this->ui($user, 'home'), 'menu')]);
             $this->send($user, $text, $paged);
 
             return;
         }
+
+        $products = $this->query('SELECT * FROM {{read:products}} WHERE published = 1 ORDER BY id DESC')->fetchAll();
+        $courses = $this->query('SELECT * FROM {{read:courses}} WHERE published = 1 ORDER BY id DESC')->fetchAll();
+        $entries = [];
+        foreach ($products as $p) {
+            $entries[] = ['label' => $p['title'], 'action' => "product:{$p['id']}"];
+        }
+        foreach ($courses as $course) {
+            $label = $course['title'].($course['stars'] > 0 ? " · {$course['stars']} ⭐" : $this->ui($user, 'free_suffix'));
+            $entries[] = ['label' => $label, 'action' => "course:{$course['id']}"];
+        }
+        $slice = array_slice($entries, $offset, $limit);
+        $buttons = [];
+        foreach (array_slice($slice, 0, BotConfig::PAGE) as $entry) {
+            $buttons[] = [$this->button($entry['label'], $entry['action'])];
+        }
+        $title = $this->ui($user, 'course_catalog');
+        $text = $slice ? $title : $title."\n\n".$this->ui($user, 'no_courses');
+        $paged = $this->pages($user, $buttons, 'catalog:', $page, count($slice) === $limit,
+            [$this->button($this->ui($user, 'home'), 'menu')]);
         $this->sendSlot($user, 'course_catalog', $text, $paged);
     }
 

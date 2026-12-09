@@ -65,6 +65,7 @@ trait WebCheckout
         try {
             return match ($action) {
                 'course' => $this->renderCheckoutCourse($request, $locale),
+                'product' => $this->renderCheckoutProduct($request, $locale),
                 'status' => $this->renderExternalStatus($request, $code, $order, $locale),
                 'donate' => $this->renderDonate($request, $locale),
                 'donate_status' => $this->renderDonateStatus($request, $code, $donation, $locale),
@@ -113,9 +114,38 @@ trait WebCheckout
         return null;
     }
 
+    private function renderCheckoutProduct(Request $request, string $locale): Response
+    {
+        $productId = filter_var($request->query('product') ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $tariffId = filter_var($request->query('tariff') ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $offer = ($productId === false || $tariffId === false) ? null : $this->checkout->productOffer($productId, $tariffId);
+        $providers = $offer ? $this->checkout->availableForTariff($tariffId, $offer['currency'], (int) $offer['effective_amount']) : [];
+        if (! $offer || ! $providers) {
+            throw CheckoutError::buyer('course_unavailable', 404);
+        }
+
+        return $this->renderCheckoutOffer(
+            $request,
+            $locale,
+            'product',
+            ['product' => $productId, 'tariff' => $tariffId],
+            [
+                'id' => $productId,
+                'title' => $offer['title'].' · '.$offer['tariff_title'],
+                'description' => (string) ($offer['description'] ?? ''),
+                'days' => (int) $offer['effective_days'],
+            ],
+            $providers,
+            $this->checkout->hasActiveProductPromos($productId),
+            fn (string $code): ?array => $this->checkout->findPromo($code, 0, $productId),
+            fn (string $provider, int $cents, array $buyer, ?string $promoCode, bool $isGift): array => $this->checkout->createTariffOrder(
+                $productId, $tariffId, $provider, $cents, $buyer, $locale, $promoCode, $isGift,
+            ),
+        );
+    }
+
     private function renderCheckoutCourse(Request $request, string $locale): Response
     {
-        $input = $request->request->all();
         $id = filter_var($request->query('course') ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $course = $id === false ? null : $this->checkout->offer($id);
         $providers = $course ? $this->checkout->available($id) : [];
@@ -123,13 +153,40 @@ trait WebCheckout
             throw CheckoutError::buyer('course_unavailable', 404);
         }
 
+        return $this->renderCheckoutOffer(
+            $request,
+            $locale,
+            'course',
+            ['course' => $id],
+            $course,
+            $providers,
+            $this->checkout->hasActivePromos($id),
+            fn (string $code): ?array => $this->checkout->findPromo($code, $id),
+            fn (string $provider, int $cents, array $buyer, ?string $promoCode, bool $isGift): array => $this->checkout->createOrder(
+                $id, $provider, $cents, $buyer, $locale, $promoCode, $isGift,
+            ),
+        );
+    }
+
+    private function renderCheckoutOffer(
+        Request $request,
+        string $locale,
+        string $action,
+        array $actionParams,
+        array $offer,
+        array $providers,
+        bool $hasPromos,
+        callable $findPromo,
+        callable $createOrder,
+    ): Response {
+        $input = $request->request->all();
         $isGift = ($request->query('gift') === '1' || ($input['gift'] ?? '') === '1') && $this->giftsEnabled();
         $promoRaw = trim((string) ($input['promo'] ?? $request->query('promo') ?? ''));
-        $promo = $promoRaw !== '' ? $this->checkout->findPromo($promoRaw, $id) : null;
+        $promo = $promoRaw !== '' ? $findPromo($promoRaw) : null;
         $promoError = $promoRaw !== '' && $promo === null;
 
         if ($request->isMethod('POST') && ($input['promo_action'] ?? '') === 'apply') {
-            $params = ['course' => $id, 'lang' => $locale];
+            $params = [...$actionParams, 'lang' => $locale];
             if ($isGift) {
                 $params['gift'] = 1;
             }
@@ -137,7 +194,7 @@ trait WebCheckout
                 $params['promo'] = $promoRaw;
             }
 
-            return redirect()->away($this->checkout->link('course', $params), 303);
+            return redirect()->away($this->checkout->link($action, $params), 303);
         }
 
         $effectiveProviders = $providers;
@@ -183,30 +240,33 @@ trait WebCheckout
                 throw CheckoutError::buyer('offer_changed', 409);
             }
             if (isset(PaymentGateways::BUYER_FIELDS[$provider]) && ($input['buyer_step'] ?? '') !== '1') {
-                return $this->renderBuyerDetails($id, $provider, $cents, ServiceNotifications::email($input['email'] ?? null), $locale, $promo['code'] ?? null, $isGift);
+                return $this->renderBuyerDetails(
+                    (int) ($offer['id'] ?? 0), $provider, $cents, ServiceNotifications::email($input['email'] ?? null),
+                    $locale, $promo['code'] ?? null, $isGift, $action, $actionParams,
+                );
             }
             $buyer = PaymentGateways::buyerDetails($provider, $input) + ['ip' => $request->ip(), 'email' => $input['email'] ?? null];
-            $order = $this->checkout->createOrder($id, $provider, $cents, $buyer, $locale, $promo['code'] ?? null, $isGift);
+            $order = $createOrder($provider, $cents, $buyer, $promo['code'] ?? null, $isGift);
 
             return $this->renderPayment($provider, $order, $locale);
         }
 
         $text = fn (string $key, array $replace = []) => e(BotLocale::text($locale, $key, $replace));
-        $description = nl2br(e($course['description']));
-        $term = e(BotLocale::duration($locale, $course['days']));
-        $linkParams = ['course' => $id, 'lang' => $locale];
+        $description = nl2br(e($offer['description']));
+        $term = e(BotLocale::duration($locale, $offer['days']));
+        $linkParams = [...$actionParams, 'lang' => $locale];
         if ($isGift) {
             $linkParams['gift'] = 1;
         }
-        $formUrl = e($this->checkout->link('course', $linkParams));
-        $title = $isGift ? BotLocale::text($locale, 'gift_checkout_title', ['title' => $course['title']]) : $course['title'];
+        $formUrl = e($this->checkout->link($action, $linkParams));
+        $title = $isGift ? BotLocale::text($locale, 'gift_checkout_title', ['title' => $offer['title']]) : $offer['title'];
         $content = "<p>{$description}</p><dl><dt>{$text('access')}</dt><dd>{$term}</dd></dl>";
         $commentSlot = $this->botMessageSlot($locale, 'stars_offer');
         if ($commentSlot && ($commentSlot['body'] ?? '') !== '') {
             $content .= '<p>'.nl2br(e($commentSlot['body'])).'</p>';
         }
         if ($this->giftsEnabled() && ! $isGift) {
-            $giftUrl = e($this->checkout->link('course', ['course' => $id, 'gift' => 1, 'lang' => $locale]));
+            $giftUrl = e($this->checkout->link($action, [...$actionParams, 'gift' => 1, 'lang' => $locale]));
             $content .= "<p><a href='{$giftUrl}'>{$text('gift_button')}</a></p>";
         }
         if ($promo !== null) {
@@ -214,7 +274,7 @@ trait WebCheckout
         } elseif ($promoError) {
             $content .= "<p><em>{$text('promo_invalid')}</em></p>";
         }
-        if ($this->checkout->hasActivePromos($id)) {
+        if ($hasPromos) {
             $content .= "<form method='post' action='{$formUrl}' class='terms'><label>{$text('promo_label')} "
                 ."<input name='promo' type='text' maxlength='32' value='".e($promoRaw)."'></label> "
                 ."<button type='submit' name='promo_action' value='apply'>{$text('apply_promo')}</button></form>";
@@ -259,7 +319,7 @@ trait WebCheckout
         }
 
         return CheckoutPage::render($title, $content.'</div></form>', locale: $locale,
-            languages: $this->checkoutLanguages('course', $isGift ? ['course' => $id, 'gift' => 1] : ['course' => $id]));
+            languages: $this->checkoutLanguages($action, $isGift ? [...$actionParams, 'gift' => 1] : $actionParams));
     }
 
     private function renderPayment(string $provider, array $order, string $locale): Response
@@ -309,9 +369,14 @@ trait WebCheckout
         ?string $promoCode = null,
         bool $isGift = false,
         string $action = 'course',
+        array $actionParams = [],
     ): Response {
         $text = fn (string $key) => e(BotLocale::text($locale, $key));
-        $params = $action === 'donate' ? ['lang' => $locale] : ['course' => $course, 'lang' => $locale];
+        $params = match ($action) {
+            'donate' => ['lang' => $locale],
+            'product' => [...$actionParams, 'lang' => $locale],
+            default => ['course' => $course, 'lang' => $locale],
+        };
         if ($isGift) {
             $params['gift'] = 1;
         }

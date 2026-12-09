@@ -6,7 +6,8 @@
 | Маршруты веб-входа и API | `routes/web.php`, `routes/api.php`, совместимый маршрут `/bot.php` в `bootstrap/app.php`, корневой `.htaccess` |
 | Веб-авторизация, Telegram webhook, веб-касса и API данных | `WebAuthController`, `app/Http/Controllers/Bot` |
 | Создание экземпляров основного и проектных ботов, меню продавцов | `app/Services/Bot/BotApplication.php`, `app/Services/Bot/Platform` (`AuthorAccount.php`, `ProjectsManager.php`) |
-| Курсы, уроки, локализация, Stars, доступ, кабинет ученика | `app/Services/Bot/Handlers` (`CourseBot.php`, `LearnerAccount.php`), `app/Services/Bot/BotLocale.php`, `lang/*/bot.php`, `lang/*/bot_admin.php` |
+| Курсы, уроки, локализация, Stars, доступ, кабинет ученика | `app/Services/Bot/Handlers` (`CourseBot.php`, `CourseAdministration.php`, `CustomerCourses.php`, `LearnerAccount.php`), `app/Services/Bot/BotLocale.php`, `lang/*/bot.php`, `lang/*/bot_admin.php` |
+| Продукты, тарифные планы, папки, ресурсы, уведомления и витрина | `app/Services/Bot/Handlers` (`ProductAdministration.php`, `ProductTariffs.php`, `ProductNotifications.php`, `ProductStorefront.php`) |
 | Раздел «Мой бот» (настройки, сообщения, UTM, формы, промокоды, подарки, донаты) | `ChatBotAdministration.php`, `BotMessages.php`, `BotForms.php`, `PromoAdministration.php`, `GiftsAndDonations.php` в `app/Services/Bot/Handlers` |
 | Поддержка, цепочки, рассылки и сообщества | `SupportDesk.php`, `CourseAutomation.php`, `TelegramCommunities.php` в `app/Services/Bot/Handlers` |
 | Объявления платформы авторам | `app/Services/Bot/Platform/AnnouncesToAuthors.php` |

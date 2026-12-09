@@ -75,11 +75,18 @@ final class CheckoutService
         )->fetchColumn() !== false;
     }
 
-    public function findPromo(string $code, int $course): ?array
+    public function findPromo(string $code, int $course, int $product = 0): ?array
     {
         $normalized = mb_strtoupper(trim($code));
         if ($normalized === '' || ! preg_match('/^[A-Z0-9_-]{2,32}$/D', $normalized)) {
             return null;
+        }
+        if ($product > 0) {
+            return $this->query(
+                'SELECT * FROM {{read:promo_codes}} WHERE code = ? AND enabled = 1 AND product_id IN (0, ?) AND course_id = 0
+                   AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
+                [$normalized, $product, time()],
+            )->fetch() ?: null;
         }
 
         return $this->query(
@@ -219,6 +226,86 @@ final class CheckoutService
         }
         $this->query('INSERT INTO bot_external_course_products (store_id, course_id, provider, product) VALUES ({{store}}, ?, ?, ?)
             ON CONFLICT(store_id, course_id, provider) DO UPDATE SET product = excluded.product', [$course, $provider, $product]);
+    }
+
+    public function tariffProduct(int $tariff, string $provider): ?string
+    {
+        $product = $this->query('SELECT product FROM {{read:external_tariff_products}} WHERE tariff_id = ? AND provider = ?', [$tariff, $provider])->fetchColumn();
+
+        return $product === false ? null : $product;
+    }
+
+    public function setTariffProduct(int $tariff, string $provider, ?string $product): void
+    {
+        if ($product === null) {
+            $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id = ? AND provider = ?', [$tariff, $provider]);
+
+            return;
+        }
+        if (! PaymentGateways::validProduct($provider, $product)) {
+            throw new CheckoutError('Недопустимый идентификатор товара.', 400);
+        }
+        $this->query('INSERT INTO bot_external_tariff_products (store_id, tariff_id, provider, product) VALUES ({{store}}, ?, ?, ?)
+            ON CONFLICT(store_id, tariff_id, provider) DO UPDATE SET product = excluded.product', [$tariff, $provider, $product]);
+    }
+
+    public function availableForTariff(int $tariffId, string $currency, int $amount): array
+    {
+        $options = [];
+        foreach (array_filter($this->providers()) as $provider => $enabled) {
+            if (! isset(self::PROVIDERS[$provider])
+                || (isset(PaymentGateways::CATALOG[$provider]) && $this->tariffProduct($tariffId, $provider) === null)) {
+                continue;
+            }
+            if ($provider === 'test') {
+                $options[$provider] = ['currency' => 'TEST', 'cents' => 0];
+
+                continue;
+            }
+            if ($amount > 0 && self::currency($provider) === $currency) {
+                $options[$provider] = ['currency' => $currency, 'cents' => $amount];
+            }
+        }
+
+        return $options;
+    }
+
+    public function productOffer(int $productId, int $tariffId): ?array
+    {
+        if (! $this->active) {
+            return null;
+        }
+        $row = $this->query(
+            'SELECT p.id AS product_id, p.title, p.description, t.id AS tariff_id, t.title AS tariff_title,
+                    t.kind, t.currency, t.amount, t.days, t.trial_days, t.trial_amount
+             FROM {{read:products:p}} JOIN {{read:tariffs:t}} ON t.product_id = p.id
+             WHERE p.id = ? AND p.published = 1 AND t.id = ? AND t.enabled = 1',
+            [$productId, $tariffId],
+        )->fetch();
+        if (! $row) {
+            return null;
+        }
+        $effectiveAmount = $row['kind'] === 'trial' ? (int) $row['trial_amount'] : (int) $row['amount'];
+        $effectiveDays = $row['kind'] === 'trial' ? (int) $row['trial_days'] : (int) $row['days'];
+        $firstCourse = $this->query(
+            'SELECT course_id FROM {{read:product_resources}} WHERE product_id = ? ORDER BY course_id LIMIT 1',
+            [$productId],
+        )->fetchColumn();
+
+        return $row + [
+            'effective_amount' => $effectiveAmount,
+            'effective_days' => $effectiveDays,
+            'course_id' => $firstCourse === false ? 0 : (int) $firstCourse,
+        ];
+    }
+
+    public function hasActiveProductPromos(int $productId): bool
+    {
+        return $this->query(
+            'SELECT 1 FROM {{read:promo_codes}} WHERE enabled = 1 AND product_id IN (0, ?) AND course_id = 0
+               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
+            [$productId, time()],
+        )->fetchColumn() !== false;
     }
 
     public function available(int $course): array
@@ -408,6 +495,135 @@ final class CheckoutService
         return ['payUrl' => $payUrl, 'statusUrl' => $statusUrl, 'fields' => $fields, 'embed' => $embed];
     }
 
+    public function createTariffOrder(
+        int $productId,
+        int $tariffId,
+        string $provider,
+        int $approvedCents,
+        array $buyer = [],
+        string $locale = BotLocale::DEFAULT,
+        ?string $promoCode = null,
+        bool $isGift = false,
+    ): array {
+        $offer = $this->productOffer($productId, $tariffId);
+        $validProvider = $provider === 'promo' || isset(self::PROVIDERS[$provider]);
+        if (! $offer || ! $validProvider || $offer['currency'] === 'XTR' || $offer['currency'] === 'FREE') {
+            throw CheckoutError::buyer('course_unavailable', 404);
+        }
+        $promo = null;
+        if ($promoCode !== null && $promoCode !== '') {
+            $promo = $this->findPromo($promoCode, 0, $productId);
+            if (! $promo) {
+                throw CheckoutError::buyer('promo_invalid', 400);
+            }
+            if (isset(PaymentGateways::CATALOG[$provider])) {
+                throw CheckoutError::buyer('method_unavailable', 409);
+            }
+        }
+        $currency = self::currency($provider);
+        if ($provider === 'test') {
+            $price = 0;
+        } elseif ($provider === 'promo') {
+            if (! $promo || (int) $promo['percent'] !== 100) {
+                throw CheckoutError::buyer('promo_invalid', 400);
+            }
+            $price = 0;
+        } else {
+            if ($currency !== $offer['currency'] || (int) $offer['effective_amount'] <= 0) {
+                throw CheckoutError::buyer('offer_changed', 409);
+            }
+            $basePrice = (int) $offer['effective_amount'];
+            $price = $promo ? self::discountedProviderPrice($currency, $basePrice, (int) $promo['percent']) : $basePrice;
+        }
+        if ($price !== $approvedCents) {
+            throw CheckoutError::buyer('offer_changed', 409);
+        }
+        $credentials = match ($provider) {
+            'promo' => ['apiKey' => 'promo', 'secret' => ''],
+            'tochka' => $this->tochkaCredentials(true),
+            default => $this->credentials($provider, true),
+        };
+        if (! $credentials) {
+            throw CheckoutError::buyer('method_unavailable', 409);
+        }
+        $extProduct = $this->tariffProduct($tariffId, $provider);
+        if (isset(PaymentGateways::CATALOG[$provider]) && $extProduct === null) {
+            throw new CheckoutError('Для тарифа пока не привязан товар платёжной системы.', 409);
+        }
+        $email = ServiceNotifications::email($buyer['email'] ?? null);
+        if (ServiceNotifications::enabled() && $email === null) {
+            throw CheckoutError::buyer('email_required', 400);
+        }
+        $courseId = (int) $offer['course_id'];
+        $days = (int) $offer['effective_days'];
+        $orderTitle = $offer['title'].' · '.$offer['tariff_title'];
+        $payloadOffer = [
+            'id' => $productId,
+            'title' => $orderTitle,
+            'description' => $offer['description'] ?? '',
+            'days' => $days,
+            'cents' => $price,
+            'reference' => '',
+            'currency' => $currency,
+            'product' => $extProduct,
+        ];
+        $reference = bin2hex(random_bytes(16));
+        $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $this->database->transaction(function () use (
+            $reference, $code, $courseId, $productId, $tariffId, $offer, $days, $price, $provider,
+            $currency, $credentials, $extProduct, $email, $locale, $promo, $isGift
+        ): void {
+            $giftId = null;
+            if ($isGift) {
+                $this->query(
+                    "INSERT INTO bot_gifts (store_id, id, token, course_id, product_id, tariff_id, days, buyer_user_id, source, state, created_at)
+                     VALUES ({{store}}, {{next:gifts}}, ?, ?, ?, ?, ?, NULL, ?, 'pending', ?)",
+                    [bin2hex(random_bytes(12)), $courseId, $productId, $tariffId, $days, "external_ref:{$reference}", time()],
+                );
+                $giftId = (int) $this->database->lastInsertId();
+            }
+            $this->query(
+                'INSERT INTO bot_external_orders (store_id, id, reference, claim_hash, course_id, product_id, tariff_id, course_title, tariff_title, days, cents, provider, created_at, promo_id, promo_code, gift_id)
+                 VALUES ({{store}}, {{next:external_orders}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [$reference, hash('sha256', $code), $courseId, $productId, $tariffId, $offer['title'], $offer['tariff_title'], $days, $price, $provider, time(), $promo['id'] ?? null, $promo['code'] ?? null, $giftId],
+            );
+            $id = (int) $this->database->lastInsertId();
+            $this->query('INSERT INTO bot_external_order_context (store_id, order_id, currency, manual_instructions, buyer_email, locale) VALUES ({{store}}, ?, ?, ?, ?, ?)',
+                [$id, $currency, $provider === 'manual' ? $credentials['apiKey'] : null, $email, BotLocale::resolve($locale)]);
+            if ($extProduct !== null) {
+                $this->query('INSERT INTO bot_external_order_products (store_id, order_id, product) VALUES ({{store}}, ?, ?)', [$id, $extProduct]);
+            }
+        });
+        $statusUrl = $this->link('status', ['code' => $code]);
+        if ($provider === 'promo') {
+            $gatewayId = $reference;
+            $payUrl = $statusUrl;
+            $fields = [];
+            $embed = false;
+        } else {
+            $payloadOffer['reference'] = $reference;
+            $result = PaymentGateways::create($provider, $credentials, $payloadOffer, $this->request(...), [
+                'status' => $statusUrl,
+                'cancel' => $this->link('product', ['product' => $productId, 'tariff' => $tariffId, 'lang' => BotLocale::resolve($locale)]),
+                'hook' => $this->link('webhook', ['provider' => $provider]), 'code' => $code,
+            ], $buyer);
+            [$gatewayId, $payUrl] = [$result['id'], $result['url']];
+            $fields = $result['fields'] ?? [];
+            $embed = $result['embed'] ?? false;
+        }
+        if ($gatewayId === '' || ! is_string($payUrl) || ! BotConfig::https($payUrl)) {
+            throw new CheckoutError('Платёжный сервис не вернул веб-страницу счёта.', 502);
+        }
+        $this->query('UPDATE bot_external_orders SET gateway_id = ? WHERE {{store}} = store_id AND reference = ?', [$gatewayId, $reference]);
+        if ($provider === 'test' || $provider === 'promo') {
+            $this->database->transaction(function () use ($provider, $reference, $gatewayId, $price): void {
+                $this->recordPayment($provider, $reference, $gatewayId, $provider.'-'.$reference, $price);
+            });
+        }
+
+        return ['payUrl' => $payUrl, 'statusUrl' => $statusUrl, 'fields' => $fields, 'embed' => $embed];
+    }
+
     public function createDonation(string $provider, int $cents, array $buyer = [], string $locale = BotLocale::DEFAULT, string $title = 'Поддержка автора'): array
     {
         if (! $this->active || ! isset(self::PROVIDERS[$provider]) || isset(PaymentGateways::CATALOG[$provider])) {
@@ -511,6 +727,12 @@ final class CheckoutService
     {
         return $this->query(self::ORDER_SELECT.' WHERE o.course_id = ? ORDER BY o.id DESC LIMIT ? OFFSET ?',
             [$course, $limit, $offset])->fetchAll();
+    }
+
+    public function tariffOrders(int $tariffId, int $limit, int $offset): array
+    {
+        return $this->query(self::ORDER_SELECT.' WHERE o.tariff_id = ? ORDER BY o.id DESC LIMIT ? OFFSET ?',
+            [$tariffId, $limit, $offset])->fetchAll();
     }
 
     private function gatewayOrder(string $provider, string $gateway): ?array
