@@ -1,0 +1,1839 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Services\Bot\BotConfig;
+use App\Services\Bot\BotLocale;
+use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Persistence\StoreDatabase;
+use App\Services\Bot\Persistence\LegacyImporter;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use PDO;
+use Tests\TestCase;
+
+final class BotTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'bot.bot_token' => '123:example_key',
+            'bot.webhook_secret' => 'telegram-webhook-test-secret',
+            'bot.project_key' => str_repeat('ab', 32),
+            'bot.api_token' => str_repeat('cd', 32),
+            'bot.terms_url' => 'https://bot.test/terms',
+            'bot.support' => 'support_contact',
+            'bot.admins' => '17',
+            'app.url' => 'https://bot.test',
+        ]);
+        Http::fake(['api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['id' => 123, 'username' => 'bot_example']])]);
+    }
+
+    public function test_store_api_uses_token_and_keeps_identical_course_ids_isolated(): void
+    {
+        DB::table('bot_stores')->insert(['id' => 88]);
+        $this->course(0, 1, 'Main course');
+        $this->course(88, 1, 'Another store');
+
+        $this->getJson('/api/bot/stores/88/courses')->assertUnauthorized();
+        $header = ['Authorization' => 'Bearer '.config('bot.api_token')];
+        $this->getJson('/api/bot/stores/88/courses', $header)->assertOk()
+            ->assertJsonPath('data.0.title', 'Another store')->assertJsonMissing(['title' => 'Main course']);
+        $this->getJson('/api/bot/stores/0/courses', $header)->assertOk()
+            ->assertJsonPath('data.0.title', 'Main course')->assertJsonMissing(['title' => 'Another store']);
+        $this->getJson('/api/bot/stores/99/courses', $header)->assertNotFound();
+    }
+
+    public function test_telegram_uses_webhook_secret_and_records_customer_once(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $start = $this->message(41, '/start', 1);
+        $this->postJson('/api/bot/telegram', $start)->assertForbidden();
+        $this->postJson('/api/bot/telegram', $start, $headers)->assertNoContent();
+        $this->postJson('/bot.php', $start, $headers)->assertNoContent();
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(41, 'set_language:ru', 2), $headers)->assertNoContent();
+
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 0, 'user_id' => 41, 'lang' => 'ru']);
+        $this->assertDatabaseCount('bot_processed_updates', 2);
+    }
+
+    public function test_manual_checkout_review_and_claim_preserve_order_and_course_access(): void
+    {
+        $this->course(0, 1);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->setPrice(1, 12500, 'RUB');
+        $checkout->saveProvider('manual', 'Банковские реквизиты', '');
+        $params = '/api/bot/checkout?checkout=course&store=main&course=1';
+        $this->get($params)->assertOk()->assertSee('125.00 RUB');
+        $page = $this->post($params, ['provider' => 'manual', 'agree' => '1', 'prices' => ['RUB' => '12500']])->assertStatus(303);
+        $location = $page->headers->get('Location');
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $this->get($location)->assertOk()->assertSee('Банковские реквизиты');
+        $this->post($location, ['transfer_reference' => 'ORDER-A012'])->assertStatus(303);
+        $this->get($location)->assertOk()->assertSee('Ждём проверки перевода автором.');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(17, 'ext_manual_paid:1', 24), $headers)->assertNoContent();
+        $this->get($location)->assertOk()->assertSee('?start=claim_'.$query['code']);
+        $this->postJson('/api/bot/telegram', $this->message(41, '/start claim_'.$query['code'], 25), $headers)->assertNoContent();
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(41, 'set_language:ru', 26), $headers)->assertNoContent();
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 41, 'course_id' => 1, 'source' => 'external:1']);
+    }
+
+    public function test_buyers_can_select_all_languages_and_open_localized_stars_offers(): void
+    {
+        $this->course(0, 1);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $push($this->message(40, '/start', 1));
+        $keyboard = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+        $this->assertSame(
+            array_map(fn (string $code) => 'set_language:'.$code, array_keys(BotLocale::NAMES)),
+            array_column(array_merge(...$keyboard), 'callback_data'),
+        );
+        $this->assertSame(array_values(BotLocale::NAMES), array_column(array_merge(...$keyboard), 'text'));
+        $this->assertContains('🇺🇦 Українська', array_column(array_merge(...$keyboard), 'text'));
+        $this->assertContains('🇷🇺 Русский', array_column(array_merge(...$keyboard), 'text'));
+        $this->assertCount(11, BotLocale::NAMES);
+        $keys = array_keys(require lang_path('ru/bot.php'));
+        $adminKeys = array_keys(require lang_path('ru/bot_admin.php'));
+        foreach (array_keys(BotLocale::NAMES) as $index => $locale) {
+            $this->assertSame($keys, array_keys(require lang_path($locale.'/bot.php')));
+            $this->assertSame($adminKeys, array_keys(require lang_path($locale.'/bot_admin.php')));
+            $user = 50 + $index;
+            $push($this->telegramCallback($user, 'set_language:'.$locale, $user * 10));
+            $push($this->telegramCallback($user, 'buy:1', $user * 10 + 1));
+            $this->assertDatabaseHas('bot_subscribers', ['store_id' => 0, 'user_id' => $user, 'lang' => $locale]);
+            Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $user
+                && $request['text'] === "Course\n".BotLocale::text($locale, 'stars_offer', [
+                    'amount' => 100, 'term' => BotLocale::duration($locale, 7),
+                ]));
+        }
+        $push($this->telegramCallback(40, 'set_language:de', 900));
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 0, 'user_id' => 40, 'lang' => null]);
+    }
+
+    public function test_localized_web_checkout_keeps_the_order_language_across_payment_steps(): void
+    {
+        $this->course(0, 1);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->setPrice(1, 12500, 'RUB');
+        $checkout->saveProvider('manual', 'Bank details', '');
+        $url = '/api/bot/checkout?checkout=course&store=main&course=1';
+        $this->get($url.'&lang=es')->assertOk()->assertSee('lang="es"', false)
+            ->assertSee('Transferencia bancaria (confirmación manual)')->assertSee('ភាសាខ្មែរ');
+        $this->get($url.'&lang=invalid')->assertOk()->assertSee('lang="ru"', false);
+        $this->post($url.'&lang=es', ['provider' => 'manual'])->assertBadRequest()->assertSee('Acepta las condiciones de compra');
+        $page = $this->post($url.'&lang=es', ['provider' => 'manual', 'agree' => '1', 'prices' => ['RUB' => '12500']])->assertStatus(303);
+        $status = $page->headers->get('Location');
+        $this->assertDatabaseHas('bot_external_order_context', ['store_id' => 0, 'order_id' => 1, 'locale' => 'es']);
+        $this->get($status)->assertOk()->assertSee('lang="es"', false)->assertSee('Pedido n.º 1')->assertSee('Transfiere 125.00 RUB.');
+        $this->post($status, ['transfer_reference' => 'x'])->assertBadRequest()->assertSee('Introduce una referencia');
+        $updated = $this->post($status.'&lang=fr', ['transfer_reference' => 'ORDER-123'])->assertStatus(303);
+        $this->get($updated->headers->get('Location'))->assertOk()->assertSee('lang="fr"', false)
+            ->assertSee('Le créateur du cours doit encore vérifier le virement.');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(17, 'ext_manual_paid:1', 1), $headers)->assertNoContent();
+        $this->get($status)->assertOk()->assertSee('Pago confirmado. Abre el curso en Telegram')->assertSee('?start=claim_');
+    }
+
+    public function test_author_can_configure_welcome_and_purchase_actions_in_new_languages(): void
+    {
+        $this->course(0, 1);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $push($this->telegramCallback(17, 'welcome_setting:welcome_ka', 1));
+        $welcomePrompt = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)->last()[0];
+        $this->assertSame('cb_msgs:welcome', $welcomePrompt['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $push($this->message(17, 'მოგესალმებით!', 2));
+        $afterWelcomeSave = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)->last()[0];
+        $this->assertStringStartsWith('✉️ Приветствия при /start', $afterWelcomeSave['text']);
+        $push($this->telegramCallback(17, 'support_team:0', 18));
+        $supportTeamScreen = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)->last()[0];
+        $this->assertSame('welcome_setting:support', $supportTeamScreen['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $push($this->telegramCallback(17, 'welcome_setting:support', 19));
+        $supportPrompt = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)->last()[0];
+        $this->assertSame('support_team:0', $supportPrompt['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $push($this->message(17, '@helper_team', 20));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'support', 'value' => 'helper_team']);
+        $push($this->telegramCallback(17, 'welcome_setting:default_language', 3));
+        $push($this->message(17, 'ka', 4));
+        $push($this->telegramCallback(17, 'welcome_setting:ask_language', 5));
+        $push($this->message(17, '0', 6));
+        $push($this->message(41, '/start', 7));
+        $this->assertDatabaseHas('bot_subscribers', ['user_id' => 41, 'lang' => 'ka']);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && $request['text'] === 'მოგესალმებით!');
+
+        $push($this->telegramCallback(17, 'new_rule:1', 8));
+        $push($this->telegramCallback(17, 'rule_event:purchase', 9));
+        $push($this->message(17, '0', 10));
+        $push($this->telegramCallback(17, 'rule_step:message', 11));
+        $push($this->message(17, 'Ευχαριστούμε!', 12));
+        $push($this->telegramCallback(17, 'rule_step:el', 13));
+        $this->assertDatabaseHas('bot_automation_rules', ['store_id' => 0, 'event' => 'purchase', 'course_id' => 1, 'locale' => 'el']);
+
+        $push($this->telegramCallback(17, 'broadcast_scope:lang', 14));
+        $push($this->message(17, 'ka', 15));
+        $push($this->message(17, 'გილოცავთ!', 16));
+        $session = json_decode(DB::table('bot_admin_sessions')->where('user_id', 17)->value('data'), true, flags: JSON_THROW_ON_ERROR);
+        $push($this->telegramCallback(17, 'broadcast_send:'.$session['nonce'], 17));
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => 0, 'user_id' => 41, 'value' => 'გილოცავთ!']);
+    }
+
+    public function test_signed_wayforpay_callback_grants_payment_only_to_the_correct_store(): void
+    {
+        $this->enableServiceNotifications();
+        DB::table('bot_stores')->insert(['id' => 88]);
+        $this->course(0, 1);
+        $this->course(88, 1);
+        $secret = 'test merchant secret';
+        $checkouts = [];
+        foreach ([0, 88] as $store) {
+            $name = $store === 0 ? 'main' : (string) $store;
+            $checkout = new CheckoutService(StoreDatabase::store($store), ...BotConfig::checkout($name));
+            $checkout->saveProvider('wayforpay', 'merchant', $secret);
+            $checkout->setPrice(1, 10000, 'UAH');
+            $checkouts[$store] = [$checkout, $checkout->createOrder(1, 'wayforpay', 10000, ['email' => 'buyer@example.com'])];
+        }
+        $this->assertDatabaseEmpty('bot_service_notifications');
+        [$checkout, $invoice] = $checkouts[0];
+        $payload = ['merchantAccount' => 'merchant', 'orderReference' => $invoice['fields']['orderReference'],
+            'amount' => '100.00', 'currency' => 'UAH', 'authCode' => 'auth', 'cardPan' => '411111******1111',
+            'transactionStatus' => 'Approved', 'reasonCode' => 1100];
+        $payload['merchantSignature'] = hash_hmac('md5', implode(';', $payload), $secret);
+        $raw = json_encode($payload, JSON_THROW_ON_ERROR);
+        $endpoint = '/api/bot/checkout?checkout=webhook&store=main&provider=wayforpay';
+        $this->call('POST', $endpoint, [], [], [], ['CONTENT_TYPE' => 'application/json'], $raw)->assertOk();
+        $this->call('POST', $endpoint, [], [], [], ['CONTENT_TYPE' => 'application/json'], $raw)->assertOk();
+        $this->assertSame('paid', $checkout->order(1)['state']);
+        $this->assertSame('pending', $checkouts[88][0]->order(1)['state']);
+        $this->assertDatabaseCount('bot_external_provider_payments', 1);
+        $this->assertDatabaseCount('bot_service_notifications', 1);
+        $message = DB::table('bot_service_notifications')->where('event_key', 'payment:web:0:1')->value('message');
+        $this->assertStringContainsString("Почта: buyer@example.com\nМетод: WayForPay", $message);
+    }
+
+    public function test_import_preserves_local_ids_and_never_overwrites_existing_data(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'bot-import-');
+        try {
+            $legacy = new PDO('sqlite:'.$file);
+            $legacy->exec('CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT, description TEXT, stars INTEGER, days INTEGER, published INTEGER)');
+            $legacy->exec("INSERT INTO courses VALUES (42, 'Existing lesson', '', 0, 7, 1)");
+            $legacy = null;
+            $importer = new LegacyImporter;
+            $this->assertSame([0 => 1], $importer->import($file, true));
+            $this->assertDatabaseEmpty('bot_courses');
+            $this->assertSame([0 => 1], $importer->import($file));
+            $this->assertDatabaseHas('bot_courses', ['store_id' => 0, 'id' => 42]);
+            $this->expectExceptionMessage('Перед импортом нужна пустая схема.');
+            $importer->import($file);
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function test_import_backfills_bot_id_for_legacy_projects(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'bot-import-projects-');
+        $projectsFile = $file.'.projects';
+        try {
+            new PDO('sqlite:'.$file);
+            $projects = new PDO('sqlite:'.$projectsFile);
+            $projects->exec('CREATE TABLE projects (id INTEGER PRIMARY KEY, username TEXT, token TEXT, route TEXT, secret TEXT, enabled INTEGER)');
+            $projects->exec("INSERT INTO projects VALUES (555, 'legacy_bot', 'encrypted_token', 'abc123', 'sec', 1)");
+            $projects = null;
+            (new LegacyImporter)->import($file);
+            $this->assertDatabaseHas('bot_projects', ['id' => 555, 'bot_id' => 555, 'name' => null, 'username' => 'legacy_bot', 'enabled' => 1]);
+        } finally {
+            @unlink($projectsFile);
+            @unlink($file);
+        }
+    }
+
+    public function test_stars_purchase_schedules_message_and_support_reply_is_delivered(): void
+    {
+        $this->course(0, 1);
+        DB::table('bot_automation_rules')->insert([
+            'store_id' => 0, 'id' => 1, 'event' => 'purchase', 'course_id' => 1, 'delay_minutes' => 0,
+            'kind' => 'message', 'value' => 'After purchase', 'locale' => '*', 'enabled' => 1,
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(41, 'buy:1', 1), $headers)->assertNoContent();
+        $payload = DB::table('bot_orders')->value('payload');
+        $this->assertIsString($payload);
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(41, 'invoice:'.$payload, 2), $headers)->assertNoContent();
+        $this->postJson('/api/bot/telegram', ['update_id' => 3, 'pre_checkout_query' => [
+            'id' => 'precheckout', 'from' => ['id' => 41], 'currency' => 'XTR', 'total_amount' => 100, 'invoice_payload' => $payload,
+        ]], $headers)->assertNoContent();
+        $paid = $this->message(41, '', 4);
+        $paid['message']['successful_payment'] = ['currency' => 'XTR', 'total_amount' => 100, 'invoice_payload' => $payload, 'telegram_payment_charge_id' => 'stars-charge'];
+        $this->postJson('/api/bot/telegram', $paid, $headers)->assertNoContent();
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 41, 'course_id' => 1, 'source' => 'payment:1']);
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => 0, 'id' => 1, 'user_id' => 41, 'state' => 'pending']);
+
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(41, 'support_write:0', 5), $headers)->assertNoContent();
+        $this->postJson('/api/bot/telegram', $this->message(41, 'Support question', 6), $headers)->assertNoContent();
+        $this->assertDatabaseHas('bot_support_messages', ['store_id' => 0, 'id' => 1, 'side' => 'customer', 'body' => 'Support question']);
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(17, 'support_write:1', 7), $headers)->assertNoContent();
+        $this->postJson('/api/bot/telegram', $this->message(17, 'Support answer', 8), $headers)->assertNoContent();
+        $this->assertDatabaseHas('bot_support_messages', ['store_id' => 0, 'id' => 2, 'side' => 'agent', 'body' => 'Support answer']);
+        $this->artisan('bot:tick')->assertSuccessful();
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => 0, 'id' => 1, 'state' => 'sent']);
+    }
+
+    public function test_platform_broadcast_reaches_registered_author_without_published_course(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $push($this->message(17, '/add_author 88', 1));
+        $push($this->message(88, '/start', 2));
+        $push($this->message(17, '/announce', 3));
+        $push($this->telegramCallback(17, 'announce_a:all', 4));
+        $push($this->message(17, 'Platform announcement', 5));
+        $nonce = DB::table('bot_announcement_drafts')->where('author_id', 17)->value('nonce');
+        $this->assertIsString($nonce);
+        $push($this->telegramCallback(17, 'announce_send:'.$nonce, 6));
+        $this->assertDatabaseHas('bot_announcement_deliveries', ['user_id' => 88, 'state' => 'pending']);
+        $this->artisan('bot:tick')->assertSuccessful();
+        $this->assertDatabaseHas('bot_announcement_deliveries', ['user_id' => 88, 'state' => 'sent']);
+    }
+
+    public function test_service_notifies_after_manual_payment_confirmation(): void
+    {
+        $this->enableServiceNotifications();
+        $this->course(0, 1);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->setPrice(1, 12500, 'RUB');
+        $checkout->saveProvider('manual', 'Банковские реквизиты', '');
+        $url = '/api/bot/checkout?checkout=course&store=main&course=1';
+        $this->get($url)->assertOk()->assertSee("name='email'", false);
+        $purchase = ['provider' => 'manual', 'agree' => '1', 'prices' => ['RUB' => '12500']];
+        $this->post($url, $purchase + ['email' => 'bad-email'])->assertBadRequest();
+        $this->assertDatabaseEmpty('bot_external_orders');
+        $response = $this->post($url, $purchase + ['email' => 'buyer@example.com'])->assertStatus(303);
+        $this->post($response->headers->get('Location'), ['transfer_reference' => 'ORDER-A012'])->assertStatus(303);
+        $this->assertDatabaseEmpty('bot_service_notifications');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        foreach ([1, 2] as $update) {
+            $this->postJson('/api/bot/telegram', $this->telegramCallback(17, 'ext_manual_paid:1', $update), $headers)
+                ->assertNoContent();
+        }
+        $this->assertDatabaseCount('bot_service_notifications', 1);
+        $serviceRequest = fn ($request) => str_contains($request->url(), '/bot777:service_token/sendMessage');
+        Http::assertNotSent($serviceRequest);
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $this->artisan('bot:tick')->assertSuccessful();
+        $sent = Http::recorded($serviceRequest);
+        $this->assertCount(1, $sent);
+        $data = $sent->first()[0]->data();
+        $this->assertSame(-1001234567890, $data['chat_id']);
+        $this->assertTrue($data['protect_content']);
+        $this->assertStringContainsString("Курс ID: 1\nЗаказ ID: 1\nПочта: buyer@example.com\nМетод: Полуавтоматический платёж", $data['text']);
+        $this->assertDatabaseHas('bot_service_notifications', ['event_key' => 'payment:web:0:1', 'message' => null]);
+    }
+
+    public function test_service_retries_new_seller_notification_without_creating_duplicates(): void
+    {
+        $this->enableServiceNotifications();
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot777:service_token/sendMessage' => Http::sequence()
+                ->push(['ok' => false, 'error_code' => 429], 429)
+                ->push(['ok' => true, 'result' => ['message_id' => 42]]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $this->postJson('/api/bot/telegram', $this->message(42, '/start', 1), $headers)->assertNoContent();
+        $this->assertDatabaseEmpty('bot_service_notifications');
+        foreach ([2, 3] as $update) {
+            $this->postJson('/api/bot/telegram', $this->message(17, '/add_author 42', $update), $headers)->assertNoContent();
+        }
+        $this->assertDatabaseCount('bot_service_notifications', 1);
+        $this->artisan('bot:tick')->assertSuccessful();
+        $this->assertDatabaseHas('bot_service_notifications', ['event_key' => 'seller:42', 'attempts' => 1, 'sent_at' => null]);
+        $this->artisan('bot:tick')->assertSuccessful();
+        DB::table('bot_service_notifications')->where('event_key', 'seller:42')->update(['due_at' => time() - 1]);
+        $this->artisan('bot:tick')->assertSuccessful();
+        $sent = Http::recorded(fn ($request) => str_contains($request->url(), '/bot777:service_token/sendMessage'));
+        $this->assertCount(2, $sent);
+        $this->assertStringContainsString("Новый продавец\nTelegram ID: 42\nДобавил администратор: 17", $sent->last()[0]['text']);
+        $this->assertNotNull(DB::table('bot_service_notifications')->where('event_key', 'seller:42')->value('sent_at'));
+    }
+
+    public function test_service_stars_purchase_uses_order_email_or_reports_that_it_was_skipped(): void
+    {
+        $this->enableServiceNotifications();
+        $this->course(0, 1);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $isInvoice = fn ($request) => str_ends_with($request->url(), '/sendInvoice');
+        foreach ([41 => 'buyer@example.com', 42 => null] as $user => $email) {
+            $update = $user * 10;
+            $push($this->telegramCallback($user, 'buy:1', ++$update));
+            $payload = DB::table('bot_orders')->where('user_id', $user)->value('payload');
+            $before = Http::recorded($isInvoice)->count();
+            $push($this->telegramCallback($user, 'invoice:'.$payload, ++$update));
+            $this->assertCount($before, Http::recorded($isInvoice));
+            if ($email === null) {
+                $push($this->telegramCallback($user, 'invoice_skip:'.$payload, ++$update));
+            } else {
+                $push($this->message($user, 'invalid email', ++$update));
+                $this->assertCount($before, Http::recorded($isInvoice));
+                $push($this->message($user, $email, ++$update));
+            }
+            $this->assertCount($before + 1, Http::recorded($isInvoice));
+            $push(['update_id' => ++$update, 'pre_checkout_query' => [
+                'id' => 'precheckout-'.$user, 'from' => ['id' => $user], 'currency' => 'XTR', 'total_amount' => 100, 'invoice_payload' => $payload,
+            ]]);
+            $paid = $this->message($user, '', ++$update);
+            $paid['message']['successful_payment'] = ['currency' => 'XTR', 'total_amount' => 100,
+                'invoice_payload' => $payload, 'telegram_payment_charge_id' => 'stars-charge-'.$user];
+            $push($paid);
+            $paid['update_id'] = ++$update;
+            $push($paid);
+            $this->assertDatabaseHas('bot_orders', ['payload' => $payload, 'buyer_email' => $email, 'email_requested_at' => null]);
+        }
+        $this->assertDatabaseCount('bot_service_notifications', 2);
+        $notes = DB::table('bot_service_notifications')->orderBy('id')->pluck('message');
+        $this->assertStringContainsString("Почта: buyer@example.com\nМетод: Telegram Stars\nСумма: 100 XTR", $notes[0]);
+        $this->assertStringContainsString("Почта: не указана\nМетод: Telegram Stars", $notes[1]);
+    }
+
+    public function test_connecting_another_bot_creates_an_independent_store(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot999:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 999, 'username' => 'seller_example']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $header = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $header)->assertNoContent();
+        $push($this->message(17, '/add_author 42', 1));
+        $push($this->message(42, '/connect', 2));
+        $push($this->message(42, '999:token_of_a_sample_project', 3));
+        $project = DB::table('bot_projects')->where('id', 999)->first();
+        $this->assertNotNull($project);
+        $this->assertSame(1, (int) $project->enabled);
+        $this->assertStringNotContainsString('token_of_a_sample_project', $project->token);
+        $this->assertDatabaseHas('bot_project_owners', ['project_id' => 999, 'user_id' => 42]);
+        $this->assertDatabaseHas('bot_stores', ['id' => 999]);
+        $this->course(0, 1);
+        $push($this->telegramCallback(42, 'p999|new_course', 4));
+        foreach (['Project course', 'Project description'] as $index => $value) {
+            $push($this->message(42, $value, 5 + $index));
+        }
+        $this->assertDatabaseHas('bot_courses', ['store_id' => 999, 'id' => 1, 'title' => 'Project course', 'stars' => 0, 'days' => 0]);
+        $this->assertDatabaseHas('bot_courses', ['store_id' => 0, 'id' => 1, 'title' => 'Course']);
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->message(15, '/start', 1), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 15]);
+        $this->assertDatabaseMissing('bot_subscribers', ['store_id' => 0, 'user_id' => 15]);
+    }
+
+    public function test_stripe_webhook_rejects_wrong_amount_and_refund_revokes_access(): void
+    {
+        $this->course(0, 1);
+        $secret = 'stripe-merchant-signing-secret';
+        $reference = null;
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'), transport: function (string $url, array $headers, string $body) use (&$reference): array {
+            $this->assertSame('https://api.stripe.com/v1/checkout/sessions', $url);
+            parse_str($body, $request);
+            $reference = $request['metadata']['bot_order'];
+
+            return ['id' => 'cs_live_fixture', 'url' => 'https://checkout.stripe.com/example'];
+        });
+        $checkout->setPrice(1, 1550);
+        $checkout->saveProvider('stripe', 'sk_live_fixture', $secret);
+        $order = $checkout->createOrder(1, 'stripe', 1550);
+        $send = function (string $type, array $object) use ($secret): void {
+            $body = json_encode(['livemode' => true, 'type' => $type, 'data' => ['object' => $object]], JSON_THROW_ON_ERROR);
+            $signedAt = time();
+            $signature = hash_hmac('sha256', $signedAt.'.'.$body, $secret);
+            $this->call('POST', '/api/bot/checkout?checkout=webhook&store=main&provider=stripe', [], [], [], [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_STRIPE_SIGNATURE' => "t={$signedAt},v1={$signature}",
+            ], $body)->assertNoContent();
+        };
+        $stripe = ['id' => 'cs_live_fixture', 'metadata' => ['bot_order' => $reference], 'currency' => 'usd',
+            'payment_status' => 'paid', 'mode' => 'payment', 'payment_intent' => 'pi_fixture', 'amount_total' => 1550];
+        $send('checkout.session.completed', [...$stripe, 'amount_total' => 1500]);
+        $this->assertSame('pending', $checkout->order(1)['state']);
+        $send('checkout.session.completed', $stripe);
+        parse_str(parse_url($order['statusUrl'], PHP_URL_QUERY), $params);
+        $header = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $this->postJson('/api/bot/telegram', $this->message(41, '/start claim_'.$params['code'], 1), $header)->assertNoContent();
+        $this->postJson('/api/bot/telegram', $this->telegramCallback(41, 'set_language:ru', 2), $header)->assertNoContent();
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 41, 'source' => 'external:1']);
+        $refund = ['metadata' => $stripe['metadata'], 'currency' => 'usd', 'payment_intent' => 'pi_fixture', 'amount_refunded' => 1550, 'refunded' => true];
+        $send('charge.refunded', $refund);
+        $send('checkout.session.completed', $stripe);
+        $this->assertSame('refunded', $checkout->order(1)['state']);
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => 0, 'user_id' => 41, 'source' => 'external:1']);
+    }
+
+    public function test_payment_systems_menu_shows_categories_and_toggles_stars(): void
+    {
+        $this->course(0, 1);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastKeyboard = function () {
+            $keyboard = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+
+            return array_column(array_merge(...$keyboard), 'callback_data');
+        };
+
+        $push($this->telegramCallback(17, 'ext_cfg', 1));
+        $this->assertSame(
+            ['ext_cat:crypto', 'ext_detail:manual', 'ext_stars', 'ext_cat:services', 'ext_detail:test', 'admin:0'],
+            $lastKeyboard(),
+        );
+
+        $push($this->telegramCallback(17, 'ext_cat:crypto', 2));
+        $this->assertSame(['ext_detail:crypto', 'ext_detail:cryptocom', 'ext_detail:coinpayments', 'ext_cfg'], $lastKeyboard());
+
+        $push($this->telegramCallback(17, 'ext_cat:services', 3));
+        $services = $lastKeyboard();
+        $this->assertContains('ext_detail:stripe', $services);
+        $this->assertContains('ext_detail:yookassa', $services);
+        $this->assertNotContains('ext_detail:manual', $services);
+        $this->assertNotContains('ext_detail:test', $services);
+        $this->assertNotContains('ext_detail:crypto', $services);
+
+        $push($this->telegramCallback(17, 'ext_stars_toggle:off', 4));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'stars_enabled', 'value' => '0']);
+        $push($this->telegramCallback(41, 'buy:1', 5));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && $request['text'] === 'Продажи временно закрыты.');
+
+        $push($this->telegramCallback(17, 'ext_stars_toggle:on', 6));
+        $push($this->telegramCallback(41, 'buy:1', 7));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && str_contains($request['text'], '100 ⭐'));
+    }
+
+    public function test_no_payment_test_mode_runs_full_web_and_bot_funnel_and_resets(): void
+    {
+        $this->enableServiceNotifications();
+        $this->course(0, 1);
+        DB::table('bot_automation_rules')->insert([
+            'store_id' => 0, 'id' => 1, 'event' => 'purchase', 'course_id' => 1, 'delay_minutes' => 0,
+            'kind' => 'message', 'value' => 'Welcome to paid funnel!', 'locale' => '*', 'enabled' => 1,
+        ]);
+
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->setPrice(1, 2500);
+        $checkout->saveProvider('stripe', 'sk_live_fixture', 'whsec_fixture');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->telegramCallback(17, 'ext_toggle:test.on', 1));
+        $this->assertSame(1, $checkout->providers()['test']);
+
+        $url = '/api/bot/checkout?checkout=course&store=main&course=1';
+        $this->get($url)->assertOk()
+            ->assertSee('Stripe · 25.00 USD')
+            ->assertSee('Без оплаты (тест)')
+            ->assertDontSee('0.00 TEST')
+            ->assertSee("name='prices[USD]' value='2500'", false)
+            ->assertSee("name='prices[TEST]' value='0'", false);
+
+        $this->post($url, ['provider' => 'test', 'agree' => '1', 'email' => 'tester@example.com', 'prices' => ['TEST' => '0']])
+            ->assertStatus(303);
+        $order = $checkout->order(1);
+        $this->assertSame('test', $order['provider']);
+        $this->assertSame(0, $order['cents']);
+        $this->assertSame('paid', $order['state']);
+
+        $this->call('POST', '/api/bot/checkout?checkout=webhook&store=main&provider=test', [], [], [], [], '{}')->assertNotFound();
+
+        $this->assertDatabaseHas('bot_service_notifications', ['event_key' => 'payment:web:0:1']);
+        $note = DB::table('bot_service_notifications')->where('event_key', 'payment:web:0:1')->value('message');
+        $this->assertStringContainsString('🧪 Тестовый заказ (без оплаты)', $note);
+        $this->assertStringContainsString('Сумма: без оплаты (тест)', $note);
+
+        $page = $this->post($url, ['provider' => 'test', 'agree' => '1', 'email' => 'tester2@example.com', 'prices' => ['TEST' => '0']])->assertStatus(303);
+        $statusUrl = $page->headers->get('Location');
+        parse_str(parse_url($statusUrl, PHP_URL_QUERY), $query);
+        $this->get($statusUrl)->assertOk()->assertSee('?start=claim_'.$query['code']);
+
+        $push($this->message(17, '/start claim_'.$query['code'], 2));
+        $push($this->telegramCallback(17, 'set_language:ru', 3));
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 17, 'course_id' => 1, 'source' => 'external:2']);
+        $this->artisan('bot:tick')->assertSuccessful();
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => 0, 'user_id' => 17, 'state' => 'sent']);
+
+        $push($this->telegramCallback(17, 'ext_test_reset', 4));
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => 0, 'user_id' => 17, 'course_id' => 1]);
+        $this->assertDatabaseMissing('bot_enrollments', ['store_id' => 0, 'user_id' => 17, 'course_id' => 1]);
+        $this->assertSame('revoked', $checkout->order(2)['state']);
+
+        $push($this->telegramCallback(41, 'course:1', 5));
+        $courseButtons = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+        $this->assertContains('test_buy:1', array_column(array_merge(...$courseButtons), 'callback_data'));
+
+        $push($this->telegramCallback(41, 'test_buy:1', 6));
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 41, 'course_id' => 1]);
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && $request['text'] === 'Welcome to paid funnel!');
+
+        $push($this->telegramCallback(17, 'ext_toggle:test.off', 7));
+        $this->assertSame(0, $checkout->providers()['test']);
+        $this->assertSame(['stripe' => ['currency' => 'USD', 'cents' => 2500]], $checkout->available(1));
+    }
+
+    public function test_connected_project_can_toggle_and_use_no_payment_test_mode_without_checkout_url(): void
+    {
+        config(['app.url' => 'http://localhost', 'bot.webhook_url' => 'https://bot.test/api/bot/telegram', 'bot.checkout_url' => '']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot999:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 999, 'username' => 'seller_example']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $header = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $header)->assertNoContent();
+        $push($this->message(17, '/add_author 42', 1));
+        $push($this->message(42, '/connect', 2));
+        $push($this->message(42, '999:token_of_a_sample_project', 3));
+        $project = DB::table('bot_projects')->where('id', 999)->first();
+        $this->course(999, 1);
+
+        $push($this->telegramCallback(42, 'p999|ext_cfg', 4));
+        $push($this->telegramCallback(42, 'p999|ext_toggle:test.on', 5));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 999, 'name' => 'test_payment_enabled', 'value' => '1']);
+
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->telegramCallback(15, 'test_buy:1', 1), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 999, 'user_id' => 15, 'course_id' => 1]);
+
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->telegramCallback(42, 'test_buy:1', 2), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 999, 'user_id' => 42, 'course_id' => 1]);
+        $push($this->telegramCallback(42, 'p999|ext_test_reset', 6));
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => 999, 'user_id' => 42, 'course_id' => 1]);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 999, 'user_id' => 15, 'course_id' => 1]);
+    }
+
+    public function test_chatbot_menu_timezone_custom_messages_protect_content_and_broadcast_variables(): void
+    {
+        $this->course(0, 1);
+        DB::table('bot_lessons')->insert([
+            'store_id' => 0, 'id' => 1, 'course_id' => 1, 'title' => 'Lesson 1', 'delay_days' => 0,
+            'kind' => 'text', 'file_id' => null, 'body' => 'Secret lesson text',
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastKeyboard = function () {
+            $keyboard = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+
+            return array_column(array_merge(...$keyboard), 'callback_data');
+        };
+
+        $push($this->telegramCallback(17, 'cb_menu', 1));
+        $cbMenuMsg = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)->last()[0];
+        $this->assertStringStartsWith("🤖 Мой бот\n\nУправление ботом", $cbMenuMsg['text']);
+        $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 10]], $cbMenuMsg['entities'] ?? null);
+        $this->assertSame([
+            'cb_bots', 'cb_lang', 'cb_tz', 'cb_msgs:menu', 'cb_utm:0', 'cb_forms:0',
+            'broadcast:0', 'cb_ref', 'cb_protect', 'cb_sub', 'cb_gift', 'cb_donate', 'cb_promo:0', 'admin:0',
+        ], $lastKeyboard());
+
+        $push($this->telegramCallback(17, 'cb_ref', 2));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 17 && str_contains($request['text'], 'заглушка'));
+
+        $push($this->telegramCallback(17, 'cb_tz_set:Europe/Kyiv', 3));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'timezone', 'value' => 'Europe/Kyiv']);
+
+        $push($this->telegramCallback(17, 'cb_msg_edit:home_intro.ru', 4));
+        $push($this->message(17, 'Добро пожаловать в школу!', 5));
+        $push($this->telegramCallback(17, 'cb_protect_toggle:on', 6));
+
+        $start = $this->message(41, '/start', 7);
+        $start['message']['from'] = ['id' => 41, 'username' => 'student41', 'first_name' => 'Иван'];
+        $push($start);
+        $push($this->telegramCallback(41, 'set_language:ru', 8));
+        $this->assertDatabaseHas('bot_subscribers', [
+            'store_id' => 0, 'user_id' => 41, 'username' => 'student41', 'first_name' => 'Иван',
+        ]);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && $request['text'] === 'Добро пожаловать в школу!');
+
+        DB::table('bot_enrollments')->insert(['store_id' => 0, 'user_id' => 41, 'course_id' => 1, 'started_at' => time()]);
+        DB::table('bot_access_grants')->insert([
+            'store_id' => 0, 'user_id' => 41, 'course_id' => 1, 'source' => 'manual', 'expires_at' => time() + 86400,
+        ]);
+        $push($this->telegramCallback(41, 'course:1', 9));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41
+            && ($request['protect_content'] ?? false) === true
+            && preg_match('/\b(EET|EEST)\b/', $request['text']) === 1);
+
+        $push($this->telegramCallback(41, 'lesson:1', 10));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41
+            && $request['text'] === 'Secret lesson text'
+            && ($request['protect_content'] ?? false) === true);
+
+        $push($this->telegramCallback(17, 'broadcast_scope:all', 11));
+        $push($this->message(17, 'Привет, {first_name} ({username})!', 12));
+        $nonce = json_decode(DB::table('bot_admin_sessions')->where('user_id', 17)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(17, 'broadcast_send:'.$nonce, 13));
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41
+            && $request['text'] === 'Привет, Иван (@student41)!'
+            && ($request['protect_content'] ?? false) === true);
+    }
+
+    public function test_mandatory_subscription_and_utm_links_track_leads_and_gate_start(): void
+    {
+        $this->course(0, 1);
+        Http::swap(new Factory);
+        $memberStatus = 'left';
+        Http::fake([
+            'api.telegram.org/*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 123, 'username' => 'bot_example']]),
+            'api.telegram.org/*/getChat' => Http::response([
+                'ok' => true, 'result' => ['id' => -100555, 'type' => 'channel', 'title' => 'Main Channel', 'username' => 'main_channel'],
+            ]),
+            'api.telegram.org/*/getChatMember' => function ($request) use (&$memberStatus) {
+                $userId = $request['user_id'] ?? 0;
+
+                return Http::response([
+                    'ok' => true,
+                    'result' => ['status' => $userId === 123 ? 'administrator' : $memberStatus],
+                ]);
+            },
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->telegramCallback(17, 'cb_sub_add', 1));
+        $push($this->message(17, '@main_channel', 2));
+        $push($this->telegramCallback(17, 'cb_sub_toggle:on', 3));
+        $this->assertDatabaseHas('bot_required_chats', ['store_id' => 0, 'chat_id' => -100555, 'title' => 'Main Channel']);
+
+        $push($this->telegramCallback(17, 'cb_utm_new', 4));
+        $push($this->message(17, 'Instagram Ads', 5));
+        $push($this->message(17, 'ig_ads', 6));
+        $push($this->message(17, '1', 7));
+        $this->assertDatabaseHas('bot_utm_links', ['store_id' => 0, 'code' => 'ig_ads', 'course_id' => 1]);
+
+        $push($this->message(41, '/start utm_ig_ads', 8));
+        $push($this->telegramCallback(41, 'set_language:ru', 9));
+        $this->assertDatabaseHas('bot_utm_links', ['store_id' => 0, 'code' => 'ig_ads', 'clicks' => 1]);
+        $this->assertDatabaseHas('bot_utm_visits', ['store_id' => 0, 'utm_id' => 1, 'user_id' => 41, 'is_new' => 1]);
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 0, 'user_id' => 41, 'utm_id' => 1, 'pending_start' => 'course_1']);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && str_contains($request['text'], 'подпишитесь на каналы'));
+
+        $memberStatus = 'member';
+        $push($this->telegramCallback(41, 'check_sub', 10));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && str_contains($request['text'], "Course\n\nDetails"));
+    }
+
+    public function test_promo_codes_apply_to_stars_and_web_checkout_including_100_percent(): void
+    {
+        $this->course(0, 1);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->setPrice(1, 2500);
+        $checkout->saveProvider('stripe', 'sk_live_fixture', 'whsec_fixture');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->telegramCallback(17, 'cb_promo_new', 1));
+        $push($this->message(17, 'sale20', 2));
+        $push($this->message(17, '20', 3));
+        $push($this->message(17, '1', 4));
+        $push($this->message(17, '2', 5));
+        $push($this->message(17, '0', 6));
+        $this->assertDatabaseHas('bot_promo_codes', ['store_id' => 0, 'code' => 'SALE20', 'percent' => 20, 'max_uses' => 2]);
+
+        $push($this->telegramCallback(17, 'cb_promo_new', 7));
+        $push($this->message(17, 'FREE100', 8));
+        $push($this->message(17, '100', 9));
+        $push($this->telegramCallback(17, 'cb_promo_target:0', 10));
+        $push($this->message(17, '0', 11));
+        $push($this->message(17, '0', 12));
+
+        $push($this->telegramCallback(41, 'buy:1', 13));
+        $push($this->telegramCallback(41, 'enter_promo:1', 14));
+        $push($this->message(41, 'sale20', 15));
+        $payload = DB::table('bot_orders')->where('user_id', 41)->where('promo_code', 'SALE20')->value('payload');
+        $this->assertNotNull($payload);
+        $this->assertDatabaseHas('bot_orders', ['payload' => $payload, 'stars' => 80, 'promo_code' => 'SALE20']);
+        $push($this->telegramCallback(41, 'invoice:'.$payload, 16));
+        $push(['update_id' => 17, 'pre_checkout_query' => [
+            'id' => 'pre-sale', 'from' => ['id' => 41], 'currency' => 'XTR', 'total_amount' => 80, 'invoice_payload' => $payload,
+        ]]);
+        $paid = $this->message(41, '', 18);
+        $paid['message']['successful_payment'] = ['currency' => 'XTR', 'total_amount' => 80, 'invoice_payload' => $payload, 'telegram_payment_charge_id' => 'stars-sale20'];
+        $push($paid);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 41, 'course_id' => 1]);
+        $this->assertDatabaseHas('bot_promo_codes', ['code' => 'SALE20', 'uses' => 1]);
+
+        $push($this->telegramCallback(42, 'enter_promo:1', 19));
+        $push($this->message(42, 'FREE100', 20));
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 42, 'source' => 'promo:FREE100']);
+        $this->assertDatabaseHas('bot_promo_codes', ['code' => 'FREE100', 'uses' => 1]);
+
+        $url = '/api/bot/checkout?checkout=course&store=main&course=1';
+        $this->get($url.'&promo=SALE20')->assertOk()->assertSee('Stripe · 20.00 USD')->assertSee('SALE20');
+        $freePage = $this->post($url, ['provider' => 'promo', 'agree' => '1', 'promo' => 'FREE100', 'prices' => ['PROMO' => '0']])->assertStatus(303);
+        $this->get($freePage->headers->get('Location'))->assertOk()->assertSee('?start=claim_');
+        $this->assertSame('paid', $checkout->order(1)['state']);
+        $this->assertDatabaseHas('bot_promo_codes', ['code' => 'FREE100', 'uses' => 2]);
+    }
+
+    public function test_gift_subscriptions_and_donations_work_across_stars_web_and_test_mode(): void
+    {
+        $this->course(0, 1);
+        DB::table('bot_automation_rules')->insert([
+            'store_id' => 0, 'id' => 1, 'event' => 'purchase', 'course_id' => 1, 'delay_minutes' => 0,
+            'kind' => 'message', 'value' => 'Gift welcome!', 'locale' => '*', 'enabled' => 1,
+        ]);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->setPrice(1, 1500);
+        $checkout->saveProvider('stripe', 'sk_live_fixture', 'whsec_fixture');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->telegramCallback(17, 'cb_gift_toggle:on', 1));
+        $push($this->telegramCallback(17, 'ext_toggle:test.on', 2));
+        $push($this->telegramCallback(17, 'cb_donate_toggle:on', 3));
+        $push($this->telegramCallback(17, 'cb_donate_amounts', 4));
+        $push($this->message(17, '25, 100', 5));
+
+        $push($this->telegramCallback(41, 'gift_stars:1', 6));
+        $giftPayload = DB::table('bot_orders')->where('user_id', 41)->value('payload');
+        $push($this->telegramCallback(41, 'invoice:'.$giftPayload, 7));
+        $push(['update_id' => 8, 'pre_checkout_query' => [
+            'id' => 'pre-gift', 'from' => ['id' => 41], 'currency' => 'XTR', 'total_amount' => 100, 'invoice_payload' => $giftPayload,
+        ]]);
+        $giftPaid = $this->message(41, '', 9);
+        $giftPaid['message']['successful_payment'] = ['currency' => 'XTR', 'total_amount' => 100, 'invoice_payload' => $giftPayload, 'telegram_payment_charge_id' => 'stars-gift'];
+        $push($giftPaid);
+        $starsGiftToken = DB::table('bot_gifts')->where('id', 1)->value('token');
+        $this->assertDatabaseHas('bot_gifts', ['id' => 1, 'state' => 'active']);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 41 && str_contains($request['text'], 'gift_'.$starsGiftToken));
+
+        $webGift = $this->post('/api/bot/checkout?checkout=course&store=main&course=1&gift=1', [
+            'provider' => 'test', 'agree' => '1', 'gift' => '1', 'prices' => ['TEST' => '0'],
+        ])->assertStatus(303);
+        $webGiftToken = DB::table('bot_gifts')->where('id', 2)->value('token');
+        $this->get($webGift->headers->get('Location'))->assertOk()->assertSee('?start=gift_'.$webGiftToken);
+
+        $push($this->message(55, '/start gift_'.$webGiftToken, 10));
+        $push($this->telegramCallback(55, 'set_language:ru', 11));
+        $this->assertDatabaseHas('bot_gifts', ['id' => 2, 'state' => 'claimed', 'claimed_by' => 55]);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => 0, 'user_id' => 55, 'course_id' => 1, 'source' => 'gift:2']);
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 55 && $request['text'] === 'Gift welcome!');
+
+        $push($this->message(56, '/start gift_'.$webGiftToken, 12));
+        $push($this->telegramCallback(56, 'set_language:ru', 13));
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => 0, 'user_id' => 56, 'course_id' => 1]);
+
+        $push($this->telegramCallback(41, 'donate_stars:25', 14));
+        $donatePayload = DB::table('bot_donations')->where('user_id', 41)->value('reference');
+        $push(['update_id' => 15, 'pre_checkout_query' => [
+            'id' => 'pre-donate', 'from' => ['id' => 41], 'currency' => 'XTR', 'total_amount' => 25, 'invoice_payload' => $donatePayload,
+        ]]);
+        $donatePaid = $this->message(41, '', 16);
+        $donatePaid['message']['successful_payment'] = ['currency' => 'XTR', 'total_amount' => 25, 'invoice_payload' => $donatePayload, 'telegram_payment_charge_id' => 'stars-donate'];
+        $push($donatePaid);
+        $this->assertDatabaseHas('bot_donations', ['reference' => $donatePayload, 'state' => 'paid', 'amount' => 25]);
+
+        $push($this->telegramCallback(41, 'donate_test', 17));
+        $this->assertDatabaseHas('bot_donations', ['user_id' => 41, 'channel' => 'test', 'state' => 'paid']);
+
+        $donateUrl = '/api/bot/checkout?checkout=donate&store=main';
+        $this->get($donateUrl)->assertOk()->assertSee('Stripe · USD')->assertSee('Без оплаты (тест)');
+        $donateStatus = $this->post($donateUrl, ['provider' => 'test', 'agree' => '1', 'amount' => '10.00'])->assertStatus(303);
+        $this->get($donateStatus->headers->get('Location'))->assertOk()->assertSee('Спасибо за поддержку!');
+    }
+
+    public function test_forms_builder_collects_survey_and_text_answers_and_computes_analytics(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->telegramCallback(17, 'cb_form_new', 1));
+        $push($this->message(17, 'Анкета ученика', 2));
+        $this->assertDatabaseHas('bot_forms', ['store_id' => 0, 'id' => 1, 'title' => 'Анкета ученика']);
+
+        $push($this->telegramCallback(17, 'cb_form_q_choice:1', 3));
+        $push($this->message(17, 'Ваш уровень?', 4));
+        $push($this->message(17, "Новичок\nПрофи", 5));
+
+        $push($this->telegramCallback(17, 'cb_form_q_text:1', 6));
+        $push($this->message(17, 'Какая ваша цель?', 7));
+        $this->assertDatabaseCount('bot_form_questions', 2);
+
+        $push($this->message(41, '/start form_1', 8));
+        $push($this->telegramCallback(41, 'set_language:ru', 9));
+        $push($this->telegramCallback(41, 'form_ans:1', 10));
+        $push($this->message(41, 'Освоить воронку', 11));
+
+        $this->assertDatabaseCount('bot_form_submissions', 1);
+        $answers = json_decode(DB::table('bot_form_submissions')->where('form_id', 1)->value('answers'), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('Профи', $answers[0]['answer']);
+        $this->assertSame('Освоить воронку', $answers[1]['answer']);
+
+        $push($this->telegramCallback(17, 'cb_form_stats:1.0', 12));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 17
+            && str_contains($request['text'], 'Всего прохождений: 1')
+            && str_contains($request['text'], 'Профи: 1 (100%)')
+            && str_contains($request['text'], 'Освоить воронку'));
+    }
+
+    public function test_bot_messages_support_all_13_slots_media_documents_links_preview_reset_and_selling_language(): void
+    {
+        $this->course(0, 1);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->saveProvider('test', 'test', '');
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastKeyboard = function () {
+            $keyboard = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+
+            return array_column(array_merge(...$keyboard), 'callback_data');
+        };
+
+        $push($this->telegramCallback(17, 'cb_lang_set:en', 1));
+        $push($this->telegramCallback(17, 'cb_lang_ask:off', 2));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'default_language', 'value' => 'en']);
+
+        $push($this->telegramCallback(17, 'cb_msgs:menu', 3));
+        $this->assertSame([
+            'cb_msg_slot:home_intro.en',
+            'cb_msg_slot:course_catalog.en',
+            'cb_msg_slot:stars_offer.en',
+            'cb_msg_slot:order_email.en',
+            'cb_msg_slot:payment_received.en',
+            'cb_msg_slot:support_intro.en',
+            'cb_msg_slot:referral_intro.en',
+            'cb_msg_slot:subscription_required.en',
+            'cb_msg_slot:sales_unavailable.en',
+            'cb_msg_slot:user_agreement.en',
+            'cb_msg_slot:privacy_policy.en',
+            'cb_msg_slot:public_offer.en',
+            'cb_msg_slot:subscription_offer.en',
+            'cb_msgs:langs',
+            'cb_msgs:welcome',
+            'cb_menu',
+        ], $lastKeyboard());
+
+        $push($this->telegramCallback(17, 'cb_msg_slot:home_intro.en', 4));
+        $this->assertSame([
+            'cb_msg_edit:home_intro.en',
+            'cb_msg_reset:home_intro.en',
+            'cb_msg_preview:home_intro.en',
+            'cb_msgs:lang.en',
+        ], $lastKeyboard());
+
+        $push($this->telegramCallback(17, 'cb_msg_edit:home_intro.en', 5));
+        $videoMsg = $this->message(17, '', 6);
+        $videoMsg['message']['video'] = ['file_id' => 'video_welcome_123'];
+        $push($videoMsg);
+        $this->assertDatabaseHas('bot_bot_messages', [
+            'store_id' => 0, 'locale' => 'en', 'slot' => 'home_intro', 'media_kind' => 'video', 'file_id' => 'video_welcome_123', 'body' => null,
+        ]);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 17
+            && str_contains($request['text'], '— Медиа: Видео')
+            && str_contains($request['text'], '— Сообщение: Стандартное'));
+        $this->assertContains('cb_msg_del_media:home_intro.en', $lastKeyboard());
+
+        $push($this->telegramCallback(17, 'cb_msg_preview:home_intro.en', 7));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendVideo')
+            && $request['chat_id'] === 17
+            && $request['video'] === 'video_welcome_123'
+            && str_contains($request['caption'], 'Jogos courses'));
+
+        $push($this->message(41, '/start', 8));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendVideo')
+            && $request['chat_id'] === 41
+            && $request['video'] === 'video_welcome_123'
+            && str_contains($request['caption'], 'Jogos courses'));
+
+        $push($this->telegramCallback(17, 'cb_msg_del_media:home_intro.en', 9));
+        $this->assertDatabaseMissing('bot_bot_messages', ['store_id' => 0, 'locale' => 'en', 'slot' => 'home_intro']);
+
+        $push($this->telegramCallback(17, 'cb_msg_edit:privacy_policy.en', 10));
+        $push($this->message(17, 'https://bot.test/privacy.pdf', 11));
+        $push($this->telegramCallback(17, 'cb_msg_edit:user_agreement.en', 12));
+        $docMsg = $this->message(17, '', 13);
+        $docMsg['message']['document'] = ['file_id' => 'doc_agreement_1'];
+        $docMsg['message']['caption'] = 'Read user agreement';
+        $push($docMsg);
+
+        $push($this->message(41, '/terms', 14));
+        $termsButtons = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+        $this->assertContains('doc:user_agreement', array_column(array_merge(...$termsButtons), 'callback_data'));
+        $this->assertContains('https://bot.test/privacy.pdf', array_column(array_merge(...$termsButtons), 'url'));
+
+        $push($this->telegramCallback(41, 'doc:user_agreement', 15));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendDocument')
+            && $request['chat_id'] === 41 && $request['document'] === 'doc_agreement_1' && $request['caption'] === 'Read user agreement');
+
+        $this->get('/api/bot/checkout?checkout=course&store=main&course=1&lang=en')
+            ->assertOk()
+            ->assertSee('https://bot.test/privacy.pdf')
+            ->assertSee('Пользовательское соглашение');
+        $this->get('/api/bot/checkout?checkout=doc&store=main&slot=user_agreement&lang=en')
+            ->assertOk()
+            ->assertSee('Read user agreement')
+            ->assertSee('?start=doc_user_agreement');
+
+        $push($this->telegramCallback(17, 'cb_msg_reset:privacy_policy.en', 16));
+        $this->assertDatabaseMissing('bot_bot_messages', ['store_id' => 0, 'locale' => 'en', 'slot' => 'privacy_policy']);
+    }
+
+    public function test_seller_reply_menu_account_training_support_and_scoped_api_tokens(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot999:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 999, 'username' => 'seller_example']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        DB::table('bot_stores')->insert(['id' => 88]);
+        $this->course(88, 1, 'Other seller course');
+
+        $push($this->message(17, '/add_author 42', 1));
+        $push($this->message(42, '/start', 2));
+        $push($this->telegramCallback(42, 'acc_start_lang:ru', 20));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 42
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗂️ Мои проекты'
+            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🤝 Поддержка');
+
+        $push($this->message(42, '/connect', 3));
+        $push($this->message(42, '999:token_of_a_sample_project', 4));
+        $this->course(999, 1, 'My project course');
+        DB::table('bot_external_orders')->insert([
+            'store_id' => 999, 'id' => 1, 'reference' => 'ref-usd-1', 'claim_hash' => hash('sha256', 'claim-usd-1'),
+            'course_id' => 1, 'course_title' => 'My project course', 'days' => 30, 'cents' => 2500,
+            'provider' => 'stripe', 'gateway_id' => 'cs_1', 'state' => 'paid', 'created_at' => time(), 'paid_at' => time(),
+        ]);
+        DB::table('bot_external_order_context')->insert([
+            'store_id' => 999, 'order_id' => 1, 'currency' => 'USD', 'locale' => 'en',
+        ]);
+
+        $push($this->message(42, '🗂️ Мои проекты', 5));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 42
+            && str_contains($request['text'], '🗂 Проекты'));
+
+        $push($this->message(42, '👤 Мой аккаунт', 6));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 42
+            && str_contains($request['text'], 'Баланс: 0 $')
+            && str_contains($request['text'], 'Оборот проектов: 25.00 $')
+            && str_contains($request['text'], 'Партнёрский баланс: 0 $')
+            && ! str_contains($request['text'], 'RUB'));
+
+        $push($this->telegramCallback(42, 'acc_lang_set:km', 7));
+        $push($this->telegramCallback(42, 'acc_tz_set:Europe/Kyiv', 8));
+        $push($this->telegramCallback(42, 'acc_email', 9));
+        $push($this->message(42, 'seller@example.com', 10));
+        $this->assertDatabaseHas('bot_platform_authors', [
+            'user_id' => 42, 'lang' => 'km', 'timezone' => 'Europe/Kyiv', 'email' => 'seller@example.com',
+        ]);
+
+        $push($this->telegramCallback(42, 'acc_api_gen', 11));
+        $apiMessage = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 42)->last()[0]['text'];
+        $this->assertSame(1, preg_match('/\bgm_[a-f0-9]{48}\b/', $apiMessage, $tokenMatch));
+        $token = $tokenMatch[0];
+
+        $this->getJson('/api/bot/stores/999/courses', ['Authorization' => 'Bearer '.$token])
+            ->assertOk()->assertJsonPath('data.0.title', 'My project course');
+        $this->getJson('/api/bot/stores/88/courses', ['Authorization' => 'Bearer '.$token])->assertForbidden();
+        $this->getJson('/api/bot/stores/0/courses', ['Authorization' => 'Bearer '.$token])->assertForbidden();
+
+        $push($this->telegramCallback(42, 'acc_api_revoke', 12));
+        $this->getJson('/api/bot/stores/999/courses', ['Authorization' => 'Bearer '.$token])->assertUnauthorized();
+
+        $push($this->message(42, '📚 ការបណ្តុះបណ្តាល', 13));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 42
+            && str_contains($request['text'], BotLocale::adminText('km', 'training_title')));
+
+        $push($this->message(42, '🤝 ជំនួយ', 14));
+        $push($this->telegramCallback(42, 'support_write:0', 15));
+        $push($this->message(42, 'Нужна помощь по подключению', 16));
+        $this->assertDatabaseHas('bot_support_messages', ['store_id' => 0, 'sender_id' => 42, 'body' => 'Нужна помощь по подключению']);
+
+        $push($this->telegramCallback(17, 'support_write:1', 17));
+        $push($this->message(17, 'Здравствуйте, чем помочь?', 18));
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 42 && str_contains($request['text'], 'Здравствуйте, чем помочь?'));
+    }
+
+    public function test_learner_reply_menu_subscriptions_account_timezone_email_and_support(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        $this->enableServiceNotifications();
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot999:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 999, 'username' => 'seller_example']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->message(17, '/add_author 42', 1));
+        $push($this->message(42, '/connect', 2));
+        $push($this->message(42, '999:token_of_a_sample_project', 3));
+        $project = DB::table('bot_projects')->where('id', 999)->first();
+        $this->course(999, 1, 'Pro Course');
+        DB::table('bot_bot_settings')->insert(['store_id' => 999, 'name' => 'terms', 'value' => 'https://bot.test/offer']);
+        $push($this->telegramCallback(42, 'p999|ext_toggle:test.on', 4));
+
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $pushProject($this->message(55, '/start', 1));
+        $pushProject($this->telegramCallback(55, 'set_language:ru', 2));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 55
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Тарифные планы'
+            && ($request['reply_markup']['keyboard'][0][1]['text'] ?? null) === '🗃️ Моя подписка'
+            && ($request['reply_markup']['keyboard'][1][0]['text'] ?? null) === '👤 Мой аккаунт'
+            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🤝 Поддержка');
+
+        $pushProject($this->message(55, '🗃️ Моя подписка', 3));
+        $emptySub = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertStringContainsString('— У Вас отсутствует активная подписка.', $emptySub['text']);
+        $this->assertSame('catalog:0', $emptySub['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+
+        $pushProject($this->message(55, '👤 Мой аккаунт', 4));
+        $accountMsg = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertStringContainsString('Telegram ID: 55', $accountMsg['text']);
+        $this->assertStringContainsString('Язык: 🇷🇺 Русский', $accountMsg['text']);
+        $this->assertStringContainsString('Часовой пояс: UTC', $accountMsg['text']);
+        $this->assertStringContainsString('Почта: Не указана', $accountMsg['text']);
+        $this->assertSame('language', $accountMsg['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->assertSame('my_tz', $accountMsg['reply_markup']['inline_keyboard'][0][1]['callback_data']);
+        $this->assertSame('my_email', $accountMsg['reply_markup']['inline_keyboard'][1][0]['callback_data']);
+
+        $pushProject($this->telegramCallback(55, 'my_tz', 5));
+        $pushProject($this->telegramCallback(55, 'my_tz_input', 6));
+        $pushProject($this->message(55, 'Invalid/Zone', 7));
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 55, 'timezone' => null]);
+        $pushProject($this->message(55, 'Europe/Kyiv', 8));
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 55, 'timezone' => 'Europe/Kyiv']);
+
+        $pushProject($this->telegramCallback(55, 'my_email', 9));
+        $pushProject($this->message(55, 'not-an-email', 10));
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 55, 'email' => null]);
+        $pushProject($this->message(55, 'learner@example.com', 11));
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 55, 'email' => 'learner@example.com']);
+
+        $pushProject($this->telegramCallback(55, 'my_email', 12));
+        $pushProject($this->message(55, '-', 13));
+        $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 55, 'email' => null]);
+
+        $pushProject($this->telegramCallback(55, 'my_email', 14));
+        $pushProject($this->message(55, 'learner@example.com', 15));
+
+        $pushProject($this->telegramCallback(55, 'buy:1', 16));
+        $payload = DB::table('bot_orders')->where('store_id', 999)->where('user_id', 55)->value('payload');
+        $invoicesBefore = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendInvoice'))->count();
+        $pushProject($this->telegramCallback(55, 'invoice:'.$payload, 17));
+        $this->assertCount($invoicesBefore + 1, Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendInvoice')));
+        $this->assertDatabaseHas('bot_orders', ['store_id' => 999, 'payload' => $payload, 'buyer_email' => 'learner@example.com']);
+
+        $pushProject($this->telegramCallback(55, 'test_buy:1', 18));
+        $pushProject($this->message(55, '🗃️ Моя подписка', 19));
+        $activeSub = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertStringContainsString('Pro Course', $activeSub['text']);
+        $this->assertMatchesRegularExpression('/\b(EET|EEST)\b/', $activeSub['text']);
+
+        $pushProject($this->message(55, '🗓️ Тарифные планы', 20));
+        $plansMsg = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertSame('course:1', $plansMsg['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+
+        $pushProject($this->message(55, '🤝 Поддержка', 21));
+        $supportMsg = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertSame('support_write:0', $supportMsg['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+
+        $pushProject($this->telegramCallback(55, 'set_language:en', 22));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 55
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Plans'
+            && ($request['reply_markup']['keyboard'][1][0]['text'] ?? null) === '👤 My Account');
+
+        $pushProject($this->message(55, '👤 My Account', 23));
+        $enAccount = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertStringContainsString('👤 My Account', $enAccount['text']);
+        $this->assertStringContainsString('Email: learner@example.com', $enAccount['text']);
+    }
+
+    public function test_platform_admin_and_new_self_service_sellers_receive_seller_menu_on_main_bot(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot888:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 888, 'username' => 'seller_77']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+
+        $push($this->message(17, '/start', 1));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 17
+            && $request['text'] === 'Выберите язык / Choose a language');
+        $push($this->telegramCallback(17, 'acc_start_lang:ru', 11));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 17
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗂️ Мои проекты'
+            && ($request['reply_markup']['keyboard'][0][1]['text'] ?? null) === '📚 Обучение'
+            && ($request['reply_markup']['keyboard'][1][0]['text'] ?? null) === '👤 Мой аккаунт'
+            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🛡️ Админка');
+        $push($this->message(17, '/start', 12));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 17
+            && str_contains($request['text'], '🗂 Проекты'));
+        $adminProjects = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)
+            ->last()[0]['reply_markup']['inline_keyboard'];
+        $adminProjectsCallbacks = array_merge(...array_map(fn (array $row) => array_column($row, 'callback_data'), $adminProjects));
+        $this->assertNotContains('announcements', $adminProjectsCallbacks);
+        $this->assertNotContains('menu', $adminProjectsCallbacks);
+
+        $push($this->message(77, '/start', 2));
+        $push($this->telegramCallback(77, 'set_language:ru', 3));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 77
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗂️ Мои проекты'
+            && ($request['reply_markup']['keyboard'][0][1]['text'] ?? null) === '📚 Обучение'
+            && ($request['reply_markup']['keyboard'][1][0]['text'] ?? null) === '👤 Мой аккаунт'
+            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🤝 Поддержка');
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 77
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Тарифные планы');
+
+        $push($this->telegramCallback(77, 'connect_project', 4));
+        $push($this->message(77, 'Школа 77', 5));
+        $project = DB::table('bot_projects')->where('name', 'Школа 77')->first();
+        $this->assertNotNull($project);
+        $this->assertNull($project->bot_id);
+        $push($this->telegramCallback(77, "p{$project->id}|connect_bot", 6));
+        $push($this->message(77, '888:self_service_bot_token', 7));
+        $project = DB::table('bot_projects')->where('id', $project->id)->first();
+        $this->assertSame(888, (int) $project->bot_id);
+        $this->assertDatabaseHas('bot_project_owners', ['project_id' => $project->id, 'user_id' => 77]);
+
+        $push($this->message(77, '/start', 8));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 77
+            && str_contains($request['text'], '🗂 Проекты')
+            && ($request['reply_markup']['inline_keyboard'][0][0]['text'] ?? null) === '🗂 Школа 77');
+
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->message(91, '/start', 1), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->telegramCallback(91, 'set_language:ru', 2), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 91
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Тарифные планы'
+            && ($request['reply_markup']['keyboard'][0][1]['text'] ?? null) === '🗃️ Моя подписка');
+
+        $push($this->telegramCallback(17, 'menu', 10));
+        $homeInline = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 17)
+            ->last()[0]['reply_markup']['inline_keyboard'];
+        $this->assertSame(['language', 'platform_admin'], array_column($homeInline[2], 'callback_data'));
+        $this->assertArrayNotHasKey(3, $homeInline);
+    }
+
+    public function test_seller_interface_language_switches_menus_and_bot_admin_screens(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot995:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 995, 'username' => 'intl_seller_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        $push($this->message(301, '/start', 1));
+        $push($this->telegramCallback(301, 'set_language:en', 2));
+        $this->assertDatabaseHas('bot_platform_authors', ['user_id' => 301, 'lang' => 'en']);
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 301
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗂️ My projects'
+            && ($request['reply_markup']['keyboard'][0][1]['text'] ?? null) === '📚 Training'
+            && ($request['reply_markup']['keyboard'][1][0]['text'] ?? null) === '👤 My account'
+            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🤝 Support');
+
+        $projectsScreen = $lastFor(301);
+        $this->assertStringContainsString('🗂 Projects', $projectsScreen['text']);
+        $this->assertSame('🆕 Add', $projectsScreen['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+
+        $push($this->message(301, '👤 My account', 3));
+        $accountScreen = $lastFor(301);
+        $this->assertStringContainsString('👤 My account', $accountScreen['text']);
+        $this->assertStringContainsString('Language (interface): 🇬🇧 English', $accountScreen['text']);
+        $this->assertSame(['🌐 Language', '🌐 Time zone'], array_column($accountScreen['reply_markup']['inline_keyboard'][0], 'text'));
+
+        $push($this->telegramCallback(301, 'connect_project', 4));
+        $this->assertStringContainsString('Enter a project name', $lastFor(301)['text']);
+        $push($this->message(301, 'Intl School', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Intl School')->value('id');
+        $this->assertGreaterThan(0, $projectId);
+        $this->assertStringContainsString('Intl School', $lastFor(301)['text']);
+
+        $push($this->telegramCallback(301, "p{$projectId}|connect_bot", 6));
+        $this->assertStringContainsString('@BotFather', $lastFor(301)['text']);
+        $push($this->message(301, '995:intl_seller_bot_token', 7));
+        $connectedScreen = $lastFor(301);
+        $this->assertSame(BotLocale::adminText('en', 'connect_success', ['username' => 'intl_seller_bot']), $connectedScreen['text']);
+        $this->assertStringContainsString('Bot @intl_seller_bot connected.', $connectedScreen['text']);
+        $this->assertSame('⚙️ Manage bot', $connectedScreen['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+
+        $push($this->telegramCallback(301, "p{$projectId}|admin:0", 8));
+        $cabinet = $lastFor(301);
+        $this->assertStringContainsString(BotLocale::adminText('en', 'project_header_bot', ['name' => 'Intl School', 'username' => 'intl_seller_bot']), $cabinet['text']);
+        $this->assertStringContainsString(BotLocale::adminText('en', 'admin_cabinet_title'), $cabinet['text']);
+        $this->assertStringContainsString('Creator studio', $cabinet['text']);
+        $this->assertStringContainsString('Products —', $cabinet['text']);
+        $this->assertStringContainsString('Telegram Stars', $cabinet['text']);
+        $this->assertSame(['📦 Products'], array_column($cabinet['reply_markup']['inline_keyboard'][0], 'text'));
+        $this->assertSame(['🤖 My bot', '💳 Payment systems'], array_column($cabinet['reply_markup']['inline_keyboard'][1], 'text'));
+
+        $push($this->telegramCallback(301, "p{$projectId}|cb_menu", 9));
+        $this->assertStringContainsString('Manage bots, messages, traffic, protection, and monetization.', $lastFor(301)['text']);
+
+        $push($this->telegramCallback(301, "p{$projectId}|cb_lang_set:es", 10));
+        $sellingLangScreen = $lastFor(301);
+        $this->assertStringContainsString('🌐 Course selling language', $sellingLangScreen['text']);
+        $this->assertStringContainsString('🇪🇸 Español (es)', $sellingLangScreen['text']);
+
+        $push($this->telegramCallback(301, "p{$projectId}|ext_cfg", 11));
+        $this->assertStringContainsString('Payment systems', $lastFor(301)['text']);
+
+        $push($this->telegramCallback(301, "p{$projectId}|cb_msgs:menu", 12));
+        $this->assertStringContainsString('✉️ Bot messages', $lastFor(301)['text']);
+
+        $push($this->telegramCallback(301, "p{$projectId}|new_course", 13));
+        $this->assertSame('Course title, 1 to 40 characters.', $lastFor(301)['text']);
+
+        $push($this->telegramCallback(301, 'acc_lang_set:km', 14));
+        $this->assertDatabaseHas('bot_platform_authors', ['user_id' => 301, 'lang' => 'km']);
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 301
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗂️ គម្រោងរបស់ខ្ញុំ');
+
+        $push($this->message(301, '👤 គណនីរបស់ខ្ញុំ', 15));
+        $this->assertStringContainsString('👤 គណនីរបស់ខ្ញុំ', $lastFor(301)['text']);
+
+        $push($this->telegramCallback(301, "p{$projectId}|admin:0", 16));
+        $this->assertStringContainsString(BotLocale::adminText('km', 'admin_cabinet_title'), $lastFor(301)['text']);
+
+        foreach (array_keys(BotLocale::NAMES) as $locale) {
+            $connected = BotLocale::adminText($locale, 'connect_success', ['username' => 'bot']);
+            $this->assertStringContainsString(BotLocale::adminText($locale, 'btn_manage_bot'), $connected);
+            $cabinetText = BotLocale::adminText($locale, 'admin_cabinet_title');
+            $this->assertSame(5, substr_count($cabinetText, '•'));
+            $this->assertStringContainsString('Telegram Stars', $cabinetText);
+        }
+    }
+
+    public function test_connecting_bot_with_existing_webhook_shows_manual_delete_instructions(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot996:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 996, 'username' => 'existing_hook_bot']]),
+            'api.telegram.org/bot996:*/getWebhookInfo' => Http::sequence()
+                ->push(['ok' => true, 'result' => ['url' => 'https://other-service.example/hook']])
+                ->push(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        $push($this->message(302, '/start', 1));
+        $push($this->telegramCallback(302, 'set_language:uk', 2));
+        $push($this->telegramCallback(302, 'connect_project', 3));
+        $push($this->message(302, 'Школа з вебхуком', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Школа з вебхуком')->value('id');
+        $push($this->telegramCallback(302, "p{$projectId}|connect_bot", 5));
+        $push($this->message(302, '996:existing_hook_token_secret', 6));
+
+        $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'bot_id' => null]);
+        $warning = $lastFor(302);
+        $this->assertSame(BotLocale::adminText('uk', 'connect_has_webhook'), $warning['text']);
+        $this->assertStringContainsString('https://api.telegram.org/bot<TOKEN>/deleteWebhook', $warning['text']);
+        $this->assertTrue($warning['link_preview_options']['is_disabled'] ?? false);
+        $this->assertSame("p{$projectId}|admin:0", $warning['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame('projects', $warning['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        $push($this->message(302, '996:existing_hook_token_secret', 7));
+        $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'bot_id' => 996, 'enabled' => 1]);
+        $this->assertSame(
+            BotLocale::adminText('uk', 'connect_success', ['username' => 'existing_hook_bot']),
+            $lastFor(302)['text'],
+        );
+
+        foreach (array_keys(BotLocale::NAMES) as $locale) {
+            $text = BotLocale::adminText($locale, 'connect_has_webhook');
+            $this->assertStringContainsString('https://api.telegram.org/bot<TOKEN>/deleteWebhook', $text);
+            $this->assertStringContainsString('{"ok":true}', $text);
+        }
+    }
+
+    public function test_named_project_can_be_created_used_without_bot_renamed_and_relinked(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot997:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 997, 'username' => 'first_project_bot']]),
+            'api.telegram.org/bot998:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 998, 'username' => 'second_project_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        $push($this->message(401, '/start', 1));
+        $push($this->telegramCallback(401, 'set_language:ru', 2));
+        $push($this->telegramCallback(401, 'connect_project', 3));
+        $push($this->message(401, 'Дизайн-школа', 4));
+
+        $project = DB::table('bot_projects')->where('name', 'Дизайн-школа')->first();
+        $this->assertNotNull($project);
+        $this->assertNull($project->bot_id);
+        $this->assertSame(1, (int) $project->enabled);
+        $projectId = (int) $project->id;
+
+        $createdScreen = $lastFor(401);
+        $this->assertSame(BotLocale::adminText('ru', 'project_created', ['name' => 'Дизайн-школа']), $createdScreen['text']);
+        $this->assertSame("p{$projectId}|connect_bot", $createdScreen['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|admin:0", $createdScreen['reply_markup']['inline_keyboard'][0][1]['callback_data'] ?? null);
+        $this->assertSame('projects', $createdScreen['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(401, 'projects', 5));
+        $this->assertSame('🗂 Дизайн-школа', $lastFor(401)['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+
+        $push($this->telegramCallback(401, "p{$projectId}|admin:0", 6));
+        $cabinet = $lastFor(401);
+        $this->assertStringContainsString(BotLocale::adminText('ru', 'project_header_no_bot', ['name' => 'Дизайн-школа']), $cabinet['text']);
+        $this->assertStringContainsString(BotLocale::adminText('ru', 'admin_cabinet_title'), $cabinet['text']);
+        $this->assertSame('bold', $cabinet['entities'][0]['type'] ?? null);
+        $this->assertSame(14, $cabinet['entities'][0]['length'] ?? null);
+        $cabinetButtons = array_column(array_merge(...$cabinet['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertContains("p{$projectId}|project_settings", $cabinetButtons);
+        $this->assertNotContains("p{$projectId}|disconnect", $cabinetButtons);
+        $this->assertSame('📦 Продукты', $cabinet['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|products:0", $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(401, "p{$projectId}|products:0", 205));
+        $productsEmpty = $lastFor(401);
+        $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $productsEmpty['text']);
+        $this->assertSame('bold', $productsEmpty['entities'][0]['type'] ?? null);
+        $this->assertSame(0, $productsEmpty['entities'][0]['offset'] ?? null);
+        $this->assertSame('➕ Создать продукт', $productsEmpty['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|new_course", $productsEmpty['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|admin:0", $productsEmpty['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        // Author can create courses with only title and description (defaults to free and unlimited) before connecting a bot.
+        $push($this->telegramCallback(401, "p{$projectId}|new_course", 7));
+        $this->assertArrayNotHasKey('entities', $lastFor(401)->data());
+        $this->assertSame("p{$projectId}|products:0", $lastFor(401)['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $push($this->message(401, 'Курс без бота', 8));
+        $this->assertSame(BotLocale::adminText('ru', 'course_prompt_desc'), $lastFor(401)['text']);
+        $push($this->message(401, 'Описание', 9));
+        $courseCard = $lastFor(401);
+        $this->assertStringStartsWith("Курс без бота\n\nКурс #1", $courseCard['text']);
+        $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 13]], $courseCard['entities'] ?? null);
+        $this->assertStringContainsString('Курс без бота', $courseCard['text']);
+        $this->assertStringContainsString('бесплатно', $courseCard['text']);
+        $this->assertStringContainsString('без ограничения срока', $courseCard['text']);
+        $this->assertSame(['➕ Добавить Урок/Товар'], array_column($courseCard['reply_markup']['inline_keyboard'][0], 'text'));
+        $this->assertSame(['✏️ Редактировать уроки'], array_column($courseCard['reply_markup']['inline_keyboard'][1], 'text'));
+        $courseKeyboard = $courseCard['reply_markup']['inline_keyboard'];
+        $this->assertSame(
+            ["p{$projectId}|products:0", "p{$projectId}|admin:0"],
+            array_column(end($courseKeyboard), 'callback_data'),
+        );
+        $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1, 'title' => 'Курс без бота', 'stars' => 0, 'days' => 0]);
+
+        $push($this->telegramCallback(401, "p{$projectId}|admin:0", 206));
+        $cabinetAfterCreate = array_column(array_merge(...$lastFor(401)['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertNotContains("p{$projectId}|admin_course:1", $cabinetAfterCreate);
+
+        $push($this->telegramCallback(401, "p{$projectId}|products:0", 207));
+        $productsWithCourse = $lastFor(401);
+        $this->assertSame('○ Курс без бота', $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|admin_course:1", $productsWithCourse['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        // Editing an existing course via Settings still supports configuring Stars price and access days.
+        $push($this->telegramCallback(401, "p{$projectId}|edit_course:1", 210));
+        foreach (['Курс без бота', 'Описание', '50', '30'] as $index => $value) {
+            $push($this->message(401, $value, 211 + $index));
+        }
+        $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1, 'stars' => 50, 'days' => 30]);
+        $push($this->telegramCallback(401, "p{$projectId}|edit_course:1", 215));
+        foreach (['Курс без бота', 'Описание', '0', '30'] as $index => $value) {
+            $push($this->message(401, $value, 216 + $index));
+        }
+
+        // Bot-dependent actions fail gracefully with a prompt to connect a bot.
+        $push($this->telegramCallback(401, "p{$projectId}|cb_sub_add", 12));
+        $this->assertSame(BotLocale::adminText('ru', 'bot_required_for_action'), $lastFor(401)['text']);
+        $push($this->telegramCallback(401, "p{$projectId}|new_lesson:1", 13));
+        $push($this->message(401, 'Урок 1', 14));
+        $push($this->message(401, '0', 15));
+        $push([
+            'update_id' => 16,
+            'message' => [
+                'message_id' => 16,
+                'photo' => [['file_id' => 'ctrl_photo_id']],
+                'chat' => ['id' => 401, 'type' => 'private'],
+                'date' => time(),
+            ],
+        ]);
+        $this->assertSame(BotLocale::adminText('ru', 'bot_required_for_media'), $lastFor(401)['text']);
+        $push($this->message(401, 'Текстовый урок без бота', 17));
+        $this->assertDatabaseHas('bot_lessons', ['store_id' => $projectId, 'course_id' => 1, 'title' => 'Урок 1', 'body' => 'Текстовый урок без бота']);
+        $push($this->telegramCallback(401, "p{$projectId}|publish:1", 18));
+        $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1, 'published' => 1]);
+        $push($this->telegramCallback(401, "p{$projectId}|share:1", 19));
+        $this->assertSame(BotLocale::adminText('ru', 'bot_required_for_action'), $lastFor(401)['text']);
+
+        // Manage connected bot inside "Мой бот -> Статус бота" and rename/delete inside "Настройка проекта".
+        $push($this->telegramCallback(401, "p{$projectId}|cb_bots", 20));
+        $botsEmpty = $lastFor(401);
+        $this->assertSame(BotLocale::adminText('ru', 'cb_bots_project_empty', ['name' => 'Дизайн-школа']), $botsEmpty['text']);
+        $this->assertSame("p{$projectId}|connect_bot", $botsEmpty['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|cb_menu", $botsEmpty['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $this->assertArrayNotHasKey(2, $botsEmpty['reply_markup']['inline_keyboard']);
+
+        $push($this->telegramCallback(401, "p{$projectId}|project_settings", 200));
+        $projectSettings = $lastFor(401);
+        $this->assertStringStartsWith('⚙️ Настройка проекта «Дизайн-школа»', $projectSettings['text']);
+        $this->assertSame('bold', $projectSettings['entities'][0]['type'] ?? null);
+        $this->assertSame(0, $projectSettings['entities'][0]['offset'] ?? null);
+        $this->assertSame("p{$projectId}|rename_project", $projectSettings['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|disconnect", $projectSettings['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $this->assertSame('🗑 Удалить проект', $projectSettings['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|admin:0", $projectSettings['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(401, "p{$projectId}|rename_project", 201));
+        $push($this->message(401, '/cancel', 202));
+        $this->assertStringStartsWith('⚙️ Настройка проекта «Дизайн-школа»', $lastFor(401)['text']);
+
+        $push($this->telegramCallback(401, "p{$projectId}|rename_project", 21));
+        $push($this->message(401, 'Школа UX/UI', 22));
+        $renamedMsg = $lastFor(401);
+        $this->assertSame(BotLocale::adminText('ru', 'project_renamed', ['name' => 'Школа UX/UI']), $renamedMsg['text']);
+        $this->assertSame("p{$projectId}|project_settings", $renamedMsg['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $push($this->telegramCallback(401, 'projects', 23));
+        $this->assertSame('🗂 Школа UX/UI', $lastFor(401)['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+
+        // Connect bot 997 to the project.
+        $push($this->telegramCallback(401, "p{$projectId}|connect_bot", 24));
+        $push($this->message(401, '997:first_bot_secret_token', 25));
+        $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'name' => 'Школа UX/UI', 'bot_id' => 997, 'username' => 'first_project_bot', 'enabled' => 1]);
+        $this->artisan("bot:webhook --project={$projectId}")->assertSuccessful();
+        $this->artisan('bot:webhook --project=997')->assertSuccessful();
+
+        $push($this->telegramCallback(401, "p{$projectId}|share:1", 26));
+        $this->assertStringContainsString('https://t.me/first_project_bot?start=course_1', $lastFor(401)['text']);
+
+        $push($this->telegramCallback(401, "p{$projectId}|cb_bots", 27));
+        $botsConnected = $lastFor(401);
+        $this->assertSame(BotLocale::adminText('ru', 'cb_bots_project_connected', [
+            'name' => 'Школа UX/UI',
+            'username' => 'first_project_bot',
+            'bot_id' => 997,
+        ]), $botsConnected['text']);
+        $this->assertSame("p{$projectId}|cb_menu", $botsConnected['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $this->assertArrayNotHasKey(2, $botsConnected['reply_markup']['inline_keyboard']);
+
+        // Disconnecting ONLY the bot keeps the project and its courses active, allowing another bot to connect.
+        $push($this->telegramCallback(401, "p{$projectId}|disconnect_bot", 28));
+        $push($this->telegramCallback(401, "p{$projectId}|disconnect_bot_confirm", 29));
+        $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'name' => 'Школа UX/UI', 'bot_id' => null, 'enabled' => 1]);
+        $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1]);
+
+        $push($this->telegramCallback(401, "p{$projectId}|connect_bot", 30));
+        $push($this->message(401, '998:second_bot_secret_token', 31));
+        $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'name' => 'Школа UX/UI', 'bot_id' => 998, 'username' => 'second_project_bot', 'enabled' => 1]);
+
+        // Deleting the entire project disables it and frees the bot.
+        $push($this->telegramCallback(401, "p{$projectId}|disconnect", 32));
+        $this->assertSame("p{$projectId}|project_settings", $lastFor(401)['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $push($this->telegramCallback(401, "p{$projectId}|disconnect_confirm", 33));
+        $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'bot_id' => null, 'enabled' => 0]);
+
+        foreach (array_keys(BotLocale::NAMES) as $locale) {
+            foreach (['home_intro'] as $buyerKey) {
+                $buyerText = BotLocale::text($locale, $buyerKey);
+                $this->assertStringContainsString('Jogos', $buyerText);
+                $this->assertStringNotContainsString('Goodman', $buyerText);
+            }
+            foreach (['projects_screen', 'disconnect_confirm_text', 'ann_intro', 'ann_body_hdr'] as $brandKey) {
+                $brandText = BotLocale::adminText($locale, $brandKey, ['username' => 'bot']);
+                $this->assertStringContainsString('Jogos', $brandText);
+                $this->assertStringNotContainsString('Goodman', $brandText);
+            }
+            foreach ([
+                'project_name_prompt', 'project_name_invalid', 'project_created', 'project_rename_prompt', 'project_renamed',
+                'btn_connect_bot', 'btn_change_bot', 'btn_disconnect_bot', 'btn_rename_project', 'btn_to_bot_settings',
+                'btn_project_settings', 'project_settings_screen', 'btn_products', 'products_screen', 'btn_to_products', 'btn_create_course',
+                'project_header_bot', 'project_header_no_bot', 'connect_bot_busy', 'disconnect_bot_confirm_text',
+                'disconnect_bot_done', 'disconnect_project_confirm_text', 'disconnect_project_done',
+                'bot_required_for_action', 'bot_required_for_media', 'cb_bots_project_connected', 'cb_bots_project_empty',
+            ] as $key) {
+                $this->assertNotSame("bot_admin.{$key}", BotLocale::adminText($locale, $key));
+            }
+        }
+    }
+
+    public function test_products_section_lists_paginated_products_on_main_bot(): void
+    {
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        for ($i = 1; $i <= 9; $i++) {
+            $this->course(0, $i, "Продукт {$i}");
+        }
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        $push($this->message(17, '/admin', 1));
+        $cabinet = $lastFor(17);
+        $cabinetCallbacks = array_column(array_merge(...$cabinet['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertSame('products:0', $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertNotContains('admin_course:9', $cabinetCallbacks);
+
+        $push($this->telegramCallback(17, 'products:0', 2));
+        $page0 = $lastFor(17);
+        $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $page0['text']);
+        $this->assertSame('new_course', $page0['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame('● Продукт 9', $page0['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('● Продукт 2', $page0['reply_markup']['inline_keyboard'][8][0]['text'] ?? null);
+        $this->assertSame('products:1', $page0['reply_markup']['inline_keyboard'][9][0]['callback_data'] ?? null);
+        $this->assertSame('admin:0', $page0['reply_markup']['inline_keyboard'][10][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(17, 'products:1', 3));
+        $page1 = $lastFor(17);
+        $this->assertSame('● Продукт 1', $page1['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('products:0', $page1['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null);
+        $this->assertSame('admin:0', $page1['reply_markup']['inline_keyboard'][3][0]['callback_data'] ?? null);
+    }
+
+    public function test_platform_admin_menu_consolidates_admin_tools_and_blocks_non_admins(): void
+    {
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        DB::table('bot_stores')->insert(['id' => 5]);
+        DB::table('bot_projects')->insert([
+            'id' => 5,
+            'name' => 'Assigned Bot',
+            'bot_id' => 505,
+            'username' => 'assigned_bot',
+            'token' => 'tok',
+            'route' => 'r505',
+            'secret' => 's505',
+            'enabled' => 1,
+        ]);
+        DB::table('bot_support_tickets')->insert([
+            'store_id' => 0,
+            'id' => 1,
+            'user_id' => 77,
+            'last_side' => 'customer',
+            'updated_at' => time(),
+        ]);
+
+        $push($this->message(17, '/start', 1));
+        $push($this->telegramCallback(17, 'acc_start_lang:ru', 2));
+        $push($this->message(17, '🛡️ Админка', 3));
+
+        $adminMsg = $lastFor(17);
+        $this->assertStringContainsString('🛡️ Админка платформы', $adminMsg['text']);
+        $this->assertSame('bold', $adminMsg['entities'][0]['type'] ?? null);
+        $this->assertSame(0, $adminMsg['entities'][0]['offset'] ?? null);
+        $this->assertStringContainsString('Активных проектов: 1', $adminMsg['text']);
+        $this->assertStringContainsString('Открытых тикетов поддержки: 1', $adminMsg['text']);
+        $this->assertSame(['announcements', 'admin_support_inbox'], array_column($adminMsg['reply_markup']['inline_keyboard'][0], 'callback_data'));
+        $this->assertSame(['admin_add_author', 'admin_assign_author'], array_column($adminMsg['reply_markup']['inline_keyboard'][1], 'callback_data'));
+        $this->assertSame(['admin_main_bot', 'menu'], array_column($adminMsg['reply_markup']['inline_keyboard'][2], 'callback_data'));
+
+        $push($this->telegramCallback(17, 'announcements', 4));
+        $this->assertSame('platform_admin', $lastFor(17)['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(17, 'admin_add_author', 5));
+        $this->assertStringContainsString('Telegram ID автора', $lastFor(17)['text']);
+        $push($this->message(17, '/cancel', 6));
+        $this->assertStringContainsString('🛡️ Админка платформы', $lastFor(17)['text']);
+
+        $push($this->telegramCallback(17, 'admin_add_author', 7));
+        $push($this->message(17, '555', 8));
+        $this->assertDatabaseHas('bot_platform_authors', ['user_id' => 555]);
+        $this->assertSame('platform_admin', $lastFor(17)['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        $push($this->telegramCallback(17, 'admin_assign_author', 9));
+        $push($this->message(17, '@assigned_bot 555', 10));
+        $this->assertDatabaseHas('bot_project_owners', ['user_id' => 555]);
+
+        $push($this->telegramCallback(17, 'admin_main_bot', 11));
+        $this->assertStringContainsString('Кабинет автора', $lastFor(17)['text']);
+
+        $push($this->telegramCallback(17, 'admin_support_inbox', 12));
+        $this->assertStringContainsString('#1 ·', $lastFor(17)['reply_markup']['inline_keyboard'][0][0]['text'] ?? '');
+
+        $push($this->message(77, '/start', 13));
+        $push($this->telegramCallback(77, 'acc_start_lang:ru', 14));
+        $push($this->message(77, '🛡️ Админка', 15));
+        $push($this->telegramCallback(77, 'platform_admin', 16));
+        $push($this->telegramCallback(77, 'announcements', 17));
+        $push($this->telegramCallback(77, 'admin_add_author', 18));
+        $push($this->telegramCallback(77, 'admin_assign_author', 19));
+        $push($this->telegramCallback(77, 'admin_main_bot', 20));
+        $push($this->telegramCallback(77, 'admin_support_inbox', 21));
+        $push($this->message(77, '/add_author 999', 22));
+        $push($this->message(77, '/announce', 23));
+
+        $this->assertDatabaseMissing('bot_platform_authors', ['user_id' => 999]);
+        Http::assertNotSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 77
+            && (str_contains($request['text'], 'Админка платформы')
+                || str_contains($request['text'], 'Кабинет автора')
+                || str_contains($request['text'], 'Объявления для всех')));
+
+        foreach (array_keys(BotLocale::NAMES) as $locale) {
+            foreach ([
+                'kb_admin', 'platform_admin_screen', 'btn_to_admin', 'btn_add_author',
+                'btn_assign_author', 'btn_main_bot_studio', 'btn_main_bot_menu',
+                'add_author_prompt', 'assign_author_prompt',
+            ] as $key) {
+                $this->assertNotSame("bot_admin.{$key}", BotLocale::adminText($locale, $key));
+            }
+        }
+    }
+
+    public function test_env_variables_use_project_agnostic_names(): void
+    {
+        config([
+            'bot.tochka_client_id' => 'client-123',
+            'bot.tochka_client_secret' => 'secret-456',
+        ]);
+        $this->assertSame('client-123', BotConfig::value('TOCHKA_CLIENT_ID'));
+        $this->assertSame('secret-456', BotConfig::value('TOCHKA_CLIENT_SECRET'));
+
+        $envExample = file_get_contents(base_path('.env.example'));
+        $configFile = file_get_contents(config_path('bot.php'));
+        $this->assertStringNotContainsString('GOODMAN_', $envExample);
+        $this->assertStringNotContainsString('GOODMAN_', $configFile);
+
+        foreach ([
+            'BOT_TOKEN', 'SERVICE_BOT_TOKEN', 'SERVICE_CHAT_ID', 'ADMIN_IDS', 'SUPPORT',
+            'TERMS_URL', 'TIMEZONE', 'WEBHOOK_URL', 'WEBHOOK_SECRET', 'CHECKOUT_URL',
+            'PROJECT_KEY', 'API_TOKEN', 'TOCHKA_CLIENT_ID', 'TOCHKA_CLIENT_SECRET',
+        ] as $key) {
+            $this->assertStringContainsString("{$key}=", $envExample);
+            $this->assertStringContainsString("env('{$key}'", $configFile);
+        }
+
+        foreach (array_keys(BotLocale::NAMES) as $locale) {
+            foreach (['projects_need_config', 'pay_need_checkout', 'pay_need_checkout_short', 'pay_test_bot_only'] as $textKey) {
+                $this->assertStringNotContainsString('GOODMAN_', BotLocale::adminText($locale, $textKey));
+            }
+        }
+
+        config(['app.url' => 'https://bot.test/', 'bot.webhook_url' => '', 'bot.checkout_url' => '']);
+        $this->assertSame('https://bot.test/api/bot/telegram', BotConfig::webhookUrl());
+        $this->assertSame('https://bot.test/api/bot/checkout', BotConfig::checkout('main')['baseUrl'] ?? null);
+    }
+
+    private function enableServiceNotifications(): void
+    {
+        config(['bot.service_bot_token' => '777:service_token', 'bot.service_chat_id' => '-1001234567890']);
+    }
+
+    private function course(int $store, int $course, string $title = 'Course'): void
+    {
+        DB::table('bot_courses')->insert([
+            'store_id' => $store, 'id' => $course, 'title' => $title, 'description' => 'Details', 'stars' => 100, 'days' => 7, 'published' => 1,
+        ]);
+    }
+
+    private function message(int $user, string $text, int $update): array
+    {
+        return ['update_id' => $update, 'message' => ['message_id' => $update, 'text' => $text,
+            'chat' => ['id' => $user, 'type' => 'private'], 'date' => time()]];
+    }
+
+    private function telegramCallback(int $user, string $action, int $update): array
+    {
+        return ['update_id' => $update, 'callback_query' => ['id' => 'query-'.$update, 'data' => $action, 'from' => ['id' => $user],
+            'message' => ['chat' => ['id' => $user, 'type' => 'private']]]];
+    }
+}

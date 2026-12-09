@@ -1,7 +1,7 @@
 <?php
 
-use App\Http\Controllers\Goodman\LegacyEndpointController;
-use App\Http\Middleware\VerifyGoodmanApiToken;
+use App\Http\Controllers\Bot\LegacyEndpointController;
+use App\Http\Middleware\VerifyBotApiToken;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -15,12 +15,12 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
         then: static function (): void {
-            Route::middleware('api')->match(['GET', 'POST'], '/goodman_bot.php',
+            Route::middleware('api')->match(['GET', 'POST'], '/bot.php',
                 LegacyEndpointController::class);
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->prependToPriorityList(SubstituteBindings::class, VerifyGoodmanApiToken::class);
+        $middleware->prependToPriorityList(SubstituteBindings::class, VerifyBotApiToken::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

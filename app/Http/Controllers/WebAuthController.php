@@ -15,7 +15,7 @@ final class WebAuthController extends Controller
 {
     public function home(Request $request): View
     {
-        return view('goodman.home', ['user' => $request->user()]);
+        return view('bot.home', ['user' => $request->user()]);
     }
 
     public function login(Request $request): RedirectResponse

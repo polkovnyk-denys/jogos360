@@ -1,0 +1,160 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Bot\Platform;
+
+use App\Services\Bot\BotLocale;
+use App\Services\Bot\Telegram\TelegramError;
+use Illuminate\Support\Facades\DB;
+use PDO;
+
+trait AnnouncesToAuthors
+{
+    private function announcementMenu(int $admin): void
+    {
+        $this->select($admin, null);
+        $this->query('DELETE FROM bot_announcement_drafts WHERE author_id = ?', [$admin]);
+        $buttons = [
+            [['text' => $this->authorUi($admin, 'ann_new'), 'callback_data' => 'announce_a:all']],
+        ];
+        $recent = $this->query('SELECT id, body FROM bot_platform_announcements ORDER BY id DESC LIMIT 8')->fetchAll();
+        foreach ($recent as $item) {
+            $label = mb_strimwidth(preg_replace('/\s+/u', ' ', $item['body']), 0, 36, '…');
+            $buttons[] = [['text' => "#{$item['id']} · {$label}", 'callback_data' => "announce_info:{$item['id']}"]];
+        }
+        $buttons[] = [['text' => $this->authorUi($admin, 'btn_to_admin'), 'callback_data' => 'platform_admin']];
+        $this->send($admin, $this->authorUi($admin, 'ann_intro'), $buttons);
+    }
+
+    private function beginAnnouncement(int $admin): void
+    {
+        $this->select($admin, null);
+        $this->query(
+            "INSERT INTO bot_announcement_drafts (author_id, audience) VALUES (?, 'all')
+             ON CONFLICT(author_id) DO UPDATE SET audience = 'all', body = NULL, nonce = NULL, recipients = NULL",
+            [$admin],
+        );
+        $this->send($admin, $this->authorUi($admin, 'ann_prompt'), [
+            [['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']],
+        ]);
+    }
+
+    private function announcementText(string $body, string $locale = 'ru'): string
+    {
+        return BotLocale::adminText($locale, 'ann_body_hdr')."\n\n{$body}";
+    }
+
+    private function previewAnnouncement(int $admin, array $draft, string $body): void
+    {
+        if ($body === '' || mb_strlen($body) > 4000) {
+            $this->send($admin, $this->authorUi($admin, 'ann_invalid'), [[['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']]]);
+
+            return;
+        }
+        $audience = $this->query('SELECT user_id FROM bot_platform_authors WHERE seen_at IS NOT NULL ORDER BY user_id')->fetchAll(PDO::FETCH_COLUMN);
+        $recipients = json_encode($audience, JSON_THROW_ON_ERROR);
+        $samePreview = $draft['audience'] === 'all' && $draft['body'] === $body && $draft['recipients'] === $recipients;
+        $nonce = $samePreview ? $draft['nonce'] : bin2hex(random_bytes(12));
+        $count = count($audience);
+        $this->query("UPDATE bot_announcement_drafts SET audience = 'all', body = ?, nonce = ?, recipients = ? WHERE author_id = ?",
+            [$body, $nonce, $recipients, $admin]);
+        $buttons = [[['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']]];
+        if ($count) {
+            array_unshift($buttons, [['text' => $this->authorUi($admin, 'btn_ann_send', ['count' => $count]), 'callback_data' => "announce_send:{$nonce}"]]);
+        }
+        $previewText = $this->announcementText($body, $this->authorLocale($admin));
+        $this->send($admin, $this->authorUi($admin, 'ann_preview', ['count' => $count, 'text' => $previewText]), $buttons);
+    }
+
+    private function confirmAnnouncement(int $admin, string $nonce): void
+    {
+        $draft = $this->query('SELECT * FROM bot_announcement_drafts WHERE author_id = ? AND nonce = ?', [$admin, $nonce])->fetch();
+        if (! $draft) {
+            return;
+        }
+        if ($draft['audience'] !== 'all') {
+            $this->previewAnnouncement($admin, $draft, $draft['body']);
+
+            return;
+        }
+        $audience = json_decode($draft['recipients'], true, flags: JSON_THROW_ON_ERROR);
+        if (! $audience) {
+            return;
+        }
+
+        $id = $this->database->transaction(function () use ($admin, $nonce, $draft, $audience): ?int {
+            $removed = $this->query('DELETE FROM bot_announcement_drafts WHERE author_id = ? AND nonce = ?', [$admin, $nonce])->rowCount();
+            if (! $removed) {
+                return null;
+            }
+            $now = time();
+            $this->query(
+                'INSERT INTO bot_platform_announcements (author_id, body, created_at) VALUES (?, ?, ?)',
+                [$admin, $draft['body'], $now],
+            );
+            $id = $this->database->lastInsertId();
+            foreach (array_chunk($audience, 200) as $recipients) {
+                DB::table('bot_announcement_deliveries')->insert(array_map(
+                    static fn (int $recipient): array => ['announcement_id' => $id, 'user_id' => $recipient, 'due_at' => $now],
+                    $recipients,
+                ));
+            }
+
+            return $id;
+        });
+        if ($id === null) {
+            return;
+        }
+        $this->announcementStatus($admin, $id);
+    }
+
+    private function announcementStatus(int $admin, int $id): void
+    {
+        $counts = $this->query(
+            'SELECT state, COUNT(*) FROM bot_announcement_deliveries WHERE announcement_id = ? GROUP BY state', [$id],
+        )->fetchAll(PDO::FETCH_KEY_PAIR) + ['pending' => 0, 'sent' => 0, 'failed' => 0];
+        $this->send($admin, $this->authorUi($admin, 'ann_status', [
+            'id' => $id,
+            'pending' => $counts['pending'],
+            'sent' => $counts['sent'],
+            'failed' => $counts['failed'],
+        ]), [
+            [['text' => $this->authorUi($admin, 'btn_refresh'), 'callback_data' => "announce_info:{$id}"]],
+            [['text' => $this->authorUi($admin, 'btn_to_announcements'), 'callback_data' => 'announcements']],
+        ]);
+    }
+
+    private function deliverAnnouncements(): void
+    {
+        $deliveries = $this->query(
+            "SELECT d.announcement_id, d.user_id, d.attempts, a.body FROM bot_announcement_deliveries d
+             JOIN bot_platform_announcements a ON a.id = d.announcement_id
+             WHERE d.state = 'pending' AND d.due_at <= ? ORDER BY d.due_at, d.announcement_id, d.user_id LIMIT 50",
+            [time()],
+        )->fetchAll();
+        foreach ($deliveries as $delivery) {
+            $key = [$delivery['announcement_id'], $delivery['user_id']];
+            try {
+                ($this->controller)('sendMessage', [
+                    'chat_id' => $delivery['user_id'],
+                    'text' => $this->announcementText($delivery['body'], $this->authorLocale((int) $delivery['user_id'])),
+                    'link_preview_options' => ['is_disabled' => true],
+                ]);
+                $this->query("UPDATE bot_announcement_deliveries SET state = 'sent' WHERE announcement_id = ? AND user_id = ?", $key);
+                usleep(80_000);
+            } catch (TelegramError $exception) {
+                $attempts = $delivery['attempts'] + 1;
+                if (in_array($exception->getCode(), [400, 403], true) || $attempts >= 8) {
+                    $this->query("UPDATE bot_announcement_deliveries SET state = 'failed', attempts = ? WHERE announcement_id = ? AND user_id = ?", [$attempts, ...$key]);
+                } else {
+                    $this->query('UPDATE bot_announcement_deliveries SET attempts = ?, due_at = ? WHERE announcement_id = ? AND user_id = ?',
+                        [$attempts, time() + min(3600, 60 * 2 ** $attempts), ...$key]);
+                }
+                if ($exception->getCode() === 429) {
+                    break;
+                }
+            }
+        }
+    }
+}

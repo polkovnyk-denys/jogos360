@@ -1,4 +1,4 @@
-@extends('goodman.layout')
+@extends('bot.layout')
 
 @section('title', '403 — Доступ запрещён · Jogos')
 

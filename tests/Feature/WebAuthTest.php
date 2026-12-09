@@ -80,9 +80,9 @@ final class WebAuthTest extends TestCase
             ->assertSee('На главную');
     }
 
-    public function test_goodman_user_command_creates_and_updates_registered_user(): void
+    public function test_bot_user_command_creates_and_updates_registered_user(): void
     {
-        $this->artisan('goodman:user', [
+        $this->artisan('bot:user', [
             'email' => 'Author@Example.com',
             '--name' => 'Автор Курсов',
             '--password' => 'password123',

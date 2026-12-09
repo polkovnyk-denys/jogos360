@@ -1,0 +1,557 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Bot\Handlers;
+
+use App\Http\Responses\CheckoutPage;
+use App\Services\Bot\BotConfig;
+use App\Services\Bot\BotLocale;
+use App\Services\Bot\Notifications\ServiceNotifications;
+use App\Services\Bot\Payments\CheckoutError;
+use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Payments\PaymentGateways;
+use App\Services\Bot\Telegram\TelegramError;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+trait WebCheckout
+{
+    public function websiteCheckout(Request $request, string $action): Response
+    {
+        if (! $this->checkout) {
+            return response('', 404);
+        }
+        if ($action === 'webhook') {
+            if (! $request->isMethod('POST')) {
+                return response('', 405, ['Allow' => 'POST']);
+            }
+            try {
+                $query = $request->query();
+                $server = $request->server->all();
+                $provider = is_string($query['provider'] ?? null) ? $query['provider'] : '';
+                $signature = $request->header($provider === 'stripe' ? 'Stripe-Signature' : 'Crypto-Pay-API-Signature', '');
+                $raw = $request->getContent();
+                if (strlen($raw) > 262144) {
+                    throw new CheckoutError('Недопустимый размер уведомления.', 413);
+                }
+                $reply = $this->handleExternalWebhook($provider, $raw, $signature, $server, $query);
+                if ($provider === 'iyzico' && is_string($query['code'] ?? null)) {
+                    parse_str($raw, $fields);
+                    $order = $this->checkout->orderByCode($query['code']);
+                    if ($order && $order['provider'] === 'iyzico' && ($fields['token'] ?? '') === $order['gateway_id']) {
+                        return redirect()->away($this->checkout->link('status', ['code' => $query['code']]), 303);
+                    }
+                }
+
+                return $reply === null ? response()->noContent()
+                    : response($reply['ack'], 200, ['Content-Type' => $reply['type'].'; charset=utf-8']);
+            } catch (CheckoutError $exception) {
+                return response('', $exception->getCode());
+            }
+        }
+        $code = $request->query('code');
+        $code = is_string($code) ? $code : '';
+        $order = $action === 'status' ? $this->checkout->orderByCode($code) : null;
+        $donation = $action === 'donate_status' ? $this->checkout->donationByCode($code) : null;
+        $requested = $request->query('lang');
+        $locale = BotLocale::supports($requested)
+            ? $requested
+            : BotLocale::resolve($order['locale'] ?? $donation['locale'] ?? $this->setting('default_language', BotLocale::DEFAULT));
+        if ($action === 'tochka_oauth') {
+            $locale = BotLocale::DEFAULT;
+        }
+
+        try {
+            return match ($action) {
+                'course' => $this->renderCheckoutCourse($request, $locale),
+                'status' => $this->renderExternalStatus($request, $code, $order, $locale),
+                'donate' => $this->renderDonate($request, $locale),
+                'donate_status' => $this->renderDonateStatus($request, $code, $donation, $locale),
+                'doc' => $this->renderLegalDoc($request, $locale),
+                'tochka_oauth' => $this->finishTochkaAuthorization($request),
+                default => throw CheckoutError::buyer('page_not_found', 404),
+            };
+        } catch (CheckoutError $exception) {
+            $titleKey = str_starts_with($action, 'donate') ? 'donate_title' : 'checkout_title';
+
+            return CheckoutPage::render(BotLocale::text($locale, $titleKey), '<p>'.e($exception->buyerMessage($locale)).'</p>',
+                status: $exception->getCode(), locale: $locale);
+        }
+    }
+
+    private function finishTochkaAuthorization(Request $request): Response
+    {
+        if (! $request->isMethod('GET')) {
+            throw new CheckoutError('Откройте ссылку настройки из бота.', 405);
+        }
+        $this->checkout->connectTochka(is_string($request->query('state') ?? null) ? $request->query('state') : '',
+            is_string($request->query('code') ?? null) ? $request->query('code') : '');
+
+        return CheckoutPage::render('Точка подключена', '<p>Вернитесь в веб-кассу проекта и установите цену курса в рублях.</p>');
+    }
+
+    public function handleExternalWebhook(string $provider, string $raw, string $signature, array $server = [], array $query = []): ?array
+    {
+        if (! $this->checkout) {
+            throw new CheckoutError('Веб-касса недоступна.', 404);
+        }
+        if (isset(PaymentGateways::NAMES[$provider])) {
+            $signal = $this->checkout->prepareAdditionalCallback($provider, $raw, $server, $query);
+            $this->transaction(fn () => $this->checkout->confirmAdditionalPayment($provider, $signal));
+
+            return ['ack' => $signal['ack'] ?? '', 'type' => $signal['type'] ?? 'text/plain'];
+        }
+        $event = $this->checkout->verifyWebhook($provider, $raw, $signature);
+        $this->transaction(function () use ($provider, $event): void {
+            $refund = $this->checkout->applyWebhook($provider, $event);
+            if ($refund) {
+                $this->revokeExternalAccess($refund, true);
+            }
+        });
+
+        return null;
+    }
+
+    private function renderCheckoutCourse(Request $request, string $locale): Response
+    {
+        $input = $request->request->all();
+        $id = filter_var($request->query('course') ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $course = $id === false ? null : $this->checkout->offer($id);
+        $providers = $course ? $this->checkout->available($id) : [];
+        if (! $course || ! $providers) {
+            throw CheckoutError::buyer('course_unavailable', 404);
+        }
+
+        $isGift = ($request->query('gift') === '1' || ($input['gift'] ?? '') === '1') && $this->giftsEnabled();
+        $promoRaw = trim((string) ($input['promo'] ?? $request->query('promo') ?? ''));
+        $promo = $promoRaw !== '' ? $this->checkout->findPromo($promoRaw, $id) : null;
+        $promoError = $promoRaw !== '' && $promo === null;
+
+        if ($request->isMethod('POST') && ($input['promo_action'] ?? '') === 'apply') {
+            $params = ['course' => $id, 'lang' => $locale];
+            if ($isGift) {
+                $params['gift'] = 1;
+            }
+            if ($promoRaw !== '') {
+                $params['promo'] = $promoRaw;
+            }
+
+            return redirect()->away($this->checkout->link('course', $params), 303);
+        }
+
+        $effectiveProviders = $providers;
+        if ($promo !== null) {
+            $percent = (int) $promo['percent'];
+            $effectiveProviders = [];
+            foreach ($providers as $name => $option) {
+                if (isset(PaymentGateways::CATALOG[$name])) {
+                    continue;
+                }
+                if ($name === 'test') {
+                    $effectiveProviders[$name] = $option;
+                    continue;
+                }
+                $cents = CheckoutService::discountedProviderPrice($option['currency'], $option['cents'], $percent);
+                if ($cents > 0) {
+                    $effectiveProviders[$name] = ['currency' => $option['currency'], 'cents' => $cents];
+                }
+            }
+            if ($percent === 100) {
+                $effectiveProviders = ['promo' => ['currency' => 'PROMO', 'cents' => 0]] + $effectiveProviders;
+            }
+        }
+
+        $legal = $this->configuredLegalSlots($locale);
+        $terms = $this->setting('terms', $this->terms);
+        $offerSlot = $legal['public_offer'] ?? null;
+        $effectiveTerms = $offerSlot !== null
+            ? (($offerSlot['url'] ?? '') !== '' ? $offerSlot['url'] : $this->checkout->link('doc', ['slot' => 'public_offer', 'lang' => $locale]))
+            : $terms;
+        if ($request->isMethod('POST')) {
+            if ($effectiveTerms !== '' && ($input['agree'] ?? null) !== '1') {
+                throw CheckoutError::buyer('confirm_terms', 400);
+            }
+            $provider = is_string($input['provider'] ?? null) ? $input['provider'] : '';
+            $currency = CheckoutService::currency($provider);
+            $minCents = in_array($provider, ['test', 'promo'], true) ? 0 : 1;
+            $cents = filter_var($input['prices'][$currency] ?? $input['cents'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => $minCents]]);
+            if ($cents === false) {
+                throw CheckoutError::buyer('retry_checkout', 400);
+            }
+            if (! isset($effectiveProviders[$provider]) || $effectiveProviders[$provider]['cents'] !== $cents) {
+                throw CheckoutError::buyer('offer_changed', 409);
+            }
+            if (isset(PaymentGateways::BUYER_FIELDS[$provider]) && ($input['buyer_step'] ?? '') !== '1') {
+                return $this->renderBuyerDetails($id, $provider, $cents, ServiceNotifications::email($input['email'] ?? null), $locale, $promo['code'] ?? null, $isGift);
+            }
+            $buyer = PaymentGateways::buyerDetails($provider, $input) + ['ip' => $request->ip(), 'email' => $input['email'] ?? null];
+            $order = $this->checkout->createOrder($id, $provider, $cents, $buyer, $locale, $promo['code'] ?? null, $isGift);
+
+            return $this->renderPayment($provider, $order, $locale);
+        }
+
+        $text = fn (string $key, array $replace = []) => e(BotLocale::text($locale, $key, $replace));
+        $description = nl2br(e($course['description']));
+        $term = e(BotLocale::duration($locale, $course['days']));
+        $linkParams = ['course' => $id, 'lang' => $locale];
+        if ($isGift) {
+            $linkParams['gift'] = 1;
+        }
+        $formUrl = e($this->checkout->link('course', $linkParams));
+        $title = $isGift ? BotLocale::text($locale, 'gift_checkout_title', ['title' => $course['title']]) : $course['title'];
+        $content = "<p>{$description}</p><dl><dt>{$text('access')}</dt><dd>{$term}</dd></dl>";
+        $commentSlot = $this->botMessageSlot($locale, 'stars_offer');
+        if ($commentSlot && ($commentSlot['body'] ?? '') !== '') {
+            $content .= '<p>'.nl2br(e($commentSlot['body'])).'</p>';
+        }
+        if ($this->giftsEnabled() && ! $isGift) {
+            $giftUrl = e($this->checkout->link('course', ['course' => $id, 'gift' => 1, 'lang' => $locale]));
+            $content .= "<p><a href='{$giftUrl}'>{$text('gift_button')}</a></p>";
+        }
+        if ($promo !== null) {
+            $content .= '<p><strong>'.$text('promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]).'</strong></p>';
+        } elseif ($promoError) {
+            $content .= "<p><em>{$text('promo_invalid')}</em></p>";
+        }
+        if ($this->checkout->hasActivePromos($id)) {
+            $content .= "<form method='post' action='{$formUrl}' class='terms'><label>{$text('promo_label')} "
+                ."<input name='promo' type='text' maxlength='32' value='".e($promoRaw)."'></label> "
+                ."<button type='submit' name='promo_action' value='apply'>{$text('apply_promo')}</button></form>";
+        }
+
+        $content .= "<form method='post' action='{$formUrl}'>";
+        if ($promo !== null) {
+            $content .= "<input type='hidden' name='promo' value='".e($promo['code'])."'>";
+        }
+        if ($isGift) {
+            $content .= "<input type='hidden' name='gift' value='1'>";
+        }
+        if (ServiceNotifications::enabled()) {
+            $emailSlot = $this->botMessageSlot($locale, 'order_email');
+            $emailLabel = ($emailSlot['body'] ?? '') !== '' ? e($emailSlot['body']) : $text('checkout_email');
+            $content .= "<label class='terms'>{$emailLabel} <input name='email' type='email' autocomplete='email' maxlength='254' required></label>";
+        }
+        $prices = array_column($effectiveProviders, 'cents', 'currency');
+        foreach ($prices as $currency => $cents) {
+            $content .= "<input type='hidden' name='prices[{$currency}]' value='{$cents}'>";
+        }
+        if ($effectiveTerms !== '') {
+            $termsLink = "<a href='".e($effectiveTerms)."' target='_blank' rel='noopener'>{$text('purchase_terms')}</a>";
+            $agreement = str_replace(':terms', $termsLink, $text('agree_to_terms'));
+            $content .= "<label class='terms'><input type='checkbox' name='agree' value='1' required> {$agreement}</label>";
+        }
+        $extraLegal = array_filter($legal, static fn (string $slot): bool => $slot !== 'public_offer', ARRAY_FILTER_USE_KEY);
+        if ($extraLegal !== []) {
+            $links = [];
+            foreach ($extraLegal as $slot => $row) {
+                $href = ($row['url'] ?? '') !== '' ? $row['url'] : $this->checkout->link('doc', ['slot' => $slot, 'lang' => $locale]);
+                $links[] = "<a href='".e($href)."' target='_blank' rel='noopener'>".e(self::BOT_MESSAGE_SLOTS[$slot]).'</a>';
+            }
+            $content .= '<p>'.implode(' · ', $links).'</p>';
+        }
+        $content .= '<div class="actions">';
+        foreach ($effectiveProviders as $provider => $option) {
+            $label = in_array($provider, ['test', 'promo'], true)
+                ? $this->paymentMethodName($provider, $locale)
+                : $this->paymentMethodName($provider, $locale).' · '.CheckoutService::textAmount($option['cents']).' '.$option['currency'];
+            $content .= "<button type='submit' name='provider' value='{$provider}'>".e($label)."</button>";
+        }
+
+        return CheckoutPage::render($title, $content.'</div></form>', locale: $locale,
+            languages: $this->checkoutLanguages('course', $isGift ? ['course' => $id, 'gift' => 1] : ['course' => $id]));
+    }
+
+    private function renderPayment(string $provider, array $order, string $locale): Response
+    {
+        if (in_array($provider, ['manual', 'test', 'promo'], true)) {
+            return redirect()->away($order['statusUrl'], 303);
+        }
+        $text = fn (string $key, array $replace = []) => e(BotLocale::text($locale, $key, $replace));
+        $checkout = e($order['payUrl']);
+        $status = e($order['statusUrl']);
+        if ($order['embed']) {
+            return CheckoutPage::render(BotLocale::text($locale, 'paytr_checkout'),
+                "<iframe src='{$checkout}' title='{$text('paytr_form')}' style='width:100%;min-height:55rem;border:0'></iframe>"
+                ."<p><a href='{$status}'>{$text('order_status')}</a></p>", allowPaytrFrame: true, locale: $locale);
+        }
+        $form = $order['fields'] !== [];
+        $payment = $form ? "<form method='post' action='{$checkout}'>"
+            : "<a class='primary' href='{$checkout}'>{$text('go_to_payment')}</a>";
+        if ($form) {
+            foreach ($order['fields'] as $key => $value) {
+                $payment .= "<input type='hidden' name='".e($key)."' value='".e((string) $value)."'>";
+            }
+            $payment .= "<button type='submit'>{$text('go_to_payment')}</button></form>";
+        }
+        $message = $text('payment_instructions', ['method' => $this->paymentMethodName($provider, $locale)]);
+
+        return CheckoutPage::render(BotLocale::text($locale, 'invoice_ready'), "<p>{$message}</p>"
+            ."<div class='actions'>{$payment}<a href='{$status}'>{$text('order_status')}</a></div>", $form ? $order['payUrl'] : null, locale: $locale);
+    }
+
+    private function paymentMethodName(string $provider, string $locale): string
+    {
+        return match ($provider) {
+            'manual' => BotLocale::text($locale, 'manual_payment'),
+            'test' => BotLocale::text($locale, 'test_payment'),
+            'promo' => BotLocale::text($locale, 'promo_free_checkout'),
+            default => CheckoutService::PROVIDERS[$provider],
+        };
+    }
+
+    private function renderBuyerDetails(
+        int $course,
+        string $provider,
+        int $cents,
+        ?string $email,
+        string $locale,
+        ?string $promoCode = null,
+        bool $isGift = false,
+        string $action = 'course',
+    ): Response {
+        $text = fn (string $key) => e(BotLocale::text($locale, $key));
+        $params = $action === 'donate' ? ['lang' => $locale] : ['course' => $course, 'lang' => $locale];
+        if ($isGift) {
+            $params['gift'] = 1;
+        }
+        $url = e($this->checkout->link($action, $params));
+        $content = "<p>{$text('buyer_details_intro')}</p><form method='post' action='{$url}'>"
+            ."<input type='hidden' name='provider' value='{$provider}'><input type='hidden' name='cents' value='{$cents}'>"
+            ."<input type='hidden' name='agree' value='1'><input type='hidden' name='buyer_step' value='1'>";
+        if ($action === 'donate') {
+            $content .= "<input type='hidden' name='amount' value='".e(CheckoutService::textAmount($cents))."'>";
+        }
+        if ($promoCode !== null) {
+            $content .= "<input type='hidden' name='promo' value='".e($promoCode)."'>";
+        }
+        if ($isGift) {
+            $content .= "<input type='hidden' name='gift' value='1'>";
+        }
+        foreach (PaymentGateways::BUYER_FIELDS[$provider] as $field) {
+            $type = match ($field) {
+                'email' => 'email', 'phone' => 'tel', default => 'text'
+            };
+            $label = $text('field_'.$field);
+            $value = $field === 'email' && $email !== null ? " value='".e($email)."'" : '';
+            $content .= "<label class='terms'>{$label} <input name='{$field}' type='{$type}'{$value} required maxlength='180'></label>";
+        }
+
+        return CheckoutPage::render(BotLocale::text($locale, 'buyer_details'), $content."<div class='actions'><button type='submit'>{$text('continue')}</button></div></form>",
+            locale: $locale);
+    }
+
+    private function renderExternalStatus(Request $request, string $code, ?array $order, string $locale): Response
+    {
+        $input = $request->request->all();
+        if (! $order || $order['gateway_id'] === null) {
+            throw CheckoutError::buyer('order_not_found', 404);
+        }
+        $statusUrl = $this->checkout->link('status', ['code' => $code, 'lang' => $locale]);
+        if ($request->isMethod('POST')) {
+            if ($order['provider'] !== 'manual' || ! is_string($input['transfer_reference'] ?? null)) {
+                throw CheckoutError::buyer('payment_data_invalid', 400);
+            }
+            $this->checkout->submitTransferProof($order['id'], trim($input['transfer_reference']));
+
+            return redirect()->away($statusUrl, 303);
+        }
+        if (in_array($order['provider'], ['paypal', 'tochka'], true) && $order['state'] === 'pending') {
+            $signal = $this->checkout->providerStatus($order);
+            $this->transaction(fn () => $this->checkout->confirmAdditionalPayment($order['provider'], $signal));
+            $order = $this->checkout->order($order['id']);
+        }
+        $text = fn (string $key, array $replace = []) => e(BotLocale::text($locale, $key, $replace));
+        $title = BotLocale::text($locale, 'order_title', ['id' => $order['id']]);
+        $name = e($order['course_title']);
+        $content = "<p>{$name}</p>";
+        $state = $order['state'];
+        if ($state === 'pending' && in_array($order['provider'], ['crypto', 'stripe'], true)
+            && time() - $order['created_at'] > ($order['provider'] === 'crypto' ? 3600 : BotConfig::DAY)) {
+            $state = 'expired';
+        }
+        if ($state === 'paid') {
+            try {
+                $me = ($this->api)('getMe');
+            } catch (TelegramError) {
+                throw CheckoutError::buyer('claim_unavailable', 503);
+            }
+            $username = $me['username'] ?? '';
+            if (! preg_match('/^[A-Za-z0-9_]{4,32}$/D', $username)) {
+                throw CheckoutError::buyer('claim_unavailable', 503);
+            }
+            if ($order['gift_id'] !== null && ($order['gift_token'] ?? '') !== '') {
+                $link = e("https://t.me/{$username}?start=gift_{$order['gift_token']}");
+                $content .= "<p>{$text('gift_ready')}</p><p><code>{$link}</code></p><div class='actions'><a class='primary' href='{$link}'>{$text('gift_open_link')}</a></div>";
+            } else {
+                $link = e("https://t.me/{$username}?start=claim_{$code}");
+                $paidSlot = $this->botMessageSlot($locale, 'payment_received');
+                $paidInfo = ($paidSlot['body'] ?? '') !== '' ? e($paidSlot['body']).' ' : '';
+                $content .= "<p>{$paidInfo}{$text('claim_instructions')}</p><div class='actions'><a class='primary' href='{$link}'>{$text('claim_course')}</a></div>";
+            }
+        } elseif ($state === 'pending') {
+            $refresh = e($statusUrl);
+            if ($order['provider'] === 'manual' && $order['transfer_reference'] === null) {
+                $instructions = e($order['manual_instructions'] ?? '');
+                $amount = CheckoutService::textAmount($order['cents']).' '.$order['currency'];
+                $transfer = $text('transfer_amount', ['amount' => $amount]);
+                $content .= "<p>{$transfer} {$instructions}</p><form method='post' action='{$refresh}'>"
+                    ."<label>{$text('transfer_number')} <input name='transfer_reference' required minlength='6' maxlength='120'></label>"
+                    ."<div class='actions'><button type='submit'>{$text('submit_transfer')}</button></div></form>";
+            } else {
+                $message = $text($order['provider'] === 'manual' ? 'transfer_pending' : 'payment_pending');
+                $content .= "<p>{$message}</p><div class='actions'><a href='{$refresh}'>{$text('check_status')}</a></div>";
+            }
+        } else {
+            $state = in_array($state, ['refunded', 'revoked', 'expired', 'rejected'], true) ? $state : 'pending';
+            $content .= "<p>{$text('order_state_'.$state)}</p>";
+        }
+
+        return CheckoutPage::render($title, $content, locale: $locale, languages: $this->checkoutLanguages('status', ['code' => $code]));
+    }
+
+    private function renderDonate(Request $request, string $locale): Response
+    {
+        if (! $this->donationsEnabled()) {
+            throw CheckoutError::buyer('page_not_found', 404);
+        }
+        $providers = $this->checkout->donationProviders();
+        if ($providers === []) {
+            throw CheckoutError::buyer('method_unavailable', 404);
+        }
+        $input = $request->request->all();
+        $legal = $this->configuredLegalSlots($locale);
+        $terms = $this->setting('terms', $this->terms);
+        $offerSlot = $legal['public_offer'] ?? null;
+        $effectiveTerms = $offerSlot !== null
+            ? (($offerSlot['url'] ?? '') !== '' ? $offerSlot['url'] : $this->checkout->link('doc', ['slot' => 'public_offer', 'lang' => $locale]))
+            : $terms;
+        if ($request->isMethod('POST')) {
+            if ($effectiveTerms !== '' && ($input['agree'] ?? null) !== '1') {
+                throw CheckoutError::buyer('confirm_terms', 400);
+            }
+            $provider = is_string($input['provider'] ?? null) ? $input['provider'] : '';
+            if (! isset($providers[$provider])) {
+                throw CheckoutError::buyer('method_unavailable', 409);
+            }
+            $currency = $providers[$provider]['currency'];
+            $cents = $provider === 'test' ? 0 : CheckoutService::cents((string) ($input['amount'] ?? ''));
+            if ($cents === null || ($provider !== 'test' && $cents < ($currency === 'USD' ? 50 : 1))) {
+                throw CheckoutError::buyer('retry_checkout', 400);
+            }
+            if (isset(PaymentGateways::BUYER_FIELDS[$provider]) && ($input['buyer_step'] ?? '') !== '1') {
+                return $this->renderBuyerDetails(0, $provider, $cents, ServiceNotifications::email($input['email'] ?? null), $locale, action: 'donate');
+            }
+            $buyer = PaymentGateways::buyerDetails($provider, $input) + ['ip' => $request->ip(), 'email' => $input['email'] ?? null];
+            $donation = $this->checkout->createDonation($provider, $cents, $buyer, $locale, BotLocale::text($locale, 'donate_title'));
+
+            return $this->renderPayment($provider, $donation, $locale);
+        }
+
+        $text = fn (string $key) => e(BotLocale::text($locale, $key));
+        $formUrl = e($this->checkout->link('donate', ['lang' => $locale]));
+        $content = "<p>{$text('donate_intro')}</p><form method='post' action='{$formUrl}'>"
+            ."<label class='terms'>{$text('donate_amount_label')} <input name='amount' type='text' value='10.00' required></label>";
+        if (ServiceNotifications::enabled()) {
+            $content .= "<label class='terms'>{$text('checkout_email')} <input name='email' type='email' autocomplete='email' maxlength='254' required></label>";
+        }
+        if ($terms !== '') {
+            $termsLink = "<a href='".e($terms)."' target='_blank' rel='noopener'>{$text('purchase_terms')}</a>";
+            $agreement = str_replace(':terms', $termsLink, $text('agree_to_terms'));
+            $content .= "<label class='terms'><input type='checkbox' name='agree' value='1' required> {$agreement}</label>";
+        }
+        $content .= '<div class="actions">';
+        foreach ($providers as $provider => $info) {
+            $label = $provider === 'test'
+                ? $this->paymentMethodName($provider, $locale)
+                : $this->paymentMethodName($provider, $locale).' · '.$info['currency'];
+            $content .= "<button type='submit' name='provider' value='{$provider}'>".e($label)."</button>";
+        }
+
+        return CheckoutPage::render(BotLocale::text($locale, 'donate_title'), $content.'</div></form>', locale: $locale,
+            languages: $this->checkoutLanguages('donate', []));
+    }
+
+    private function renderDonateStatus(Request $request, string $code, ?array $donation, string $locale): Response
+    {
+        if (! $donation || $donation['gateway_id'] === null) {
+            throw CheckoutError::buyer('order_not_found', 404);
+        }
+        $statusUrl = $this->checkout->link('donate_status', ['code' => $code, 'lang' => $locale]);
+        if ($request->isMethod('POST')) {
+            $ref = $request->request->get('transfer_reference');
+            if ($donation['provider'] !== 'manual' || ! is_string($ref)) {
+                throw CheckoutError::buyer('payment_data_invalid', 400);
+            }
+            $this->checkout->submitDonationTransferProof((int) $donation['id'], trim($ref));
+
+            return redirect()->away($statusUrl, 303);
+        }
+        if (in_array($donation['provider'], ['paypal', 'tochka'], true) && $donation['state'] === 'pending') {
+            $signal = $this->checkout->providerStatus($donation);
+            $this->transaction(fn () => $this->checkout->confirmAdditionalPayment($donation['provider'], $signal));
+            $donation = $this->checkout->donation((int) $donation['id']);
+        }
+        $text = fn (string $key, array $replace = []) => e(BotLocale::text($locale, $key, $replace));
+        $title = BotLocale::text($locale, 'donate_title');
+        $state = $donation['state'];
+        if ($state === 'paid') {
+            $content = "<p>{$text('donate_thanks')}</p>";
+        } elseif ($state === 'pending') {
+            $refresh = e($statusUrl);
+            if ($donation['provider'] === 'manual' && $donation['transfer_reference'] === null) {
+                $amount = CheckoutService::textAmount((int) $donation['amount']).' '.$donation['currency'];
+                $instructions = e($donation['manual_instructions'] ?? '');
+                $content = "<p>{$text('transfer_amount', ['amount' => $amount])} {$instructions}</p><form method='post' action='{$refresh}'>"
+                    ."<label>{$text('transfer_number')} <input name='transfer_reference' required minlength='6' maxlength='120'></label>"
+                    ."<div class='actions'><button type='submit'>{$text('submit_transfer')}</button></div></form>";
+            } else {
+                $content = "<p>{$text('payment_pending')}</p><div class='actions'><a href='{$refresh}'>{$text('check_status')}</a></div>";
+            }
+        } else {
+            $state = in_array($state, ['refunded', 'revoked', 'expired', 'rejected'], true) ? $state : 'pending';
+            $content = "<p>{$text('order_state_'.$state)}</p>";
+        }
+
+        return CheckoutPage::render($title, $content, locale: $locale, languages: $this->checkoutLanguages('donate_status', ['code' => $code]));
+    }
+
+    private function renderLegalDoc(Request $request, string $locale): Response
+    {
+        $slot = (string) ($request->query('slot') ?? '');
+        if (! in_array($slot, self::LEGAL_SLOTS, true)) {
+            throw CheckoutError::buyer('page_not_found', 404);
+        }
+        $row = $this->botMessageSlot($locale, $slot) ?? $this->botMessageSlot($this->sellingLocale(), $slot);
+        if (! $row || (($row['body'] ?? '') === '' && ($row['media_kind'] ?? '') === '' && ($row['url'] ?? '') === '')) {
+            throw CheckoutError::buyer('page_not_found', 404);
+        }
+        $title = self::BOT_MESSAGE_SLOTS[$slot];
+        $content = ($row['body'] ?? '') !== '' ? '<p>'.nl2br(e($row['body'])).'</p>' : '';
+        if (($row['url'] ?? '') !== '') {
+            $url = e($row['url']);
+            $content .= "<div class='actions'><a class='primary' href='{$url}' target='_blank' rel='noopener'>".e(BotLocale::text($locale, 'open_link')).'</a></div>';
+        } elseif (($row['media_kind'] ?? '') !== '') {
+            try {
+                $username = ($this->api)('getMe')['username'] ?? '';
+                if (preg_match('/^[A-Za-z0-9_]{4,32}$/D', $username)) {
+                    $link = e("https://t.me/{$username}?start=doc_{$slot}");
+                    $content .= "<div class='actions'><a class='primary' href='{$link}'>".e(BotLocale::text($locale, 'open_link')).'</a></div>';
+                }
+            } catch (TelegramError) {
+            }
+        }
+
+        return CheckoutPage::render($title, $content ?: '<p>'.e($title).'</p>', locale: $locale);
+    }
+
+    private function checkoutLanguages(string $action, array $params): array
+    {
+        $options = [];
+        foreach (BotLocale::NAMES as $locale => $name) {
+            $options[$locale] = ['name' => $name, 'url' => $this->checkout->link($action, $params + ['lang' => $locale])];
+        }
+
+        return $options;
+    }
+}
