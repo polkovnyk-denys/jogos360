@@ -621,4 +621,5 @@ return [
     'prod_preview_in_bot' => 'Para ver la vista previa, abre @:username',
     'btn_go_to_bot' => 'Ir a @:username',
     'manage_in_controller_bot' => 'La gestión del proyecto y productos está disponible en el bot principal @:bot.',
+    'rule_delete_confirm' => '¿Eliminar la acción «:event · :action»?',
 ];

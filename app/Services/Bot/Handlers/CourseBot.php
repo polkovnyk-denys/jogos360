@@ -203,7 +203,7 @@ final class CourseBot
                 'new_course', 'admin_course', 'rename_course', 'desc_course', 'del_course', 'del_course_yes',
                 'new_lesson', 'edit_lessons', 'edit_lesson',
                 'sales', 'refund_info', 'refund_confirm',
-                'settings', 'welcome_setting', 'automation', 'new_rule', 'rule_info', 'rule_on', 'rule_off', 'rule_event', 'rule_step',
+                'settings', 'welcome_setting', 'automation', 'new_rule', 'rule_info', 'rule_on', 'rule_off', 'rule_del', 'rule_del_yes', 'rule_event', 'rule_step',
                 'broadcast', 'broadcast_scope', 'broadcast_send', 'broadcast_info', 'broadcast_stop',
                 'support_team', 'support_add', 'support_remove',
                 'ext_cfg', 'ext_cat', 'ext_stars', 'ext_stars_toggle', 'ext_test_reset', 'ext_detail', 'ext_connect', 'ext_toggle', 'ext_course', 'ext_price', 'ext_currency', 'ext_product',

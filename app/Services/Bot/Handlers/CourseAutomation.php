@@ -167,7 +167,10 @@ trait CourseAutomation
             'value' => mb_strimwidth($rule['value'], 0, 1500, '…'),
         ]);
         $this->send($user, $text, [
-            [$rule['enabled'] ? $this->button($this->adminUi($user, 'btn_disable'), "rule_off:{$id}") : $this->button($this->adminUi($user, 'btn_enable'), "rule_on:{$id}")],
+            [
+                $rule['enabled'] ? $this->button($this->adminUi($user, 'btn_disable'), "rule_off:{$id}") : $this->button($this->adminUi($user, 'btn_enable'), "rule_on:{$id}"),
+                $this->button($this->adminUi($user, 'btn_prod_delete'), "rule_del:{$id}"),
+            ],
             [$this->button($this->adminUi($user, 'btn_to_rules'), "automation:{$rule['course_id']}.0")],
         ]);
     }
@@ -176,6 +179,31 @@ trait CourseAutomation
     {
         $this->query('UPDATE bot_automation_rules SET enabled = ? WHERE {{store}} = store_id AND id = ?', [(int) $enabled, $id]);
         $this->ruleInfo($user, $id);
+    }
+
+    private function confirmRuleDelete(int $user, int $id, bool $confirmed): void
+    {
+        $rule = $this->row("SELECT * FROM {{read:automation_rules}} WHERE id = ? AND event <> 'broadcast'", [$id]);
+        if (! $rule) {
+            return;
+        }
+        if (! $confirmed) {
+            $this->send($user, $this->adminUi($user, 'rule_delete_confirm', [
+                'event' => $this->adminUi($user, 'event_'.$rule['event']),
+                'action' => $this->adminUi($user, 'action_'.$rule['kind']),
+            ]), [
+                [$this->button($this->adminUi($user, 'btn_confirm_delete'), "rule_del_yes:{$id}")],
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "rule_info:{$id}")],
+            ]);
+
+            return;
+        }
+        $courseId = (int) $rule['course_id'];
+        $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_automation_jobs WHERE {{store}} = store_id AND rule_id = ?', [$id]);
+            $this->query("DELETE FROM bot_automation_rules WHERE {{store}} = store_id AND id = ? AND event <> 'broadcast'", [$id]);
+        });
+        $this->automations($user, $courseId, 0);
     }
 
     private function broadcasts(int $user, int $page): void

@@ -630,4 +630,5 @@ return [
     'prod_preview_in_bot' => 'To preview, open @:username',
     'btn_go_to_bot' => 'Open @:username',
     'manage_in_controller_bot' => 'Project and product management is available in the controller bot @:bot.',
+    'rule_delete_confirm' => 'Delete action ":event · :action"?',
 ];

@@ -621,4 +621,5 @@ return [
     'prod_preview_in_bot' => 'Untuk pratinjau, buka @:username',
     'btn_go_to_bot' => 'Buka @:username',
     'manage_in_controller_bot' => 'Pengelolaan proyek dan produk tersedia di bot pengelola @:bot.',
+    'rule_delete_confirm' => 'Hapus aksi ":event · :action"?',
 ];

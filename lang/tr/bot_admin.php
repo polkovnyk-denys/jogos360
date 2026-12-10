@@ -630,4 +630,5 @@ return [
     'prod_preview_in_bot' => 'Önizleme için @:username botuna geçin',
     'btn_go_to_bot' => '@:username botuna git',
     'manage_in_controller_bot' => 'Proje ve ürün yönetimi yönetim botu @:bot üzerinden yapılır.',
+    'rule_delete_confirm' => '":event · :action" işlemini silmek istiyor musunuz?',
 ];

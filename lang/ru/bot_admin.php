@@ -630,4 +630,5 @@ return [
     'prod_preview_in_bot' => 'Для предпросмотра перейдите в @:username',
     'btn_go_to_bot' => 'Перейти в @:username',
     'manage_in_controller_bot' => 'Управление проектом и продуктами выполняется в управляющем боте @:bot.',
+    'rule_delete_confirm' => 'Удалить действие «:event · :action»?',
 ];

@@ -2400,6 +2400,31 @@ final class BotTest extends TestCase
         $pushProject($this->message(702, '/start claim_'.$q['code'], 90));
         $pushProject($this->telegramCallback(702, 'set_language:ru', 91));
         $this->assertSame('Доступ успешно активирован!', $lastBuyer(702)['text'] ?? '');
+
+        // Automation rule card has Delete button and safely cleans up both jobs and rule
+        $push($this->telegramCallback(510, "p{$projectId}|new_rule:0", $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|rule_event:start", $updateId++));
+        $push($this->message(510, '0', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|rule_step:tag", $updateId++));
+        $push($this->message(510, 'Покупатель', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|rule_step:*", $updateId++));
+        $pushProject($this->message(703, '/start', 92));
+        $pushProject($this->telegramCallback(703, 'set_language:ru', 93));
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => $projectId, 'rule_id' => 1, 'user_id' => 703]);
+
+        $push($this->telegramCallback(510, "p{$projectId}|rule_info:1", $updateId++));
+        $ruleButtons = array_column(array_merge(...$lastFor(510)['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertContains("p{$projectId}|rule_del:1", $ruleButtons);
+
+        $push($this->telegramCallback(510, "p{$projectId}|rule_del:1", $updateId++));
+        $confirmText = $lastFor(510)['text'] ?? '';
+        $this->assertStringContainsString('Удалить действие', $confirmText);
+        $this->assertContains("p{$projectId}|rule_del_yes:1", array_column(array_merge(...$lastFor(510)['reply_markup']['inline_keyboard']), 'callback_data'));
+
+        $push($this->telegramCallback(510, "p{$projectId}|rule_del_yes:1", $updateId++));
+        $this->assertDatabaseMissing('bot_automation_rules', ['store_id' => $projectId, 'id' => 1]);
+        $this->assertDatabaseMissing('bot_automation_jobs', ['store_id' => $projectId, 'rule_id' => 1]);
+        $this->assertStringContainsString('Автоматические сценарии для событий всего бота.', $lastFor(510)['text'] ?? '');
     }
 
     private function enableServiceNotifications(): void

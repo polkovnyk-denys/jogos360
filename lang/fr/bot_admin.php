@@ -630,4 +630,5 @@ return [
     'prod_preview_in_bot' => 'Pour prévisualiser, ouvrez @:username',
     'btn_go_to_bot' => 'Ouvrir @:username',
     'manage_in_controller_bot' => 'La gestion du projet et des produits s’effectue dans le bot principal @:bot.',
+    'rule_delete_confirm' => 'Supprimer l’action « :event · :action » ?',
 ];
