@@ -71,6 +71,9 @@ trait CourseAdministration
             'tariff_orders' => $this->tariffOrdersPair($user, $argument),
             'tariff_del' => $this->confirmTariffDelete($user, $id, false),
             'tariff_del_yes' => $this->confirmTariffDelete($user, $id, true),
+            'tariff_res' => $this->tariffResourcesPair($user, $argument),
+            'tariff_res_toggle' => $this->toggleTariffResource($user, $argument),
+            'tariff_res_all' => $this->resetTariffResources($user, $id),
             'prod_folder_new' => $this->beginFolderCreate($user, $id),
             'prod_folder_rename' => $this->beginFolderRename($user, $id),
             'prod_folder_del' => $this->deleteTariffFolder($user, $id),
@@ -224,6 +227,13 @@ trait CourseAdministration
     {
         if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
             $this->tariffOrders($user, (int) $match[1], (int) $match[2]);
+        }
+    }
+
+    private function tariffResourcesPair(int $user, string $argument): void
+    {
+        if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            $this->tariffResources($user, (int) $match[1], (int) $match[2]);
         }
     }
 
@@ -513,6 +523,7 @@ trait CourseAdministration
         }
         $ownerProductId = (int) ($course['product_id'] ?? 0);
         $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_product_resources WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_progress WHERE {{store}} = store_id AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)', [$id]);
             $this->query('DELETE FROM bot_notifications WHERE {{store}} = store_id AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)', [$id]);

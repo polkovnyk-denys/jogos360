@@ -390,6 +390,7 @@ trait ProductAdministration
             $this->query('DELETE FROM bot_product_notification_logs WHERE {{store}} = store_id AND notification_id IN (SELECT id FROM {{read:product_notifications}} WHERE product_id = ?)', [$id]);
             $this->query('DELETE FROM bot_product_notifications WHERE {{store}} = store_id AND product_id = ?', [$id]);
             $this->query('DELETE FROM bot_product_subscriptions WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id IN (SELECT id FROM {{read:tariffs}} WHERE product_id = ?)', [$id]);
             $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id IN (SELECT id FROM {{read:tariffs}} WHERE product_id = ?)', [$id]);
             $this->query('DELETE FROM bot_tariffs WHERE {{store}} = store_id AND product_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariff_folders WHERE {{store}} = store_id AND product_id = ?', [$id]);

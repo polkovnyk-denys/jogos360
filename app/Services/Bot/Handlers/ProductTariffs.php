@@ -23,6 +23,28 @@ trait ProductTariffs
         return $this->row('SELECT * FROM {{read:tariff_folders}} WHERE id = ?', [$id]);
     }
 
+    private function tariffResourceIds(int $tariffId): array
+    {
+        return array_map('intval', $this->query(
+            'SELECT course_id FROM {{read:tariff_resources}} WHERE tariff_id = ? ORDER BY course_id',
+            [$tariffId],
+        )->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    private function tariffEffectiveCourseIds(int $productId, int $tariffId): array
+    {
+        $specific = array_map('intval', $this->query(
+            'SELECT tr.course_id
+             FROM {{read:tariff_resources:tr}}
+             JOIN {{read:product_resources:pr}} ON pr.course_id = tr.course_id AND pr.product_id = ?
+             WHERE tr.tariff_id = ?
+             ORDER BY tr.course_id',
+            [$productId, $tariffId],
+        )->fetchAll(\PDO::FETCH_COLUMN));
+
+        return $specific !== [] ? $specific : $this->productResourceCourseIds($productId);
+    }
+
     private function formatMoneyAmount(string $currency, int $amount): string
     {
         if ($currency === 'FREE' || $amount <= 0) {
@@ -496,6 +518,12 @@ trait ProductTariffs
             ]);
         }
 
+        $allResourcesCount = count($this->productResourceCourseIds((int) $product['id']));
+        $selectedResourcesCount = count(array_intersect($this->tariffResourceIds($id), $this->productResourceCourseIds((int) $product['id'])));
+        $resourcesLabel = $selectedResourcesCount > 0
+            ? $this->adminUi($user, 'tariff_res_selected_of', ['selected' => $selectedResourcesCount, 'total' => $allResourcesCount])
+            : $this->adminUi($user, 'tariff_res_all_count', ['total' => $allResourcesCount]);
+
         $text = $this->productHeader($user, $product)
             ."\n\n".$this->adminUi($user, 'tariff_card_body', [
                 'title' => $tariff['title'],
@@ -503,6 +531,7 @@ trait ProductTariffs
                 'currency' => $tariff['currency'],
                 'price' => $priceLabel,
                 'term' => $termLabel,
+                'resources' => $resourcesLabel,
                 'folder' => $folder,
                 'status' => $statusLabel,
                 'trial' => $trialLine,
@@ -526,12 +555,14 @@ trait ProductTariffs
             ];
         }
         $buttons[] = [
+            $this->button($this->adminUi($user, 'btn_tariff_resources'), "tariff_res:{$id}.0"),
             $this->button($this->adminUi($user, 'btn_tariff_folder'), "tariff_folder:{$id}"),
-            $this->button($this->adminUi($user, 'btn_tariff_orders'), "tariff_orders:{$id}.0"),
         ];
+        $ordersRow = [$this->button($this->adminUi($user, 'btn_tariff_orders'), "tariff_orders:{$id}.0")];
         if ($this->checkout !== null && $tariff['currency'] === 'USD') {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_ext_catalog'), "tariff_ext:{$id}")];
+            $ordersRow[] = $this->button($this->adminUi($user, 'btn_tariff_ext_catalog'), "tariff_ext:{$id}");
         }
+        $buttons[] = $ordersRow;
         $buttons[] = [
             $this->button($this->adminUi($user, $tariff['enabled'] ? 'btn_disable' : 'btn_enable'), "tariff_toggle:{$id}"),
             $this->button($this->adminUi($user, 'btn_prod_delete'), "tariff_del:{$id}"),
@@ -730,10 +761,99 @@ trait ProductTariffs
         $productId = (int) $tariff['product_id'];
         $folderId = (int) ($tariff['folder_id'] ?? 0);
         $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariffs WHERE {{store}} = store_id AND id = ?', [$id]);
         });
         $this->showProductTariffs($user, $productId, $folderId, 0);
+    }
+
+    private function tariffResources(int $user, int $tariffId, int $page): void
+    {
+        $this->saveSession($user, null);
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        if (! $tariff || ! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $productId = (int) $product['id'];
+        $selected = array_flip($this->tariffResourceIds($tariffId));
+        $limit = BotConfig::PAGE + 1;
+        $resources = $this->query(
+            'SELECT c.* FROM {{read:courses:c}}
+             JOIN {{read:product_resources:r}} ON r.course_id = c.id
+             WHERE r.product_id = ?
+             ORDER BY c.id ASC LIMIT ? OFFSET ?',
+            [$productId, $limit, $page * BotConfig::PAGE],
+        )->fetchAll();
+
+        $buttons = [];
+        foreach (array_slice($resources, 0, BotConfig::PAGE) as $res) {
+            $prefix = isset($selected[(int) $res['id']]) ? '✅ ' : '';
+            $buttons[] = [$this->button($prefix.$res['title'], "tariff_res_toggle:{$tariffId}.{$res['id']}.{$page}")];
+        }
+        if ($resources === [] && $page === 0) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_resources'), "prod_resources:{$productId}.0")];
+        } elseif ($selected !== []) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_res_all'), "tariff_res_all:{$tariffId}")];
+        }
+
+        $header = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_resources_heading', ['title' => $tariff['title']]);
+        if ($resources === [] && $page === 0) {
+            $prompt = $this->adminUi($user, 'tariff_resources_empty');
+        } elseif ($selected === []) {
+            $prompt = $this->adminUi($user, 'tariff_resources_mode_all');
+        } else {
+            $prompt = $this->adminUi($user, 'tariff_resources_mode_custom', [
+                'selected' => count($selected),
+                'total' => count($this->productResourceCourseIds($productId)),
+            ]);
+        }
+        $text = $header."\n\n".$prompt;
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '📁']);
+
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, "tariff_res:{$tariffId}.", $page, count($resources) === $limit, [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$tariffId}")], true),
+            entities: $entities ?: null,
+        );
+    }
+
+    private function toggleTariffResource(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            return;
+        }
+        $tariffId = (int) $match[1];
+        $courseId = (int) $match[2];
+        $page = (int) $match[3];
+        $tariff = $this->getTariff($tariffId);
+        if (! $tariff || ! $this->row('SELECT 1 FROM {{read:product_resources}} WHERE product_id = ? AND course_id = ?', [$tariff['product_id'], $courseId])) {
+            return;
+        }
+        $exists = $this->row(
+            'SELECT 1 FROM {{read:tariff_resources}} WHERE tariff_id = ? AND course_id = ?',
+            [$tariffId, $courseId],
+        );
+        if ($exists) {
+            $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id = ? AND course_id = ?', [$tariffId, $courseId]);
+        } else {
+            $this->query('INSERT OR IGNORE INTO bot_tariff_resources (store_id, tariff_id, course_id) VALUES ({{store}}, ?, ?)', [$tariffId, $courseId]);
+        }
+        $this->tariffResources($user, $tariffId, $page);
+    }
+
+    private function resetTariffResources(int $user, int $tariffId): void
+    {
+        if (! $this->getTariff($tariffId)) {
+            return;
+        }
+        $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id = ?', [$tariffId]);
+        $this->tariffResources($user, $tariffId, 0);
     }
 
     private function tariffExternalCatalogMenu(int $user, int $id): void

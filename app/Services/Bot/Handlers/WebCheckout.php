@@ -124,6 +124,12 @@ trait WebCheckout
             throw CheckoutError::buyer('course_unavailable', 404);
         }
 
+        $description = (string) ($offer['description'] ?? '');
+        if (! empty($offer['resource_titles'])) {
+            $list = implode("\n", array_map(static fn (string $title): string => '• '.$title, $offer['resource_titles']));
+            $description = trim($description !== '' ? "{$description}\n\n{$list}" : $list);
+        }
+
         return $this->renderCheckoutOffer(
             $request,
             $locale,
@@ -132,7 +138,7 @@ trait WebCheckout
             [
                 'id' => $productId,
                 'title' => $offer['title'].' · '.$offer['tariff_title'],
-                'description' => (string) ($offer['description'] ?? ''),
+                'description' => $description,
                 'days' => (int) $offer['effective_days'],
             ],
             $providers,

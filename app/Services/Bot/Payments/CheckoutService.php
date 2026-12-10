@@ -287,15 +287,30 @@ final class CheckoutService
         }
         $effectiveAmount = $row['kind'] === 'trial' ? (int) $row['trial_amount'] : (int) $row['amount'];
         $effectiveDays = $row['kind'] === 'trial' ? (int) $row['trial_days'] : (int) $row['days'];
-        $firstCourse = $this->query(
-            'SELECT course_id FROM {{read:product_resources}} WHERE product_id = ? ORDER BY course_id LIMIT 1',
+        $tariffCourses = $this->query(
+            'SELECT c.id, c.title
+             FROM {{read:tariff_resources:tr}}
+             JOIN {{read:product_resources:pr}} ON pr.course_id = tr.course_id AND pr.product_id = ?
+             JOIN {{read:courses:c}} ON c.id = tr.course_id
+             WHERE tr.tariff_id = ?
+             ORDER BY c.id',
+            [$productId, $tariffId],
+        )->fetchAll();
+        $courses = $tariffCourses !== [] ? $tariffCourses : $this->query(
+            'SELECT c.id, c.title
+             FROM {{read:product_resources:pr}}
+             JOIN {{read:courses:c}} ON c.id = pr.course_id
+             WHERE pr.product_id = ?
+             ORDER BY c.id',
             [$productId],
-        )->fetchColumn();
+        )->fetchAll();
+        $firstCourse = $courses !== [] ? (int) $courses[0]['id'] : 0;
 
         return $row + [
             'effective_amount' => $effectiveAmount,
             'effective_days' => $effectiveDays,
-            'course_id' => $firstCourse === false ? 0 : (int) $firstCourse,
+            'course_id' => $firstCourse,
+            'resource_titles' => array_column($courses, 'title'),
         ];
     }
 

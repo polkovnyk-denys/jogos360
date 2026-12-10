@@ -2070,6 +2070,62 @@ final class BotTest extends TestCase
         $countAfter = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage')
             && $request['chat_id'] === 601 && str_contains($request['text'], 'заканчивается через 3 дня'))->count();
         $this->assertSame($countBefore, $countAfter);
+
+        // Add 2nd isolated resource to Product #1 & verify per-tariff resource selection and access gating
+        $push($this->telegramCallback(501, "p{$projectId}|prod_res_new:1", 51));
+        $push($this->message(501, 'Бонус-модуль', 52));
+        $push($this->message(501, 'Дополнительные материалы к курсу', 53));
+
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff:1", 54));
+        $tariffCardAll = $lastFor(501);
+        $this->assertStringContainsString('— Ресурсы: Все (2)', $tariffCardAll['text']);
+        $this->assertContains('📁 Ресурсы', array_column(array_merge(...$tariffCardAll['reply_markup']['inline_keyboard']), 'text'));
+
+        $push($this->telegramCallback(501, "p{$projectId}|tariff_res:1.0", 55));
+        $push($this->telegramCallback(501, "p{$projectId}|tariff_res_toggle:1.1.0", 56));
+        $tariffResScreen = $lastFor(501);
+        $this->assertStringContainsString('Выбрано ресурсов: 1 из 2', $tariffResScreen['text']);
+        $tariffResButtons = array_column(array_merge(...$tariffResScreen['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('✅ Курс по растяжке', $tariffResButtons);
+        $this->assertContains('Бонус-модуль', $tariffResButtons);
+        $this->assertContains('🌐 Все ресурсы продукта', $tariffResButtons);
+        $this->assertDatabaseHas('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1, 'course_id' => 1]);
+        $this->assertDatabaseMissing('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1, 'course_id' => 3]);
+
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff:1", 57));
+        $this->assertStringContainsString('— Ресурсы: 1 из 2', $lastFor(501)['text']);
+
+        // Buyer sees and gets ONLY selected resources for Tariff #1, while unrestricted Tariff #2 shows all 2
+        $pushProject($this->message(602, '/start '.$publicId, 10));
+        $pushProject($this->telegramCallback(602, 'set_language:ru', 11));
+        $pushProject($this->telegramCallback(602, 'tariff:1', 12));
+        $tariff1OfferText = $lastBuyer(602)['text'] ?? '';
+        $this->assertStringContainsString('• Курс по растяжке', $tariff1OfferText);
+        $this->assertStringNotContainsString('• Бонус-модуль', $tariff1OfferText);
+
+        $this->get("/api/bot/checkout?checkout=product&store={$projectId}&product=1&tariff=1")
+            ->assertOk()
+            ->assertSee('Курс по растяжке')
+            ->assertDontSee('Бонус-модуль');
+
+        $pushProject($this->telegramCallback(602, 'tariff:2', 13));
+        $tariff2OfferText = $lastBuyer(602)['text'] ?? '';
+        $this->assertStringContainsString('• Курс по растяжке', $tariff2OfferText);
+        $this->assertStringContainsString('• Бонус-модуль', $tariff2OfferText);
+
+        $pushProject($this->telegramCallback(602, 'test_buy_tariff:1', 14));
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 602, 'course_id' => 1]);
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => $projectId, 'user_id' => 602, 'course_id' => 3]);
+
+        // Resetting tariff resources restores unlocking all product resources
+        $push($this->telegramCallback(501, "p{$projectId}|tariff_res_all:1", 58));
+        $this->assertDatabaseMissing('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1]);
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff:1", 59));
+        $this->assertStringContainsString('— Ресурсы: Все (2)', $lastFor(501)['text']);
+        $this->get("/api/bot/checkout?checkout=product&store={$projectId}&product=1&tariff=1")
+            ->assertOk()
+            ->assertSee('Курс по растяжке')
+            ->assertSee('Бонус-модуль');
     }
 
     private function enableServiceNotifications(): void

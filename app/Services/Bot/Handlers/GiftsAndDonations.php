@@ -308,7 +308,7 @@ trait GiftsAndDonations
             || ! $this->giftsEnabled() || ! $this->paymentsEnabled()) {
             return;
         }
-        $courseIds = $this->productResourceCourseIds((int) $product['id']);
+        $courseIds = $this->tariffEffectiveCourseIds((int) $product['id'], $tariffId);
         $firstCourse = $courseIds[0] ?? 0;
         $payload = bin2hex(random_bytes(16));
         $this->transaction(function () use ($user, $product, $tariff, $firstCourse, $amount, $days, $payload): void {
@@ -336,7 +336,7 @@ trait GiftsAndDonations
             return;
         }
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-        $firstCourse = $this->productResourceCourseIds((int) $product['id'])[0] ?? 0;
+        $firstCourse = $this->tariffEffectiveCourseIds((int) $product['id'], $tariffId)[0] ?? 0;
         $token = $this->transaction(function () use ($user, $product, $tariff, $firstCourse, $days): string {
             $token = bin2hex(random_bytes(12));
             $now = time();

@@ -49,21 +49,11 @@ trait ProductStorefront
     {
         $id = (int) $product['id'];
         $locale = $preview ? $this->adminLocale($user) : $this->language($user);
-        $courses = $this->query(
-            'SELECT c.id, c.title FROM {{read:product_resources:r}} JOIN {{read:courses:c}} ON c.id = r.course_id WHERE r.product_id = ? ORDER BY c.id',
-            [$id],
-        )->fetchAll();
-
         $text = $product['title'];
         if (($product['description'] ?? '') !== '') {
             $text .= "\n\n".$product['description'];
         }
-        if ($courses !== []) {
-            $text .= "\n\n".$this->ui($user, 'product_resources_header');
-            foreach ($courses as $course) {
-                $text .= "\n• ".$course['title'];
-            }
-        }
+        $text .= $this->formatCourseListSection($user, $this->productResourceCourseIds($id));
         if ($promo !== null) {
             $text .= "\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
         }
@@ -188,6 +178,7 @@ trait ProductStorefront
                 : BotLocale::text($locale, 'free_badge');
             $text .= "\n".$this->ui($user, 'tariff_after_trial', ['period' => $mainPeriod, 'price' => $mainPrice]);
         }
+        $text .= $this->formatCourseListSection($user, $this->tariffEffectiveCourseIds((int) $product['id'], $tariffId));
 
         $suffix = $promo !== null ? ".{$promo['code']}" : '';
         $buttons = [];
@@ -278,7 +269,7 @@ trait ProductStorefront
             return;
         }
 
-        $firstCourse = $this->productResourceCourseIds((int) $product['id'])[0] ?? 0;
+        $firstCourse = $this->tariffEffectiveCourseIds((int) $product['id'], (int) $tariff['id'])[0] ?? 0;
         $payload = bin2hex(random_bytes(16));
         $this->query(
             'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, days, issued_at, promo_id, promo_code)
@@ -322,7 +313,9 @@ trait ProductStorefront
         string $eventKey = '',
     ): void {
         $productId = (int) $product['id'];
-        $courseIds = $this->productResourceCourseIds($productId);
+        $courseIds = $tariff !== null
+            ? $this->tariffEffectiveCourseIds($productId, (int) $tariff['id'])
+            : $this->productResourceCourseIds($productId);
         $latestExpiry = $this->row(
             'SELECT MAX(expires_at) AS expires_at FROM {{read:product_subscriptions}} WHERE user_id = ? AND product_id = ? AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?)',
             [$user, $productId, $startTimestamp],
@@ -348,5 +341,26 @@ trait ProductStorefront
                 $this->enqueue($event, "{$eventKey}:c{$courseId}", $user, $courseId, $startTimestamp);
             }
         }
+    }
+
+    private function formatCourseListSection(int $user, array $courseIds): string
+    {
+        if ($courseIds === []) {
+            return '';
+        }
+        $placeholders = implode(', ', array_fill(0, count($courseIds), '?'));
+        $courses = $this->query(
+            "SELECT id, title FROM {{read:courses}} WHERE id IN ({$placeholders}) ORDER BY id",
+            array_values($courseIds),
+        )->fetchAll();
+        if ($courses === []) {
+            return '';
+        }
+        $block = "\n\n".$this->ui($user, 'product_resources_header');
+        foreach ($courses as $course) {
+            $block .= "\n• ".$course['title'];
+        }
+
+        return $block;
     }
 }
