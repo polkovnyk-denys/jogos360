@@ -136,9 +136,9 @@ trait CustomerCourses
                 );
                 $this->enqueue('start', "start:{$user}", $user, 0, $now);
             });
-            $welcome = $this->setting('welcome_'.$this->language($user));
-            if ($welcome !== '' && $argument !== '') {
-                $this->send($user, $welcome, protected: true, boldHeading: false);
+            $customWelcome = $this->setting('welcome_'.$this->language($user));
+            if ($customWelcome !== '' && $argument !== '') {
+                $this->send($user, $this->appendBotAttribution($user, $customWelcome), protected: true, boldHeading: false);
             }
         }
         $this->syncSubscriberProfile($user);
@@ -171,6 +171,15 @@ trait CustomerCourses
             || $this->row('SELECT 1 FROM {{read:products}} WHERE published = 1 LIMIT 1') !== null;
     }
 
+    private function appendBotAttribution(int $user, string $text): string
+    {
+        if ($this->allowProjects) {
+            return $text;
+        }
+
+        return $text."\n\n".$this->ui($user, 'powered_by_bot', ['bot' => 'jogos360bot']);
+    }
+
     private function routeStartTarget(int $user, string $argument): void
     {
         if ($argument === '' && $this->allowProjects && ! $this->hasPublishedCourses() && $this->sellerOnboarding !== null) {
@@ -180,8 +189,9 @@ trait CustomerCourses
         }
         if ($argument === '') {
             $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["preview_product_{$user}"]);
-            $welcome = $this->setting('welcome_'.$this->language($user));
-            $this->sendLearnerKeyboard($user, $welcome !== '' ? $welcome : $this->ui($user, 'welcome_default'));
+            $customWelcome = $this->setting('welcome_'.$this->language($user));
+            $welcome = $this->appendBotAttribution($user, $customWelcome !== '' ? $customWelcome : $this->ui($user, 'welcome_default'));
+            $this->sendLearnerKeyboard($user, $welcome);
             $this->menu($user);
 
             return;

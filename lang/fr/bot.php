@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 Renouveler / Choisir une offre',
     'welcome_default' => '👋 Bienvenue ! Ravi de vous retrouver ici.',
     'project_home_intro' => "Menu principal\n\nChoisissez une rubrique ci-dessous.",
+    'powered_by_bot' => 'ℹ️ Bot créé avec le service — @:bot',
 ];

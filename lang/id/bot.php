@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 Perpanjang / Pilih paket',
     'welcome_default' => '👋 Selamat datang! Senang bertemu Anda di sini.',
     'project_home_intro' => "Menu utama\n\nPilih bagian di bawah ini.",
+    'powered_by_bot' => 'ℹ️ Bot dibuat menggunakan layanan — @:bot',
 ];

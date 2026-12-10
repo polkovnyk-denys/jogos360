@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 განახლება / ტარიფის არჩევა',
     'welcome_default' => '👋 მოგესალმებით! გვიხარია თქვენი ნახვა.',
     'project_home_intro' => "მთავარი მენიუ\n\nაირჩიეთ სასურველი განყოფილება ქვემოთ.",
+    'powered_by_bot' => 'ℹ️ Bot created with — @:bot',
 ];

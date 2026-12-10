@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 Yenile / Plan seç',
     'welcome_default' => '👋 Hoş geldiniz! Sizi burada görmekten mutluyuz.',
     'project_home_intro' => "Ana menü\n\nAşağıdan bir bölüm seçin.",
+    'powered_by_bot' => 'ℹ️ Bot şu hizmetle oluşturuldu — @:bot',
 ];

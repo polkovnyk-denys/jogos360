@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 បន្ត / ជ្រើសរើសគម្រោង',
     'welcome_default' => '👋 សូមស្វាគមន៍! រីករាយដែលបានជួបអ្នកនៅទីនេះ។',
     'project_home_intro' => "ម៉ឺនុយមេ\n\nសូមជ្រើសរើសផ្នែកខាងក្រោម។",
+    'powered_by_bot' => 'ℹ️ Bot created with — @:bot',
 ];

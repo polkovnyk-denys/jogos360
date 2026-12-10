@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 Odnów / Wybierz plan',
     'welcome_default' => '👋 Witamy! Miło Cię tu widzieć.',
     'project_home_intro' => "Menu główne\n\nWybierz sekcję poniżej.",
+    'powered_by_bot' => 'ℹ️ Bot utworzony za pomocą serwisu — @:bot',
 ];

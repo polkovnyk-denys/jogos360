@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 Renew / Choose plan',
     'welcome_default' => '👋 Welcome! Glad to see you here.',
     'project_home_intro' => "Main menu\n\nChoose a section below.",
+    'powered_by_bot' => 'ℹ️ Bot created with — @:bot',
 ];

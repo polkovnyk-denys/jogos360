@@ -212,4 +212,5 @@ return [
     'btn_renew_product' => '🔄 Ανανέωση / Επιλογή πλάνου',
     'welcome_default' => '👋 Καλώς ήρθατε! Χαιρόμαστε που είστε εδώ.',
     'project_home_intro' => "Κύριο μενού\n\nΕπιλέξτε μια ενότητα παρακάτω.",
+    'powered_by_bot' => 'ℹ️ Bot created with — @:bot',
 ];

@@ -2177,11 +2177,11 @@ final class BotTest extends TestCase
         $noBotButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'callback_data');
         $this->assertContains("p{$noBotProjectId}|connect_bot", $noBotButtons);
 
-        // Sending /start again in a connected project bot (after language was chosen) sends default welcome + neutral project menu, or custom welcome
+        // Sending /start again in a connected project bot (after language was chosen) sends default welcome + mandatory attribution, or custom welcome + attribution
         $pushProject($this->message(602, '/start', 20));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
             && $request['chat_id'] === 602
-            && $request['text'] === '👋 Добро пожаловать! Рады видеть вас в боте.'
+            && $request['text'] === "👋 Добро пожаловать! Рады видеть вас в боте.\n\nℹ️ Бот создан с помощью сервиса — @jogos360bot"
             && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Тарифные планы');
         $projectMenu = $lastBuyer(602);
         $this->assertStringContainsString('Главное меню', $projectMenu['text'] ?? '');
@@ -2192,7 +2192,7 @@ final class BotTest extends TestCase
         $pushProject($this->message(602, '/start', 21));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
             && $request['chat_id'] === 602
-            && $request['text'] === 'Добро пожаловать в Flex Power!');
+            && $request['text'] === "Добро пожаловать в Flex Power!\n\nℹ️ Бот создан с помощью сервиса — @jogos360bot");
     }
 
     private function enableServiceNotifications(): void
