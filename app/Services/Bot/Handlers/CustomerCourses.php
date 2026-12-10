@@ -381,10 +381,18 @@ trait CustomerCourses
         $offset = $page * BotConfig::PAGE;
         $limit = BotConfig::PAGE + 1;
         if ($mine) {
+            $now = time();
             $courses = $this->query(
-                'SELECT c.* FROM {{read:courses:c}} JOIN {{read:enrollments:e}} ON c.id = e.course_id WHERE e.user_id = ?
+                'SELECT c.*
+                 FROM {{read:courses:c}}
+                 JOIN {{read:enrollments:e}} ON e.course_id = c.id AND e.user_id = ?
+                 WHERE EXISTS (SELECT 1 FROM {{read:active_access:a}} WHERE a.user_id = e.user_id AND a.course_id = c.id)
+                   AND (
+                       NOT EXISTS (SELECT 1 FROM {{read:lessons:l}} WHERE l.course_id = c.id)
+                       OR EXISTS (SELECT 1 FROM {{read:lessons:l}} WHERE l.course_id = c.id AND (e.started_at + l.delay_days * ?) <= ?)
+                   )
                  ORDER BY c.id DESC LIMIT ? OFFSET ?',
-                [$user, $limit, $offset],
+                [$user, BotConfig::DAY, $now, $limit, $offset],
             )->fetchAll();
             $buttons = [];
             foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
@@ -564,28 +572,35 @@ trait CustomerCourses
             return;
         }
 
+        $now = time();
+        $startedAt = (int) $access['started_at'];
         $course = $this->getCourse($id);
         $limit = BotConfig::PAGE + 1;
         $lessons = $this->query(
             'SELECT l.*, p.lesson_id IS NOT NULL AS done
              FROM {{read:lessons:l}} LEFT JOIN {{read:progress:p}} ON p.lesson_id = l.id AND p.user_id = ?
-             WHERE l.course_id = ? ORDER BY l.delay_days, l.id LIMIT ? OFFSET ?',
-            [$user, $id, $limit, $page * BotConfig::PAGE],
+             WHERE l.course_id = ? AND (? + l.delay_days * ?) <= ?
+             ORDER BY l.delay_days, l.id LIMIT ? OFFSET ?',
+            [$user, $id, $startedAt, BotConfig::DAY, $now, $limit, $page * BotConfig::PAGE],
         )->fetchAll();
         $done = $this->row(
-            'SELECT COUNT(*) AS count FROM {{read:progress:p}} JOIN {{read:lessons:l}} ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?',
-            [$user, $id],
+            'SELECT COUNT(*) AS count
+             FROM {{read:progress:p}} JOIN {{read:lessons:l}} ON l.id = p.lesson_id
+             WHERE p.user_id = ? AND l.course_id = ? AND (? + l.delay_days * ?) <= ?',
+            [$user, $id, $startedAt, BotConfig::DAY, $now],
         )['count'];
-        $total = $this->row('SELECT COUNT(*) AS count FROM {{read:lessons}} WHERE course_id = ?', [$id])['count'];
+        $total = $this->row(
+            'SELECT COUNT(*) AS count FROM {{read:lessons}} WHERE course_id = ? AND (? + delay_days * ?) <= ?',
+            [$id, $startedAt, BotConfig::DAY, $now],
+        )['count'];
         $buttons = [];
         foreach (array_slice($lessons, 0, BotConfig::PAGE) as $lesson) {
             $icon = $lesson['done'] ? '✓ ' : '';
-            if (! $lesson['done'] && time() < $access['started_at'] + $lesson['delay_days'] * BotConfig::DAY) {
-                $icon = '🔒 ';
-            }
             $buttons[] = [$this->button($icon.$lesson['title'], "lesson:{$lesson['id']}")];
         }
-        $progress = $this->ui($user, 'progress', ['done' => $done, 'total' => $total]);
+        $progress = $total > 0
+            ? $this->ui($user, 'progress', ['done' => $done, 'total' => $total])
+            : $this->ui($user, 'no_unlocked_lessons');
         $this->send($user, "{$course['title']}\n\n{$progress}",
             $this->pages($user, $buttons, "learn:{$id}.", $page, count($lessons) === $limit,
                 [$this->button($this->ui($user, 'my_courses'), 'mine:0')]), protected: true);

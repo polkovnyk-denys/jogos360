@@ -2425,6 +2425,65 @@ final class BotTest extends TestCase
         $this->assertDatabaseMissing('bot_automation_rules', ['store_id' => $projectId, 'id' => 1]);
         $this->assertDatabaseMissing('bot_automation_jobs', ['store_id' => $projectId, 'rule_id' => 1]);
         $this->assertStringContainsString('Автоматические сценарии для событий всего бота.', $lastFor(510)['text'] ?? '');
+
+        // Reset home_intro so menu uses neutral text and shows "📁 Ресурсы" + drip-filtered unlocked items only
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_reset:home_intro.ru", $updateId++));
+        $pushProject($this->message(704, '/start', 94));
+        $pushProject($this->telegramCallback(704, 'set_language:ru', 95));
+        $buyerMenuButtons = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('📁 Ресурсы', $buyerMenuButtons);
+        $this->assertNotContains('🎓 Курсы', $buyerMenuButtons);
+
+        // Add Day 1..Day 29 lessons to Course #1 + a separate Resource #2 whose lesson unlocks on Day 1
+        DB::table('bot_lessons')->insert([
+            ['store_id' => $projectId, 'id' => 2, 'course_id' => 1, 'title' => 'День 1', 'delay_days' => 1, 'kind' => 'text', 'file_id' => null, 'body' => 'День 1 контент'],
+            ['store_id' => $projectId, 'id' => 3, 'course_id' => 1, 'title' => 'День 29', 'delay_days' => 29, 'kind' => 'text', 'file_id' => null, 'body' => 'День 29 контент'],
+        ]);
+        $push($this->telegramCallback(510, "p{$projectId}|prod_res_new:1", $updateId++));
+        $push($this->message(510, 'Бонус дня 1', $updateId++));
+        $push($this->message(510, 'Откроется на второй день', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|new_lesson:2", $updateId++));
+        $push($this->message(510, 'Бонус день 1', $updateId++));
+        $push($this->message(510, '1', $updateId++));
+        $push($this->message(510, 'Текст бонуса 1 дня', $updateId++));
+
+        // Buyer buys on Day 0 -> sees only Course #1 in 📁 Ресурсы (not future-only Resource #2), and only Day 0 inside learn:1.0
+        $pushProject($this->telegramCallback(704, 'test_buy_tariff:1', 96));
+        $pushProject($this->telegramCallback(704, 'mine:0', 97));
+        $day0Resources = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('Клубный продукт', $day0Resources);
+        $this->assertNotContains('Бонус дня 1', $day0Resources);
+
+        $pushProject($this->telegramCallback(704, 'learn:1.0', 98));
+        $day0LessonsMsg = $lastBuyer(704);
+        $day0LessonButtons = array_column(array_merge(...$day0LessonsMsg['reply_markup']['inline_keyboard']), 'text');
+        $this->assertStringContainsString('Открыто материалов — 1', $day0LessonsMsg['text'] ?? '');
+        $this->assertContains('Урок клуба', $day0LessonButtons);
+        $this->assertNotContains('🔒 День 1', $day0LessonButtons);
+        $this->assertNotContains('День 1', $day0LessonButtons);
+        $this->assertNotContains('День 29', $day0LessonButtons);
+
+        // Once 1 day passes, Day 1 unlocks in both 📁 Ресурсы and learn:1.0 while Day 29 stays hidden
+        DB::table('bot_enrollments')->where('store_id', $projectId)->where('user_id', 704)->update([
+            'started_at' => time() - BotConfig::DAY - 60,
+        ]);
+        $pushProject($this->telegramCallback(704, 'mine:0', 99));
+        $day1Resources = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('Бонус дня 1', $day1Resources);
+
+        $pushProject($this->telegramCallback(704, 'learn:1.0', 100));
+        $day1Lessons = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('День 1', $day1Lessons);
+        $this->assertNotContains('День 29', $day1Lessons);
+
+        // Expired access grants disappear from 📁 Ресурсы
+        DB::table('bot_access_grants')->where('store_id', $projectId)->where('user_id', 704)->update([
+            'expires_at' => time() - 10,
+        ]);
+        $pushProject($this->telegramCallback(704, 'mine:0', 101));
+        $expiredResources = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertNotContains('Клубный продукт', $expiredResources);
+        $this->assertNotContains('Бонус дня 1', $expiredResources);
     }
 
     private function enableServiceNotifications(): void
