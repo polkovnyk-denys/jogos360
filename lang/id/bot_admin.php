@@ -286,7 +286,7 @@ return [
     'msgs_menu_text' => "✉️ Pesan bot\n\nKustomisasi tab dan dokumen legal untuk pelanggan.\nBahasa diedit: :name (:code).",
     'msg_status_custom' => 'Kustom',
     'msg_status_default' => 'Bawaan',
-    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
+    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Tautan: :url",
     'btn_msg_edit' => '✏️ Ubah pesan',
     'btn_msg_reset' => '♻️ Atur ulang',
@@ -620,4 +620,5 @@ return [
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
     'prod_preview_in_bot' => 'Untuk pratinjau, buka @:username',
     'btn_go_to_bot' => 'Buka @:username',
+    'manage_in_controller_bot' => 'Pengelolaan proyek dan produk tersedia di bot pengelola @:bot.',
 ];

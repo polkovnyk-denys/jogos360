@@ -12,7 +12,7 @@ trait CourseAdministration
 {
     private function adminAction(int $user, string $action, int $id, string $argument): void
     {
-        if (! in_array($user, $this->admins, true)) {
+        if (! $this->canManageInChat($user)) {
             return;
         }
 
@@ -396,7 +396,7 @@ trait CourseAdministration
     private function beginSetting(int $user, string $name): void
     {
         $labels = $this->botSettingLabels($user);
-        if (! in_array($user, $this->admins, true) || ! isset($labels[$name])) {
+        if (! $this->canManageInChat($user) || ! isset($labels[$name])) {
             return;
         }
         $prompt = match ($name) {

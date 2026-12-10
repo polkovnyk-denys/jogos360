@@ -94,6 +94,11 @@ final class CourseBot
         }
     }
 
+    private function canManageInChat(int $user): bool
+    {
+        return in_array($user, $this->admins, true) && ($this->control !== null || $this->projectMeta === null);
+    }
+
     private function sendBotRequired(int $user, string $backAction): void
     {
         $this->saveSession($user, null);
@@ -264,7 +269,7 @@ final class CourseBot
         }
 
         $text = trim($message['text'] ?? '');
-        $admin = in_array($user, $this->admins, true);
+        $admin = $this->canManageInChat($user);
         if (preg_match('~^/([a-z_]+)(?:@[a-z0-9_]+)?(?:\s+(.*))?$~isD', $text, $command)) {
             $argument = trim($command[2] ?? '');
             if ($direct && in_array(strtolower($command[1]), [
@@ -329,6 +334,10 @@ final class CourseBot
                     if ($admin) {
                         $this->saveSession($user, null);
                         $this->adminList($user);
+                    } elseif (in_array($user, $this->admins, true) && $this->projectMeta !== null) {
+                        $this->send($user, $this->adminUi($user, 'manage_in_controller_bot', ['bot' => 'jogos360bot']), [
+                            [['text' => $this->adminUi($user, 'btn_go_to_bot', ['username' => 'jogos360bot']), 'url' => 'https://t.me/jogos360bot']],
+                        ]);
                     } else {
                         $this->send($user, $this->ui($user, 'creators_only'));
                     }
@@ -369,7 +378,7 @@ final class CourseBot
                         try {
                             $content[1] = ($this->transfer)($user, $content[0], $content[1], $fileName);
                         } catch (TelegramError $exception) {
-                            $this->send($user, 'Не удалось перенести файл. Откройте бота проекта и нажмите «Старт». Файлы больше 20 МБ отправляйте в /admin самого бота проекта.');
+                            $this->send($user, 'Не удалось перенести файл. Откройте бота проекта, нажмите «Старт» и повторите отправку (до 20 МБ).');
 
                             return;
                         }

@@ -292,7 +292,7 @@ return [
     'msgs_menu_text' => "✉️ Bot mesajları\n\nBuradan bot mesajlarını yönetebilirsiniz.\n\nℹ️ Bot mesajları, müşterilerle eksiksiz çalışma için bottaki sekmeleri ve bölümleri özelleştirmenizi sağlar.\nDüzenleme dili: :name (:code).",
     'msg_status_custom' => 'Özel',
     'msg_status_default' => 'Varsayılan',
-    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
+    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Bağlantı: :url",
     'btn_msg_edit' => '✏️ Mesajı düzenle',
     'btn_msg_reset' => '♻️ Sıfırla',
@@ -629,4 +629,5 @@ return [
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
     'prod_preview_in_bot' => 'Önizleme için @:username botuna geçin',
     'btn_go_to_bot' => '@:username botuna git',
+    'manage_in_controller_bot' => 'Proje ve ürün yönetimi yönetim botu @:bot üzerinden yapılır.',
 ];

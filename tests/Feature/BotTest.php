@@ -2225,6 +2225,181 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(501, "p{$projectId}|cb_msg_preview:home_intro.ru", 77));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/bot123:example_key/sendPhoto')
             && str_contains($request->body(), 'Здравствуй мой друг!'));
+
+        // Connected seller bot shows only buyer storefront + notifications, NOT creator admin cabinet
+        $pushProject($this->message(501, '/start', 22));
+        $ownerProjectHome = $lastBuyer(501);
+        $this->assertSame('project_cover_photo_id', $ownerProjectHome['photo'] ?? null);
+        $this->assertSame('Здравствуй мой друг!', $ownerProjectHome['caption'] ?? null);
+        $ownerHomeCallbacks = array_column(array_merge(...$ownerProjectHome['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertNotContains('admin:0', $ownerHomeCallbacks);
+
+        $pushProject($this->message(501, '/admin', 23));
+        $adminRedirect = $lastBuyer(501);
+        $this->assertStringContainsString('управляющем боте @jogos360bot', $adminRedirect['text'] ?? '');
+        $this->assertSame('https://t.me/jogos360bot', $adminRedirect['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+
+        $pushProject($this->telegramCallback(501, 'admin:0', 24));
+        $pushProject($this->message(602, '/admin', 25));
+        $this->assertStringContainsString('Кабинет доступен авторам', $lastBuyer(602)['text'] ?? '');
+    }
+
+    public function test_project_bot_message_slots_show_defaults_edit_and_deliver_to_buyers(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        $memberStatus = 'left';
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot993:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 993, 'username' => 'msg_proj_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*/getChat' => Http::response([
+                'ok' => true, 'result' => ['id' => -100777, 'type' => 'channel', 'title' => 'Club Channel', 'username' => 'club_channel'],
+            ]),
+            'api.telegram.org/*/getChatMember' => function ($request) use (&$memberStatus) {
+                $userId = $request['user_id'] ?? 0;
+
+                return Http::response([
+                    'ok' => true,
+                    'result' => ['status' => $userId === 993 ? 'administrator' : $memberStatus],
+                ]);
+            },
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        // Setup project, connected bot, product, Stars tariff & test mode
+        $push($this->message(17, '/add_author 510', 1));
+        $push($this->message(510, '/start', 2));
+        $push($this->telegramCallback(510, 'set_language:ru', 3));
+        $push($this->telegramCallback(510, 'connect_project', 4));
+        $push($this->message(510, 'Клуб авторов', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Клуб авторов')->value('id');
+        $push($this->telegramCallback(510, "p{$projectId}|connect_bot", 6));
+        $push($this->message(510, '993:msg_proj_bot_secret_token_here', 7));
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $this->assertNotNull($project->secret);
+
+        $push($this->telegramCallback(510, "p{$projectId}|new_product", 8));
+        $push($this->message(510, 'Клубный продукт', 9));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_res_quick:1", 10));
+        $push($this->message(510, 'Урок клуба', 11));
+        $push($this->message(510, '0', 12));
+        $push($this->message(510, 'Материалы клуба', 13));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_new:1.0", 14));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_kind:1.0.regular", 15));
+        $push($this->message(510, 'Подписка на клуб', 16));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_cur:XTR", 17));
+        $push($this->message(510, '75', 18));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_days:30", 19));
+        $push($this->telegramCallback(510, "p{$projectId}|ext_toggle:test.on", 20));
+
+        // Verify all 13 slots show default text directly on card & can be edited right away
+        $customSlots = [
+            'home_intro' => ['Главное меню', 'Привет от нашего проекта!'],
+            'course_catalog' => ['Выбор продукта', 'Выбирайте подходящий продукт:'],
+            'stars_offer' => ['Разовая оплата', 'Оплата :amount звёзд на срок :term.'],
+            'order_email' => ['электронную почту', 'Укажите e-mail для чека:'],
+            'payment_received' => ['Оплата получена', 'Доступ успешно активирован!'],
+            'support_intro' => ['Поддержка', 'Напишите в нашу службу заботы:'],
+            'referral_intro' => ['Реферальная программа', 'Пригласите друга и получите 20%.'],
+            'subscription_required' => ['подпишитесь на каналы', 'Подпишитесь на канал проекта, чтобы продолжить.'],
+            'sales_unavailable' => ['Продажи временно закрыты', 'Набор на этот продукт временно закрыт.'],
+            'user_agreement' => ['Пользовательское соглашение', 'Текст соглашения проекта'],
+            'privacy_policy' => ['Политика конфиденциальности', 'Текст политики конфиденциальности проекта'],
+            'public_offer' => ['Публичная оферта', 'Текст публичной оферты проекта'],
+            'subscription_offer' => ['Публичная оферта о подписке', 'Текст оферты о подписке проекта'],
+        ];
+        $updateId = 30;
+        foreach ($customSlots as $slot => [$expectedDefault, $customBody]) {
+            $push($this->telegramCallback(510, "p{$projectId}|cb_msg_slot:{$slot}.ru", $updateId++));
+            $cardText = $lastFor(510)['text'] ?? '';
+            $this->assertStringContainsString('Текст:', $cardText);
+            $this->assertStringContainsString($expectedDefault, $cardText);
+
+            $push($this->message(510, $customBody, $updateId++));
+            $updatedText = $lastFor(510)['text'] ?? '';
+            $this->assertStringContainsString('— Сообщение: Задано', $updatedText);
+            $this->assertStringContainsString($customBody, $updatedText);
+        }
+
+        // Required channel uses custom subscription_required; closed product uses custom sales_unavailable
+        $push($this->telegramCallback(510, "p{$projectId}|cb_sub_add", $updateId++));
+        $push($this->message(510, '@club_channel', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|cb_sub_toggle:on", $updateId++));
+
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $lastBuyer = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        $pushProject($this->message(701, '/start', 1));
+        $pushProject($this->telegramCallback(701, 'set_language:ru', 2));
+        $this->assertStringContainsString('Подпишитесь на канал проекта, чтобы продолжить.', $lastBuyer(701)['text'] ?? '');
+
+        $memberStatus = 'member';
+        $pushProject($this->telegramCallback(701, 'check_sub', 3));
+        $this->assertSame('Привет от нашего проекта!', $lastBuyer(701)['text'] ?? '');
+
+        $pushProject($this->telegramCallback(701, 'catalog:0', 4));
+        $this->assertSame('Выбирайте подходящий продукт:', $lastBuyer(701)['text'] ?? '');
+
+        $pushProject($this->telegramCallback(701, 'support', 5));
+        $this->assertSame('Напишите в нашу службу заботы:', $lastBuyer(701)['text'] ?? '');
+
+        // Closed product delivers custom sales_unavailable slot
+        $pushProject($this->telegramCallback(701, 'product:1', 6));
+        $this->assertSame('Набор на этот продукт временно закрыт.', $lastBuyer(701)['text'] ?? '');
+
+        // Open product -> test Stars offer, all 4 legal documents, order_email, and payment_received
+        $push($this->telegramCallback(510, "p{$projectId}|prod_toggle:1", $updateId++));
+        $this->enableServiceNotifications();
+        $pushProject($this->telegramCallback(701, 'buy_tariff:1', 7));
+        $starsOfferMsg = $lastBuyer(701);
+        $this->assertSame('Оплата 75 звёзд на срок 30 дн..', $starsOfferMsg['text'] ?? '');
+        $legalCallbacks = array_column(array_merge(...$starsOfferMsg['reply_markup']['inline_keyboard']), 'callback_data');
+        foreach (['doc:user_agreement', 'doc:privacy_policy', 'doc:public_offer', 'doc:subscription_offer'] as $cb) {
+            $this->assertContains($cb, $legalCallbacks);
+            $pushProject($this->telegramCallback(701, $cb, $updateId++));
+        }
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 701 && $r['text'] === 'Текст соглашения проекта');
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 701 && $r['text'] === 'Текст политики конфиденциальности проекта');
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 701 && $r['text'] === 'Текст публичной оферты проекта');
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 701 && $r['text'] === 'Текст оферты о подписке проекта');
+
+        $pushProject($this->telegramCallback(701, 'tariff_terms:1', 8));
+        $this->assertSame('Укажите e-mail для чека:', $lastBuyer(701)['text'] ?? '');
+
+        $pushProject($this->telegramCallback(701, 'test_buy_tariff:1', 9));
+        $this->assertSame('Доступ успешно активирован!', $lastBuyer(701)['text'] ?? '');
+
+        // Preview referral_intro & verify web-checkout manual claim also uses custom payment_received slot
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_preview:referral_intro.ru", $updateId++));
+        $this->assertSame('Пригласите друга и получите 20%.', $lastFor(510)['text'] ?? '');
+
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_new:1.0", $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_kind:1.0.regular", $updateId++));
+        $push($this->message(510, 'Обычный веб-тариф', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_cur:RUB", $updateId++));
+        $push($this->message(510, '500', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_days:30", $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|ext_connect:manual", $updateId++));
+        $push($this->message(510, 'Реквизиты перевода', $updateId++));
+        $checkout = new CheckoutService(StoreDatabase::store($projectId), ...BotConfig::checkout((string) $projectId));
+        $order = $checkout->createTariffOrder(1, 2, 'manual', 50000, ['email' => 'club@example.com'], 'ru');
+        parse_str((string) parse_url($order['statusUrl'], PHP_URL_QUERY), $q);
+        $this->post('/api/bot/checkout?checkout=status&store='.$projectId.'&code='.$q['code'], ['transfer_reference' => 'ORDER-987654'])->assertStatus(303);
+        $push($this->telegramCallback(510, "p{$projectId}|ext_manual_paid:1", $updateId++));
+        $this->get('/api/bot/checkout?checkout=status&store='.$projectId.'&code='.$q['code'])->assertOk();
+        $pushProject($this->message(702, '/start claim_'.$q['code'], 90));
+        $pushProject($this->telegramCallback(702, 'set_language:ru', 91));
+        $this->assertSame('Доступ успешно активирован!', $lastBuyer(702)['text'] ?? '');
     }
 
     private function enableServiceNotifications(): void

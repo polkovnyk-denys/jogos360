@@ -286,7 +286,7 @@ return [
     'msgs_menu_text' => "✉️ Wiadomości od bota\n\nPersonalizuj sekcje i dokumenty bota.\nEdytowany język: :name (:code).",
     'msg_status_custom' => 'Własne',
     'msg_status_default' => 'Domyślne',
-    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
+    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Link: :url",
     'btn_msg_edit' => '✏️ Edytuj wiadomość',
     'btn_msg_reset' => '♻️ Resetuj',
@@ -620,4 +620,5 @@ return [
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
     'prod_preview_in_bot' => 'Aby zobaczyć podgląd, otwórz @:username',
     'btn_go_to_bot' => 'Przejdź do @:username',
+    'manage_in_controller_bot' => 'Zarządzanie projektem i produktami odbywa się w bocie głównym @:bot.',
 ];

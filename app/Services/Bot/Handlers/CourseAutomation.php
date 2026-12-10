@@ -52,7 +52,7 @@ trait CourseAutomation
 
     private function ruleSession(int $user, string $step): ?array
     {
-        if (! in_array($user, $this->admins, true)) {
+        if (! $this->canManageInChat($user)) {
             return null;
         }
         $row = $this->row('SELECT data FROM {{read:admin_sessions}} WHERE user_id = ?', [$user]);
@@ -200,7 +200,7 @@ trait CourseAutomation
 
     private function beginBroadcast(int $user, string $scope): void
     {
-        if (! in_array($user, $this->admins, true) || ! in_array($scope, ['all', 'lang', 'tag', 'course'], true)) {
+        if (! $this->canManageInChat($user) || ! in_array($scope, ['all', 'lang', 'tag', 'course'], true)) {
             return;
         }
         $step = $scope === 'all' ? 'text' : 'filter';

@@ -292,7 +292,7 @@ return [
     'msgs_menu_text' => "✉️ Μηνύματα bot\n\nΕδώ μπορείτε να διαχειριστείτε τα μηνύματα του bot.\n\nℹ️ Τα μηνύματα bot σάς επιτρέπουν να προσαρμόζετε καρτέλες και ενότητες στο bot για ολοκληρωμένη εμπειρία πελατών.\nΓλώσσα επεξεργασίας: :name (:code).",
     'msg_status_custom' => 'Προσαρμοσμένο',
     'msg_status_default' => 'Προεπιλεγμένο',
-    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
+    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Σύνδεσμος: :url",
     'btn_msg_edit' => '✏️ Επεξεργασία μηνύματος',
     'btn_msg_reset' => '♻️ Επαναφορά',
@@ -629,4 +629,5 @@ return [
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
     'prod_preview_in_bot' => 'To preview, open @:username',
     'btn_go_to_bot' => 'Open @:username',
+    'manage_in_controller_bot' => 'Project and product management is available in the controller bot @:bot.',
 ];

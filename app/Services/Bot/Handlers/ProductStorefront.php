@@ -166,7 +166,7 @@ trait ProductStorefront
         $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
         $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
         if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
-            $this->send($user, $this->ui($user, 'product_closed'), [
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
             ]);
 
@@ -243,7 +243,7 @@ trait ProductStorefront
         $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
         $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
         if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
-            $this->send($user, $this->ui($user, 'product_closed'), [
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
             ]);
 

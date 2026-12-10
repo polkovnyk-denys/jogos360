@@ -610,7 +610,7 @@ trait CheckoutAdministration
             return;
         }
         if ($result['product'] !== null) {
-            $this->send($user, $this->ui($user, 'payment_received'), [
+            $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), [
                 [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
                 [$this->button($this->ui($user, 'home'), 'menu')],
             ]);

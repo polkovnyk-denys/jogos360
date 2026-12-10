@@ -77,8 +77,7 @@ trait BotMessages
             'home_intro' => $this->allowProjects
                 ? BotLocale::text($locale, 'home_intro')
                 : BotLocale::text($locale, 'project_home_intro'),
-            'referral_intro' => 'Стандартное сообщение реферальной программы.',
-            'user_agreement', 'privacy_policy', 'public_offer', 'subscription_offer' => BotLocale::text($locale, 'terms_intro'),
+            'user_agreement', 'privacy_policy', 'public_offer', 'subscription_offer' => BotLocale::text($locale, 'legal_'.$slot),
             default => BotLocale::text($locale, $slot),
         };
     }
@@ -244,12 +243,14 @@ trait BotMessages
         $hasText = ($row['body'] ?? '') !== '';
         $hasUrl = ($row['url'] ?? '') !== '';
         $msgStatus = $this->adminUi($user, $hasText ? 'msg_status_custom' : 'msg_status_default');
+        $currentText = ($row['body'] ?? '') !== '' ? (string) $row['body'] : $this->defaultSlotText($locale, $slot);
         $text = $this->adminUi($user, 'msg_card', [
             'slot' => $this->adminUi($user, 'slot_'.$slot),
             'name' => BotLocale::NAMES[$locale],
             'code' => $locale,
             'media' => $media,
             'status' => $msgStatus,
+            'body' => mb_strimwidth($currentText, 0, 1200, '…'),
         ]);
         if ($hasUrl) {
             $text .= $this->adminUi($user, 'msg_card_link', ['url' => $row['url']]);

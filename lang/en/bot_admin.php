@@ -286,7 +286,7 @@ return [
     'msgs_menu_text' => "✉️ Bot messages\n\nHere you can customize messages sent by the bot.\n\nℹ️ Customizing tabs and legal documents lets you tailor the experience for your clients.\nEditing language: :name (:code).",
     'msg_status_custom' => 'Custom',
     'msg_status_default' => 'Default',
-    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
+    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Link: :url",
     'btn_msg_edit' => '✏️ Edit message',
     'btn_msg_reset' => '♻️ Reset',
@@ -620,4 +620,5 @@ return [
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
     'prod_preview_in_bot' => 'To preview, open @:username',
     'btn_go_to_bot' => 'Open @:username',
+    'manage_in_controller_bot' => 'Project and product management is available in the controller bot @:bot.',
 ];

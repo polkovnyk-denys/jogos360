@@ -292,7 +292,7 @@ return [
     'msgs_menu_text' => "✉️ Messages du bot\n\nGérez ici les messages du bot.\n\nℹ️ Les messages du bot permettent de personnaliser les onglets et sections pour offrir une expérience client complète.\nLangue d'édition : :name (:code).",
     'msg_status_custom' => 'Personnalisé',
     'msg_status_default' => 'Par défaut',
-    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
+    'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Lien : :url",
     'btn_msg_edit' => '✏️ Modifier le message',
     'btn_msg_reset' => '♻️ Réinitialiser',
@@ -629,4 +629,5 @@ return [
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
     'prod_preview_in_bot' => 'Pour prévisualiser, ouvrez @:username',
     'btn_go_to_bot' => 'Ouvrir @:username',
+    'manage_in_controller_bot' => 'La gestion du projet et des produits s’effectue dans le bot principal @:bot.',
 ];

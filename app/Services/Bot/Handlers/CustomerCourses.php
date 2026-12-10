@@ -339,7 +339,7 @@ trait CustomerCourses
                 $buttons[] = $this->button($this->ui($user, 'support_inbox'), 'support_inbox:0');
             }
         } else {
-            if (in_array($user, $this->admins, true)) {
+            if ($this->canManageInChat($user)) {
                 $this->saveSession($user, null);
                 $buttons[] = $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0');
             }
