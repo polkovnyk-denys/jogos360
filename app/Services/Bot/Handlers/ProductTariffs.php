@@ -799,7 +799,7 @@ trait ProductTariffs
         }
         if ($resources === [] && $page === 0) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_resources'), "prod_resources:{$productId}.0")];
-        } elseif ($totalCount > 1) {
+        } elseif ($totalCount > 1 && count($selected) < $totalCount) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_res_all'), "tariff_res_all:{$tariffId}")];
         }
 

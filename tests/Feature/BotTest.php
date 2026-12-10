@@ -2122,6 +2122,7 @@ final class BotTest extends TestCase
         $allCheckedButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'text');
         $this->assertContains('✅ Курс по растяжке', $allCheckedButtons);
         $this->assertContains('✅ Бонус-модуль', $allCheckedButtons);
+        $this->assertNotContains('🌐 Все ресурсы продукта', $allCheckedButtons);
         $this->assertStringContainsString('Выбрано ресурсов: 2 из 2', $lastFor(501)['text']);
         $this->assertDatabaseHas('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1, 'course_id' => 1]);
         $this->assertDatabaseHas('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1, 'course_id' => 3]);
