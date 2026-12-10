@@ -406,6 +406,24 @@ trait ProductAdministration
         if (! $product) {
             return;
         }
+        if ($this->project !== null) {
+            $username = ltrim($this->botUsername(), '@');
+            if (! $this->hasBot() || $username === '') {
+                $this->sendBotRequired($user, "admin_product:{$id}");
+
+                return;
+            }
+            $text = $this->productHeader($user, $product)
+                ."\n\n".$this->adminUi($user, 'prod_preview_in_bot', ['username' => $username]);
+            $entities = $this->boldEntitiesForLines($text, ['🗂', '📚']);
+            $url = 'https://t.me/'.$username.'?start=preview_'.$product['public_id'];
+            $this->send($user, $text, [
+                [['text' => $this->adminUi($user, 'btn_go_to_bot', ['username' => $username]), 'url' => $url]],
+                [$this->button($this->adminUi($user, 'btn_back'), "admin_product:{$id}")],
+            ], entities: $entities ?: null);
+
+            return;
+        }
         $this->sendProductOffer($user, $product, folderId: 0, preview: true);
     }
 

@@ -179,6 +179,12 @@ trait CustomerCourses
             return;
         }
         $this->sendLearnerKeyboard($user);
+        if (preg_match('/^preview_(prt_[A-Za-z0-9]{12,24})$/D', $argument, $previewProduct)) {
+            $this->openProductByPublicId($user, $previewProduct[1], preview: true);
+
+            return;
+        }
+        $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["preview_product_{$user}"]);
         if (preg_match('/^prt_[A-Za-z0-9]{12,24}$/D', $argument)) {
             $this->openProductByPublicId($user, $argument);
 

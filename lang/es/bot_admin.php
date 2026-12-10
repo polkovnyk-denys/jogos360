@@ -618,4 +618,6 @@ return [
     'tariff_resources_empty' => 'This product has no resources yet. Add resources in the product\'s "📁 Resources" section.',
     'tariff_resources_mode_all' => 'All product resources are currently unlocked. Select specific resources below to restrict this tariff:',
     'tariff_resources_mode_custom' => 'Selected resources: :selected of :total. Checked ✅ resources will be unlocked for buyers on this tariff:',
+    'prod_preview_in_bot' => 'Para ver la vista previa, abre @:username',
+    'btn_go_to_bot' => 'Ir a @:username',
 ];

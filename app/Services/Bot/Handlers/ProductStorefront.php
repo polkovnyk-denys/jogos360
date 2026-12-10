@@ -10,10 +10,23 @@ use App\Services\Bot\Payments\CheckoutService;
 
 trait ProductStorefront
 {
-    private function openProductByPublicId(int $user, string $publicId): void
+    private function isPreviewingProduct(int $user, int $productId): bool
+    {
+        if (! in_array($user, $this->admins, true)) {
+            return false;
+        }
+        $decoded = json_decode($this->setting("preview_product_{$user}"), true);
+
+        return is_array($decoded)
+            && (int) ($decoded['product_id'] ?? 0) === $productId
+            && (int) ($decoded['expires_at'] ?? 0) >= time();
+    }
+
+    private function openProductByPublicId(int $user, string $publicId, bool $preview = false): void
     {
         $product = $this->getProductByPublicId($publicId);
-        if (! $product || ! $product['published']) {
+        $allowDraft = $preview && in_array($user, $this->admins, true);
+        if (! $product || (! $allowDraft && ! $product['published'])) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
                 [$this->button($this->ui($user, 'home'), 'menu')],
@@ -21,13 +34,22 @@ trait ProductStorefront
 
             return;
         }
-        $this->product($user, (int) $product['id']);
+        if ($allowDraft) {
+            $this->setSetting("preview_product_{$user}", json_encode([
+                'product_id' => (int) $product['id'],
+                'expires_at' => time() + 3600,
+            ], JSON_THROW_ON_ERROR));
+        } else {
+            $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["preview_product_{$user}"]);
+        }
+        $this->product($user, (int) $product['id'], allowDraft: $allowDraft);
     }
 
-    private function product(int $user, int $id, int $folderId = 0, bool $preview = false, ?array $promo = null): void
+    private function product(int $user, int $id, int $folderId = 0, bool $preview = false, ?array $promo = null, bool $allowDraft = false): void
     {
         $product = $this->getProduct($id);
-        if (! $product || (! $preview && ! $product['published'])) {
+        $allowUnpublished = $preview || $allowDraft || $this->isPreviewingProduct($user, $id);
+        if (! $product || (! $allowUnpublished && ! $product['published'])) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
                 [$this->button($this->ui($user, 'home'), 'menu')],
@@ -142,7 +164,8 @@ trait ProductStorefront
         [$tariffId, $promoCode] = $this->parseTariffArgument($argument);
         $tariff = $this->getTariff($tariffId);
         $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        if (! $product || ! $product['published'] || ! $tariff['enabled']) {
+        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
+        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
             $this->send($user, $this->ui($user, 'product_closed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
             ]);
@@ -218,7 +241,8 @@ trait ProductStorefront
         [$tariffId, $promoCode] = $this->parseTariffArgument($argument);
         $tariff = $this->getTariff($tariffId);
         $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        if (! $product || ! $product['published'] || ! $tariff['enabled']) {
+        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
+        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
             $this->send($user, $this->ui($user, 'product_closed'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
             ]);

@@ -2143,6 +2143,39 @@ final class BotTest extends TestCase
         $singleResButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'text');
         $this->assertContains('Интенсив по осанке', $singleResButtons);
         $this->assertNotContains('🌐 Все ресурсы продукта', $singleResButtons);
+
+        // Project product preview shows link to connected seller bot & works even while closed for owner/admin
+        $push($this->telegramCallback(501, "p{$projectId}|prod_toggle:1", 66));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_preview:1", 67));
+        $previewMsg = $lastFor(501);
+        $this->assertStringContainsString('🗂 Проект: Flex Power', $previewMsg['text']);
+        $this->assertStringContainsString('📚 Продукт: Онлайн-курс по растяжке для начинающих', $previewMsg['text']);
+        $this->assertStringContainsString('Для предпросмотра перейдите в @flexpower_bot', $previewMsg['text']);
+        $this->assertSame('Перейти в @flexpower_bot', $previewMsg['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame("https://t.me/flexpower_bot?start=preview_{$publicId}", $previewMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+        $this->assertSame("p{$projectId}|admin_product:1", $previewMsg['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+
+        $pushProject($this->message(501, '/start preview_'.$publicId, 15));
+        $pushProject($this->telegramCallback(501, 'set_language:ru', 16));
+        $adminPreviewOffer = $lastBuyer(501);
+        $this->assertSame('project_cover_photo_id', $adminPreviewOffer['photo'] ?? null);
+        $this->assertStringContainsString('Онлайн-курс по растяжке для начинающих', $adminPreviewOffer['caption'] ?? '');
+        $pushProject($this->telegramCallback(501, 'tariff:1', 17));
+        $this->assertStringContainsString('Доступ к курсу по растяжке', $lastBuyer(501)['text'] ?? '');
+
+        $pushProject($this->message(603, '/start preview_'.$publicId, 18));
+        $pushProject($this->telegramCallback(603, 'set_language:ru', 19));
+        $this->assertStringContainsString('недоступен или закрыт автором', $lastBuyer(603)['text'] ?? '');
+
+        // Preview in a project without a connected bot asks to connect a bot
+        $push($this->telegramCallback(501, 'connect_project', 68));
+        $push($this->message(501, 'Проект без бота', 69));
+        $noBotProjectId = (int) DB::table('bot_projects')->where('name', 'Проект без бота')->value('id');
+        $push($this->telegramCallback(501, "p{$noBotProjectId}|new_product", 70));
+        $push($this->message(501, 'Черновик продукта', 71));
+        $push($this->telegramCallback(501, "p{$noBotProjectId}|prod_preview:1", 72));
+        $noBotButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'callback_data');
+        $this->assertContains("p{$noBotProjectId}|connect_bot", $noBotButtons);
     }
 
     private function enableServiceNotifications(): void
