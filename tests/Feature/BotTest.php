@@ -1344,7 +1344,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Creator studio', $cabinet['text']);
         $this->assertStringContainsString('Products —', $cabinet['text']);
         $this->assertStringContainsString('Telegram Stars', $cabinet['text']);
-        $this->assertSame(['📦 Products', '📁 Resources'], array_column($cabinet['reply_markup']['inline_keyboard'][0], 'text'));
+        $this->assertSame(['📦 Products'], array_column($cabinet['reply_markup']['inline_keyboard'][0], 'text'));
         $this->assertSame(['🤖 My bot', '💳 Payment systems'], array_column($cabinet['reply_markup']['inline_keyboard'][1], 'text'));
 
         $push($this->telegramCallback(301, "p{$projectId}|cb_menu", 9));
@@ -1361,8 +1361,8 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(301, "p{$projectId}|cb_msgs:menu", 12));
         $this->assertStringContainsString('✉️ Bot messages', $lastFor(301)['text']);
 
-        $push($this->telegramCallback(301, "p{$projectId}|new_course", 13));
-        $this->assertSame('Product title, 1 to 40 characters.', $lastFor(301)['text']);
+        $push($this->telegramCallback(301, "p{$projectId}|new_product", 13));
+        $this->assertSame('Enter product title (1 to 80 characters):', $lastFor(301)['text']);
 
         $push($this->telegramCallback(301, 'acc_lang_set:km', 14));
         $this->assertDatabaseHas('bot_platform_authors', ['user_id' => 301, 'lang' => 'km']);
@@ -1380,7 +1380,7 @@ final class BotTest extends TestCase
             $connected = BotLocale::adminText($locale, 'connect_success', ['username' => 'bot']);
             $this->assertStringContainsString(BotLocale::adminText($locale, 'btn_manage_bot'), $connected);
             $cabinetText = BotLocale::adminText($locale, 'admin_cabinet_title');
-            $this->assertSame(6, substr_count($cabinetText, '•'));
+            $this->assertSame(5, substr_count($cabinetText, '•'));
             $this->assertStringContainsString('Telegram Stars', $cabinetText);
         }
     }
@@ -1478,50 +1478,54 @@ final class BotTest extends TestCase
         $this->assertContains("p{$projectId}|project_settings", $cabinetButtons);
         $this->assertNotContains("p{$projectId}|disconnect", $cabinetButtons);
         $this->assertSame('📦 Продукты', $cabinet['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
-        $this->assertSame("p{$projectId}|courses:0", $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $this->assertSame('📁 Ресурсы', $cabinet['reply_markup']['inline_keyboard'][0][1]['text'] ?? null);
-        $this->assertSame("p{$projectId}|products:0", $cabinet['reply_markup']['inline_keyboard'][0][1]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|products:0", $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertCount(1, $cabinet['reply_markup']['inline_keyboard'][0]);
 
-        $push($this->telegramCallback(401, "p{$projectId}|courses:0", 205));
-        $coursesEmpty = $lastFor(401);
-        $this->assertSame(BotLocale::adminText('ru', 'courses_screen'), $coursesEmpty['text']);
-        $this->assertSame('bold', $coursesEmpty['entities'][0]['type'] ?? null);
-        $this->assertSame(0, $coursesEmpty['entities'][0]['offset'] ?? null);
-        $this->assertSame('➕ Создать продукт', $coursesEmpty['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
-        $this->assertSame("p{$projectId}|new_course", $coursesEmpty['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $this->assertSame("p{$projectId}|admin:0", $coursesEmpty['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $push($this->telegramCallback(401, "p{$projectId}|products:0", 205));
+        $productsEmpty = $lastFor(401);
+        $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $productsEmpty['text']);
+        $this->assertSame('bold', $productsEmpty['entities'][0]['type'] ?? null);
+        $this->assertSame(0, $productsEmpty['entities'][0]['offset'] ?? null);
+        $this->assertSame('🆕 Создать продукт', $productsEmpty['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|new_product", $productsEmpty['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame("p{$projectId}|admin:0", $productsEmpty['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
 
-        // Author can create products (courses/materials) with only title and description before connecting a bot.
-        $push($this->telegramCallback(401, "p{$projectId}|new_course", 7));
-        $this->assertArrayNotHasKey('entities', $lastFor(401)->data());
-        $this->assertSame("p{$projectId}|courses:0", $lastFor(401)['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $push($this->message(401, 'Курс без бота', 8));
-        $this->assertSame(BotLocale::adminText('ru', 'course_prompt_desc'), $lastFor(401)['text']);
-        $push($this->message(401, 'Описание', 9));
-        $courseCard = $lastFor(401);
-        $this->assertStringStartsWith("Курс без бота\n\nПродукт #1", $courseCard['text']);
-        $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 13]], $courseCard['entities'] ?? null);
-        $this->assertSame(['➕ Добавить Урок/Товар'], array_column($courseCard['reply_markup']['inline_keyboard'][0], 'text'));
-        $this->assertSame(['✏️ Редактировать уроки'], array_column($courseCard['reply_markup']['inline_keyboard'][1], 'text'));
-        $this->assertSame(['📝 Название', '📄 Описание'], array_column($courseCard['reply_markup']['inline_keyboard'][2], 'text'));
-        $this->assertSame(['⚡ Действия продукта', '⛔ Удалить'], array_column($courseCard['reply_markup']['inline_keyboard'][3], 'text'));
-        $courseKeyboard = $courseCard['reply_markup']['inline_keyboard'];
-        $this->assertSame(
-            ["p{$projectId}|courses:0", "p{$projectId}|admin:0"],
-            array_column(end($courseKeyboard), 'callback_data'),
-        );
-        $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1, 'title' => 'Курс без бота', 'stars' => 0, 'days' => 0]);
+        // Author creates a Product before connecting a bot, then creates dedicated Resources and lessons inside it.
+        $push($this->telegramCallback(401, "p{$projectId}|new_product", 7));
+        $push($this->message(401, 'Продукт без бота', 8));
+        $prodCard = $lastFor(401);
+        $this->assertStringContainsString('🗂 Проект: Дизайн-школа', $prodCard['text']);
+        $this->assertStringContainsString('📚 Продукт: Продукт без бота', $prodCard['text']);
+        $this->assertStringContainsString('— ID: prt_', $prodCard['text']);
+        $this->assertStringContainsString('— Уведомления: 4', $prodCard['text']);
 
         $push($this->telegramCallback(401, "p{$projectId}|admin:0", 206));
         $cabinetAfterCreate = array_column(array_merge(...$lastFor(401)['reply_markup']['inline_keyboard']), 'callback_data');
-        $this->assertNotContains("p{$projectId}|admin_course:1", $cabinetAfterCreate);
+        $this->assertNotContains("p{$projectId}|admin_product:1", $cabinetAfterCreate);
 
-        $push($this->telegramCallback(401, "p{$projectId}|courses:0", 207));
-        $coursesWithItem = $lastFor(401);
-        $this->assertSame('Курс без бота', $coursesWithItem['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
-        $this->assertSame("p{$projectId}|admin_course:1", $coursesWithItem['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
+        $push($this->telegramCallback(401, "p{$projectId}|products:0", 207));
+        $productsWithItem = $lastFor(401);
+        $this->assertSame('Продукт без бота', $productsWithItem['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame("p{$projectId}|admin_product:1", $productsWithItem['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
 
-        // Editing course title/description via clean course card works without old edit_course price/days wizard.
+        // Inside Product -> Resources, author creates a Resource and adds lessons before connecting a bot.
+        $push($this->telegramCallback(401, "p{$projectId}|prod_res_new:1", 9));
+        $push($this->message(401, 'Основной курс', 208));
+        $push($this->message(401, 'Описание ресурса', 209));
+        $resCard = $lastFor(401);
+        $this->assertStringStartsWith("Основной курс\n\nРесурс #1", $resCard['text']);
+        $this->assertSame(['➕ Добавить Урок/Товар'], array_column($resCard['reply_markup']['inline_keyboard'][0], 'text'));
+        $this->assertSame(['✏️ Редактировать уроки'], array_column($resCard['reply_markup']['inline_keyboard'][1], 'text'));
+        $this->assertSame(['📝 Название', '📄 Описание'], array_column($resCard['reply_markup']['inline_keyboard'][2], 'text'));
+        $this->assertSame(['⚡ Действия ресурса', '⛔ Удалить'], array_column($resCard['reply_markup']['inline_keyboard'][3], 'text'));
+        $resKeyboard = $resCard['reply_markup']['inline_keyboard'];
+        $this->assertSame(
+            ["p{$projectId}|prod_resources:1.0", "p{$projectId}|admin_product:1"],
+            array_column(end($resKeyboard), 'callback_data'),
+        );
+        $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1, 'product_id' => 1, 'title' => 'Основной курс']);
+        $this->assertDatabaseHas('bot_product_resources', ['store_id' => $projectId, 'product_id' => 1, 'course_id' => 1]);
+
         $push($this->telegramCallback(401, "p{$projectId}|rename_course:1", 210));
         $push($this->message(401, 'Курс по растяжке', 211));
         $this->assertDatabaseHas('bot_courses', ['store_id' => $projectId, 'id' => 1, 'title' => 'Курс по растяжке']);
@@ -1548,22 +1552,10 @@ final class BotTest extends TestCase
         $push($this->message(401, 'Текстовый урок без бота', 17));
         $this->assertDatabaseHas('bot_lessons', ['store_id' => $projectId, 'course_id' => 1, 'title' => 'Урок 1', 'body' => 'Текстовый урок без бота']);
 
-        // Author creates a sellable Resource in "📁 Ресурсы", attaches the product, and opens it.
-        $push($this->telegramCallback(401, "p{$projectId}|products:0", 18));
-        $productsEmpty = $lastFor(401);
-        $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $productsEmpty['text']);
-        $this->assertSame("p{$projectId}|new_product", $productsEmpty['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $push($this->telegramCallback(401, "p{$projectId}|new_product", 19));
-        $push($this->message(401, 'Онлайн-курс по растяжке для начинающих', 214));
-        $prodCard = $lastFor(401);
-        $this->assertStringContainsString('🗂 Проект: Дизайн-школа', $prodCard['text']);
-        $this->assertStringContainsString('📁 Ресурс: Онлайн-курс по растяжке для начинающих', $prodCard['text']);
-        $this->assertStringContainsString('— ID: prt_', $prodCard['text']);
-        $this->assertStringContainsString('— Уведомления: 4', $prodCard['text']);
         $push($this->telegramCallback(401, "p{$projectId}|prod_toggle:1", 215));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerCallbackQuery')
             && ($request['show_alert'] ?? false) === true
-            && ($request['text'] ?? '') === 'Теперь ресурс доступен для совершения оплаты всем клиентам.');
+            && ($request['text'] ?? '') === 'Теперь продукт доступен для совершения оплаты всем клиентам.');
 
         // Manage connected bot inside "Мой бот -> Статус бота" and rename/delete inside "Настройка проекта".
         $push($this->telegramCallback(401, "p{$projectId}|cb_bots", 20));
@@ -1663,7 +1655,10 @@ final class BotTest extends TestCase
             'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
         ]);
         for ($i = 1; $i <= 9; $i++) {
-            $this->course(0, $i, "Продукт {$i}");
+            DB::table('bot_products')->insert([
+                'store_id' => 0, 'id' => $i, 'public_id' => "prt_test0000000000{$i}",
+                'title' => "Продукт {$i}", 'published' => 1, 'created_at' => time(),
+            ]);
         }
         $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
         $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
@@ -1674,40 +1669,23 @@ final class BotTest extends TestCase
         $push($this->message(17, '/admin', 1));
         $cabinet = $lastFor(17);
         $cabinetCallbacks = array_column(array_merge(...$cabinet['reply_markup']['inline_keyboard']), 'callback_data');
-        $this->assertSame('courses:0', $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $this->assertSame('products:0', $cabinet['reply_markup']['inline_keyboard'][0][1]['callback_data'] ?? null);
-        $this->assertNotContains('admin_course:9', $cabinetCallbacks);
+        $this->assertSame('products:0', $cabinet['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertNotContains('admin_product:9', $cabinetCallbacks);
 
-        $push($this->telegramCallback(17, 'courses:0', 2));
+        $push($this->telegramCallback(17, 'products:0', 2));
         $page0 = $lastFor(17);
-        $this->assertSame(BotLocale::adminText('ru', 'courses_screen'), $page0['text']);
-        $this->assertSame('new_course', $page0['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $page0['text']);
+        $this->assertSame('new_product', $page0['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
         $this->assertSame('Продукт 9', $page0['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
         $this->assertSame('Продукт 2', $page0['reply_markup']['inline_keyboard'][8][0]['text'] ?? null);
-        $this->assertSame('courses:1', $page0['reply_markup']['inline_keyboard'][9][0]['callback_data'] ?? null);
+        $this->assertSame('products:1', $page0['reply_markup']['inline_keyboard'][9][0]['callback_data'] ?? null);
         $this->assertSame('admin:0', $page0['reply_markup']['inline_keyboard'][10][0]['callback_data'] ?? null);
 
-        $push($this->telegramCallback(17, 'courses:1', 3));
+        $push($this->telegramCallback(17, 'products:1', 3));
         $page1 = $lastFor(17);
         $this->assertSame('Продукт 1', $page1['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
-        $this->assertSame('courses:0', $page1['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null);
+        $this->assertSame('products:0', $page1['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null);
         $this->assertSame('admin:0', $page1['reply_markup']['inline_keyboard'][3][0]['callback_data'] ?? null);
-
-        for ($i = 1; $i <= 9; $i++) {
-            DB::table('bot_products')->insert([
-                'store_id' => 0, 'id' => $i, 'public_id' => "prt_test0000000000{$i}",
-                'title' => "Товар {$i}", 'published' => 1, 'created_at' => time(),
-            ]);
-        }
-        $push($this->telegramCallback(17, 'products:0', 4));
-        $prodPage0 = $lastFor(17);
-        $this->assertSame(BotLocale::adminText('ru', 'products_screen'), $prodPage0['text']);
-        $this->assertSame('new_product', $prodPage0['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
-        $this->assertSame('Товар 9', $prodPage0['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
-        $this->assertSame('Товар 2', $prodPage0['reply_markup']['inline_keyboard'][8][0]['text'] ?? null);
-        $this->assertSame('products:1', $prodPage0['reply_markup']['inline_keyboard'][9][0]['callback_data'] ?? null);
-        $push($this->telegramCallback(17, 'products:1', 5));
-        $this->assertSame('Товар 1', $lastFor(17)['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
     }
 
     public function test_platform_admin_menu_consolidates_admin_tools_and_blocks_non_admins(): void
@@ -1941,36 +1919,46 @@ final class BotTest extends TestCase
         $push($this->message(501, '994:flexpower_secret_token', 7));
         $project = DB::table('bot_projects')->where('id', $projectId)->first();
 
-        // Create two courses with lessons
-        $push($this->telegramCallback(501, "p{$projectId}|new_course", 8));
-        $push($this->message(501, 'Курс по растяжке', 9));
-        $push($this->message(501, 'Разминка и шпагат', 10));
-        $push($this->telegramCallback(501, "p{$projectId}|new_lesson:1", 11));
-        $push($this->message(501, 'Урок 1: Введение', 12));
-        $push($this->message(501, '0', 13));
-        $push($this->message(501, 'Текст первого урока', 14));
-
-        // Create product "Онлайн-курс по растяжке для начинающих"
-        $push($this->telegramCallback(501, "p{$projectId}|new_product", 15));
-        $push($this->message(501, 'Онлайн-курс по растяжке для начинающих', 16));
+        // Create Product #1 "Онлайн-курс по растяжке для начинающих"
+        $push($this->telegramCallback(501, "p{$projectId}|new_product", 8));
+        $push($this->message(501, 'Онлайн-курс по растяжке для начинающих', 9));
         $card = $lastFor(501);
         $this->assertStringContainsString('🗂 Проект: Flex Power', $card['text']);
-        $this->assertStringContainsString('📁 Ресурс: Онлайн-курс по растяжке для начинающих', $card['text']);
+        $this->assertStringContainsString('📚 Продукт: Онлайн-курс по растяжке для начинающих', $card['text']);
         $this->assertStringContainsString('— Уведомления: 4', $card['text']);
-        $this->assertSame(['🗓 Тарифные планы', '📦 Продукты'], array_column($card['reply_markup']['inline_keyboard'][0], 'text'));
+        $this->assertSame(['🗓 Тарифные планы', '📁 Ресурсы'], array_column($card['reply_markup']['inline_keyboard'][0], 'text'));
         $this->assertSame(['💡 Уведомления', '🔐 Статус: Закрытый'], array_column($card['reply_markup']['inline_keyboard'][1], 'text'));
         $this->assertSame(['💿 Добавить медиа', '📄 Добавить описание'], array_column($card['reply_markup']['inline_keyboard'][2], 'text'));
         $this->assertSame(['📝 Название', '🖥️ Предпросмотр'], array_column($card['reply_markup']['inline_keyboard'][3], 'text'));
         $this->assertSame(['⛔ Удалить'], array_column($card['reply_markup']['inline_keyboard'][4], 'text'));
         $this->assertSame(['← Назад'], array_column($card['reply_markup']['inline_keyboard'][5], 'text'));
 
-        // Attach course in Resources and verify "✅ Курс по растяжке"
-        $push($this->telegramCallback(501, "p{$projectId}|prod_resources:1.0", 17));
-        $resOff = $lastFor(501);
-        $this->assertSame('Курс по растяжке', $resOff['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
-        $push($this->telegramCallback(501, "p{$projectId}|prod_res_toggle:1.1.0", 18));
-        $resOn = $lastFor(501);
-        $this->assertSame('✅ Курс по растяжке', $resOn['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        // Inside Product #1 -> Resources, create Resource #1 ("Курс по растяжке") & add lesson
+        $push($this->telegramCallback(501, "p{$projectId}|prod_resources:1.0", 10));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_res_new:1", 11));
+        $push($this->message(501, 'Курс по растяжке', 12));
+        $push($this->message(501, 'Разминка и шпагат', 13));
+        $push($this->telegramCallback(501, "p{$projectId}|new_lesson:1", 14));
+        $push($this->message(501, 'Урок 1: Введение', 15));
+        $push($this->message(501, '0', 16));
+        $push($this->message(501, 'Текст первого урока', 17));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_resources:1.0", 18));
+        $p1Res = $lastFor(501);
+        $this->assertSame('📁 Курс по растяжке (1)', $p1Res['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+
+        // Create Product #2 and verify Product #1 and Product #2 keep isolated per-product resources
+        $push($this->telegramCallback(501, "p{$projectId}|new_product", 43));
+        $push($this->message(501, 'Интенсив по осанке', 44));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_res_quick:2", 45));
+        $push($this->message(501, 'Гайд по осанке', 46));
+        $push($this->message(501, '0', 47));
+        $push($this->message(501, 'Файл гайда', 48));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_resources:2.0", 49));
+        $p2ResButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('📁 Интенсив по осанке (1)', $p2ResButtons);
+        $this->assertNotContains('📁 Курс по растяжке (1)', $p2ResButtons);
+        $push($this->telegramCallback(501, "p{$projectId}|admin_product:1", 50));
+        $this->assertStringContainsString('— Ресурсы: 1', $lastFor(501)['text']);
 
         // Add media (cover photo transferred to project bot) & description
         $push($this->telegramCallback(501, "p{$projectId}|prod_media_add:1", 19));
@@ -2032,7 +2020,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Статус: Открытый', $lastFor(501)['text']);
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerCallbackQuery')
             && ($request['show_alert'] ?? false) === true
-            && ($request['text'] ?? '') === 'Теперь ресурс доступен для совершения оплаты всем клиентам.');
+            && ($request['text'] ?? '') === 'Теперь продукт доступен для совершения оплаты всем клиентам.');
 
         // Buyer opens product via ?start=prt_... on project bot & pays via test mode / Stars / Web
         $publicId = (string) DB::table('bot_products')->where('store_id', $projectId)->where('id', 1)->value('public_id');

@@ -172,7 +172,8 @@ final class CourseBot
             if (! in_array($action, [
                 'admin', 'courses', 'products', 'new_product', 'admin_product', 'prod_toggle', 'prod_media_add',
                 'prod_media_del', 'prod_desc_add', 'prod_desc_del', 'prod_rename', 'prod_preview', 'prod_delete',
-                'prod_delete_yes', 'prod_resources', 'prod_res_toggle', 'prod_tariffs', 'prod_tariff_new',
+                'prod_delete_yes', 'prod_resources', 'prod_res_new', 'prod_res_quick', 'prod_res_link', 'prod_res_toggle',
+                'prod_tariffs', 'prod_tariff_new',
                 'prod_tariff_kind', 'prod_tariff_cur', 'prod_tariff_days', 'prod_tariff', 'tariff_edit', 'tariff_cur',
                 'tariff_cur_set', 'tariff_folder', 'tariff_folder_set', 'tariff_toggle', 'tariff_ext', 'tariff_ext_set',
                 'tariff_orders', 'tariff_del', 'tariff_del_yes', 'prod_folder_new', 'prod_folder_rename', 'prod_folder_del',

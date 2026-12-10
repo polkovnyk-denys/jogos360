@@ -374,6 +374,19 @@ trait ProductAdministration
             return;
         }
         $this->transaction(function () use ($id): void {
+            $ownedCourses = array_map('intval', $this->query(
+                'SELECT id FROM {{read:courses}} WHERE product_id = ?',
+                [$id],
+            )->fetchAll(\PDO::FETCH_COLUMN));
+            foreach ($ownedCourses as $courseId) {
+                $this->query('DELETE FROM bot_progress WHERE {{store}} = store_id AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)', [$courseId]);
+                $this->query('DELETE FROM bot_notifications WHERE {{store}} = store_id AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)', [$courseId]);
+                $this->query('DELETE FROM bot_lessons WHERE {{store}} = store_id AND course_id = ?', [$courseId]);
+                $this->query('DELETE FROM bot_managed_access WHERE {{store}} = store_id AND course_id = ?', [$courseId]);
+                $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND course_id = ?', [$courseId]);
+                $this->query('DELETE FROM bot_enrollments WHERE {{store}} = store_id AND course_id = ?', [$courseId]);
+                $this->query('DELETE FROM bot_courses WHERE {{store}} = store_id AND id = ?', [$courseId]);
+            }
             $this->query('DELETE FROM bot_product_notification_logs WHERE {{store}} = store_id AND notification_id IN (SELECT id FROM {{read:product_notifications}} WHERE product_id = ?)', [$id]);
             $this->query('DELETE FROM bot_product_notifications WHERE {{store}} = store_id AND product_id = ?', [$id]);
             $this->query('DELETE FROM bot_product_subscriptions WHERE {{store}} = store_id AND product_id = ?', [$id]);
@@ -404,10 +417,110 @@ trait ProductAdministration
 
             return;
         }
+        $limit = BotConfig::PAGE + 1;
+        $resources = $this->query(
+            'SELECT c.*, (SELECT COUNT(*) FROM {{read:lessons:l}} WHERE l.course_id = c.id) AS lessons_count
+             FROM {{read:courses:c}}
+             JOIN {{read:product_resources:r}} ON r.course_id = c.id
+             WHERE r.product_id = ?
+             ORDER BY c.id ASC LIMIT ? OFFSET ?',
+            [$productId, $limit, $page * BotConfig::PAGE],
+        )->fetchAll();
+
+        $buttons = [];
+        foreach (array_slice($resources, 0, BotConfig::PAGE) as $res) {
+            $buttons[] = [$this->button("📁 {$res['title']} ({$res['lessons_count']})", "admin_course:{$res['id']}")];
+        }
+        $buttons[] = [
+            $this->button($this->adminUi($user, 'btn_create_resource'), "prod_res_new:{$productId}"),
+            $this->button($this->adminUi($user, 'btn_add_lesson'), "prod_res_quick:{$productId}"),
+        ];
+        if ($this->row('SELECT 1 FROM {{read:courses}} WHERE product_id IS NULL LIMIT 1')) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_attach_existing_res'), "prod_res_link:{$productId}.0")];
+        }
+
+        $header = ($this->project !== null ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n" : '')
+            .$this->adminUi($user, 'product_resources_screen_hdr', ['title' => $product['title']]);
+        $prompt = $this->adminUi($user, $resources !== [] || $page > 0 ? 'prod_resources_prompt' : 'prod_resources_empty');
+        $text = $header."\n\n".$prompt;
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📁']);
+
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, "prod_resources:{$productId}.", $page, count($resources) === $limit, [$this->button($this->adminUi($user, 'btn_back'), "admin_product:{$productId}")], true),
+            entities: $entities ?: null,
+        );
+    }
+
+    private function beginProductResourceCreate(int $user, int $productId): void
+    {
+        if (! $this->getProduct($productId)) {
+            return;
+        }
+        $this->beginCourse($user, null, $productId);
+    }
+
+    private function quickAddProductLesson(int $user, int $productId): void
+    {
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            return;
+        }
+        $resources = $this->query(
+            'SELECT c.id, c.title FROM {{read:courses:c}}
+             JOIN {{read:product_resources:r}} ON r.course_id = c.id
+             WHERE r.product_id = ? ORDER BY c.id ASC',
+            [$productId],
+        )->fetchAll();
+
+        if ($resources === []) {
+            $courseId = $this->transaction(function () use ($product, $productId): int {
+                $desc = ($product['description'] ?? '') !== '' ? $product['description'] : $product['title'];
+                $title = mb_strimwidth($product['title'], 0, 40, '');
+                $this->query(
+                    'INSERT INTO bot_courses (store_id, id, product_id, title, description, stars, days) VALUES ({{store}}, {{next:courses}}, ?, ?, ?, 0, 0)',
+                    [$productId, $title, $desc],
+                );
+                $id = (int) $this->database->lastInsertId();
+                $this->query(
+                    'INSERT OR IGNORE INTO bot_product_resources (store_id, product_id, course_id) VALUES ({{store}}, ?, ?)',
+                    [$productId, $id],
+                );
+
+                return $id;
+            });
+            $this->beginLesson($user, $courseId, null);
+
+            return;
+        }
+        if (count($resources) === 1) {
+            $this->beginLesson($user, (int) $resources[0]['id'], null);
+
+            return;
+        }
+
+        $buttons = array_map(
+            fn (array $res): array => [$this->button("📁 {$res['title']}", "new_lesson:{$res['id']}")],
+            $resources,
+        );
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_resources:{$productId}.0")];
+        $this->send($user, $this->adminUi($user, 'prod_res_pick_for_lesson'), $buttons);
+    }
+
+    private function productResourcesLink(int $user, int $productId, int $page): void
+    {
+        $this->saveSession($user, null);
+        $product = $this->getProduct($productId);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
         $selected = array_flip($this->productResourceCourseIds($productId));
         $limit = BotConfig::PAGE + 1;
         $courses = $this->query(
-            'SELECT * FROM {{read:courses}} ORDER BY id ASC LIMIT ? OFFSET ?',
+            'SELECT * FROM {{read:courses}} WHERE product_id IS NULL ORDER BY id ASC LIMIT ? OFFSET ?',
             [$limit, $page * BotConfig::PAGE],
         )->fetchAll();
 
@@ -416,21 +529,14 @@ trait ProductAdministration
             $prefix = isset($selected[(int) $course['id']]) ? '✅ ' : '';
             $buttons[] = [$this->button($prefix.$course['title'], "prod_res_toggle:{$productId}.{$course['id']}.{$page}")];
         }
-        if ($courses === [] && $page === 0) {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_to_courses_section'), 'courses:0')];
-        }
-
         $header = ($this->project !== null ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n" : '')
             .$this->adminUi($user, 'prod_edit_heading', ['title' => $product['title']]);
-        $prompt = $this->adminUi($user, $courses !== [] || $page > 0 ? 'prod_resources_prompt' : 'prod_resources_empty');
-        $text = $header."\n\n".$prompt;
-        $entities = $this->boldEntitiesForLines($text, ['🗂', '📝']);
-
+        $text = $header."\n\n".$this->adminUi($user, 'prod_resources_link_prompt');
         $this->send(
             $user,
             $text,
-            $this->pages($user, $buttons, "prod_resources:{$productId}.", $page, count($courses) === $limit, [$this->button($this->adminUi($user, 'btn_back'), "admin_product:{$productId}")], true),
-            entities: $entities ?: null,
+            $this->pages($user, $buttons, "prod_res_link:{$productId}.", $page, count($courses) === $limit, [$this->button($this->adminUi($user, 'btn_back'), "prod_resources:{$productId}.0")], true),
+            entities: $this->boldEntitiesForLines($text, ['🗂', '📝']) ?: null,
         );
     }
 
@@ -460,6 +566,6 @@ trait ProductAdministration
                 [$productId, $courseId],
             );
         }
-        $this->productResources($user, $productId, $page);
+        $this->productResourcesLink($user, $productId, $page);
     }
 }

@@ -50,6 +50,9 @@ trait CourseAdministration
             'prod_delete' => $this->confirmProductDelete($user, $id, false),
             'prod_delete_yes' => $this->confirmProductDelete($user, $id, true),
             'prod_resources' => $this->productResourcesPair($user, $argument),
+            'prod_res_new' => $this->beginProductResourceCreate($user, $id),
+            'prod_res_quick' => $this->quickAddProductLesson($user, $id),
+            'prod_res_link' => $this->productResourcesLinkPair($user, $argument),
             'prod_res_toggle' => $this->toggleProductResource($user, $argument),
             'prod_tariffs' => $this->productTariffs($user, $argument),
             'prod_tariff_new' => $this->beginTariffCreate($user, $argument),
@@ -166,7 +169,7 @@ trait CourseAdministration
     {
         $this->saveSession($user, null);
         $buttons = [
-            [$this->button($this->adminUi($user, 'btn_courses'), 'courses:0'), $this->button($this->adminUi($user, 'btn_products'), 'products:0')],
+            [$this->button($this->adminUi($user, 'btn_products'), 'products:0')],
             [$this->button($this->adminUi($user, 'btn_chatbot'), 'cb_menu'), $this->button($this->adminUi($user, 'btn_payment_systems'), 'ext_cfg')],
             [$this->button($this->adminUi($user, 'btn_automation'), 'automation:0.0'), $this->button($this->adminUi($user, 'btn_support_team'), 'support_team:0')],
         ];
@@ -200,6 +203,13 @@ trait CourseAdministration
     {
         if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
             $this->productResources($user, (int) $match[1], (int) $match[2]);
+        }
+    }
+
+    private function productResourcesLinkPair(int $user, string $argument): void
+    {
+        if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            $this->productResourcesLink($user, (int) $match[1], (int) $match[2]);
         }
     }
 
@@ -242,13 +252,17 @@ trait CourseAdministration
         $this->saveSession($user, null);
         $course = $this->getCourse($id);
         if (! $course) {
-            $this->coursesList($user, 0);
+            $this->productsList($user, 0);
 
             return;
         }
         $lessons = $this->row('SELECT COUNT(*) AS count FROM {{read:lessons}} WHERE course_id = ?', [$id])['count'];
         $students = $this->row('SELECT COUNT(*) AS count FROM {{read:active_access}} WHERE course_id = ?', [$id])['count'];
         $products = $this->row('SELECT COUNT(*) AS count FROM {{read:product_resources}} WHERE course_id = ?', [$id])['count'];
+        $ownerProductId = (int) ($course['product_id'] ?? 0);
+        if ($ownerProductId <= 0) {
+            $ownerProductId = (int) ($this->row('SELECT product_id FROM {{read:product_resources}} WHERE course_id = ? LIMIT 1', [$id])['product_id'] ?? 0);
+        }
         $text = $this->adminUi($user, 'course_card', [
             'title' => $course['title'],
             'id' => $id,
@@ -256,12 +270,15 @@ trait CourseAdministration
             'students' => $students,
             'products' => $products,
         ]);
+        $backRow = $ownerProductId > 0
+            ? [$this->button($this->adminUi($user, 'btn_to_product_resources'), "prod_resources:{$ownerProductId}.0"), $this->button($this->adminUi($user, 'btn_to_product_card'), "admin_product:{$ownerProductId}")]
+            : [$this->button($this->adminUi($user, 'btn_to_products'), 'products:0'), $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')];
         $buttons = [
             [$this->button($this->adminUi($user, 'btn_add_lesson'), "new_lesson:{$id}")],
             [$this->button($this->adminUi($user, 'btn_edit_lessons'), "edit_lessons:{$id}.0")],
             [$this->button($this->adminUi($user, 'btn_prod_rename'), "rename_course:{$id}"), $this->button($this->adminUi($user, 'btn_course_desc'), "desc_course:{$id}")],
             [$this->button($this->adminUi($user, 'btn_course_actions'), "automation:{$id}.0"), $this->button($this->adminUi($user, 'btn_prod_delete'), "del_course:{$id}")],
-            [$this->button($this->adminUi($user, 'btn_to_courses_section'), 'courses:0'), $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')],
+            $backRow,
         ];
         $this->send($user, $text, $buttons);
     }
@@ -423,14 +440,18 @@ trait CourseAdministration
         );
     }
 
-    private function beginCourse(int $user, ?array $course): void
+    private function beginCourse(int $user, ?array $course, int $productId = 0): void
     {
         if ($course === []) {
-            $this->coursesList($user, 0);
+            $productId > 0 ? $this->productResources($user, $productId, 0) : $this->coursesList($user, 0);
 
             return;
         }
-        $this->prompt($user, ['type' => 'course', 'id' => $course['id'] ?? 0, 'step' => 'title'], $this->adminUi($user, 'course_prompt_title'));
+        $this->prompt(
+            $user,
+            ['type' => 'course', 'id' => $course['id'] ?? 0, 'product_id' => $productId, 'step' => 'title'],
+            $this->adminUi($user, $productId > 0 ? 'res_prompt_title' : 'course_prompt_title'),
+        );
     }
 
     private function beginCourseFieldEdit(int $user, int $id, string $field): void
@@ -478,7 +499,7 @@ trait CourseAdministration
     {
         $course = $this->getCourse($id);
         if (! $course) {
-            $this->coursesList($user, 0);
+            $this->productsList($user, 0);
 
             return;
         }
@@ -490,6 +511,7 @@ trait CourseAdministration
 
             return;
         }
+        $ownerProductId = (int) ($course['product_id'] ?? 0);
         $this->transaction(function () use ($id): void {
             $this->query('DELETE FROM bot_product_resources WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_progress WHERE {{store}} = store_id AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)', [$id]);
@@ -500,7 +522,7 @@ trait CourseAdministration
             $this->query('DELETE FROM bot_enrollments WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_courses WHERE {{store}} = store_id AND id = ?', [$id]);
         });
-        $this->coursesList($user, 0);
+        $ownerProductId > 0 ? $this->productResources($user, $ownerProductId, 0) : $this->productsList($user, 0);
     }
 
     private function editLesson(int $user, int $id): void
@@ -527,7 +549,10 @@ trait CourseAdministration
     {
         $this->saveSession($user, $session);
         $course = $session['course'] ?? $session['id'];
-        $action = $course ? "admin_course:{$course}" : 'courses:0';
+        $productId = (int) ($session['product_id'] ?? 0);
+        $action = $course
+            ? "admin_course:{$course}"
+            : ($productId > 0 ? "prod_resources:{$productId}.0" : 'products:0');
         $this->send($user, $text, [[$this->button($this->adminUi($user, 'btn_cancel'), $action)]]);
     }
 
@@ -582,7 +607,8 @@ trait CourseAdministration
                 return;
             }
             if ($isCourse) {
-                $this->advance($user, $session, ['title' => $text], 'description', $this->adminUi($user, 'course_prompt_desc'));
+                $descPrompt = $this->adminUi($user, ($session['product_id'] ?? 0) > 0 ? 'res_prompt_desc' : 'course_prompt_desc');
+                $this->advance($user, $session, ['title' => $text], 'description', $descPrompt);
             } else {
                 $this->advance($user, $session, ['title' => $text], 'delay', $this->adminUi($user, 'lesson_prompt_delay'));
             }
@@ -645,21 +671,34 @@ trait CourseAdministration
 
                 return;
             }
-            $this->saveCourse($user, $id, $session['title'], $text, 0, 0);
+            $this->saveCourse($user, $id, $session['title'], $text, 0, 0, (int) ($session['product_id'] ?? 0));
 
             return;
         }
     }
 
-    /** Persist a newly created or updated course record and show its card. */
-    private function saveCourse(int $user, int $id, string $title, string $description, int $stars, int $days): void
+    /** Persist a newly created or updated resource/course record and show its card. */
+    private function saveCourse(int $user, int $id, string $title, string $description, int $stars, int $days, int $productId = 0): void
     {
         $fields = [$title, $description, $stars, $days];
         if ($id) {
             $this->query('UPDATE bot_courses SET title = ?, description = ?, stars = ?, days = ? WHERE {{store}} = store_id AND id = ?', [...$fields, $id]);
         } else {
-            $this->query('INSERT INTO bot_courses (store_id, id, title, description, stars, days) VALUES ({{store}}, {{next:courses}}, ?, ?, ?, ?)', $fields);
-            $id = (int) $this->database->lastInsertId();
+            $id = $this->transaction(function () use ($fields, $productId): int {
+                $this->query(
+                    'INSERT INTO bot_courses (store_id, id, product_id, title, description, stars, days) VALUES ({{store}}, {{next:courses}}, ?, ?, ?, ?, ?)',
+                    [$productId > 0 ? $productId : null, ...$fields],
+                );
+                $courseId = (int) $this->database->lastInsertId();
+                if ($productId > 0) {
+                    $this->query(
+                        'INSERT OR IGNORE INTO bot_product_resources (store_id, product_id, course_id) VALUES ({{store}}, ?, ?)',
+                        [$productId, $courseId],
+                    );
+                }
+
+                return $courseId;
+            });
         }
         $this->adminCourse($user, $id);
     }
