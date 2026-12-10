@@ -2117,15 +2117,31 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 602, 'course_id' => 1]);
         $this->assertDatabaseMissing('bot_access_grants', ['store_id' => $projectId, 'user_id' => 602, 'course_id' => 3]);
 
-        // Resetting tariff resources restores unlocking all product resources
+        // Selecting "All product resources" marks all with ✅, and button is hidden when product has <= 1 resource
         $push($this->telegramCallback(501, "p{$projectId}|tariff_res_all:1", 58));
-        $this->assertDatabaseMissing('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1]);
+        $allCheckedButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('✅ Курс по растяжке', $allCheckedButtons);
+        $this->assertContains('✅ Бонус-модуль', $allCheckedButtons);
+        $this->assertStringContainsString('Выбрано ресурсов: 2 из 2', $lastFor(501)['text']);
+        $this->assertDatabaseHas('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1, 'course_id' => 1]);
+        $this->assertDatabaseHas('bot_tariff_resources', ['store_id' => $projectId, 'tariff_id' => 1, 'course_id' => 3]);
         $push($this->telegramCallback(501, "p{$projectId}|prod_tariff:1", 59));
         $this->assertStringContainsString('— Ресурсы: Все (2)', $lastFor(501)['text']);
         $this->get("/api/bot/checkout?checkout=product&store={$projectId}&product=1&tariff=1")
             ->assertOk()
             ->assertSee('Курс по растяжке')
             ->assertSee('Бонус-модуль');
+
+        // Product #2 has only 1 resource -> "🌐 Все ресурсы продукта" must NOT appear
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff_new:2.0", 60));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff_kind:2.0.regular", 61));
+        $push($this->message(501, 'Тариф осанки', 62));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff_cur:FREE", 63));
+        $push($this->telegramCallback(501, "p{$projectId}|prod_tariff_days:7", 64));
+        $push($this->telegramCallback(501, "p{$projectId}|tariff_res:3.0", 65));
+        $singleResButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('Интенсив по осанке', $singleResButtons);
+        $this->assertNotContains('🌐 Все ресурсы продукта', $singleResButtons);
     }
 
     private function enableServiceNotifications(): void

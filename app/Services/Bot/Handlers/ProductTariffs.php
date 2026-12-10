@@ -518,9 +518,10 @@ trait ProductTariffs
             ]);
         }
 
-        $allResourcesCount = count($this->productResourceCourseIds((int) $product['id']));
-        $selectedResourcesCount = count(array_intersect($this->tariffResourceIds($id), $this->productResourceCourseIds((int) $product['id'])));
-        $resourcesLabel = $selectedResourcesCount > 0
+        $allCourseIds = $this->productResourceCourseIds((int) $product['id']);
+        $allResourcesCount = count($allCourseIds);
+        $selectedResourcesCount = count(array_intersect($this->tariffResourceIds($id), $allCourseIds));
+        $resourcesLabel = ($selectedResourcesCount > 0 && $selectedResourcesCount < $allResourcesCount)
             ? $this->adminUi($user, 'tariff_res_selected_of', ['selected' => $selectedResourcesCount, 'total' => $allResourcesCount])
             : $this->adminUi($user, 'tariff_res_all_count', ['total' => $allResourcesCount]);
 
@@ -779,7 +780,9 @@ trait ProductTariffs
             return;
         }
         $productId = (int) $product['id'];
-        $selected = array_flip($this->tariffResourceIds($tariffId));
+        $productCourseIds = $this->productResourceCourseIds($productId);
+        $totalCount = count($productCourseIds);
+        $selected = array_flip(array_intersect($this->tariffResourceIds($tariffId), $productCourseIds));
         $limit = BotConfig::PAGE + 1;
         $resources = $this->query(
             'SELECT c.* FROM {{read:courses:c}}
@@ -796,7 +799,7 @@ trait ProductTariffs
         }
         if ($resources === [] && $page === 0) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_resources'), "prod_resources:{$productId}.0")];
-        } elseif ($selected !== []) {
+        } elseif ($totalCount > 1) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_res_all'), "tariff_res_all:{$tariffId}")];
         }
 
@@ -809,7 +812,7 @@ trait ProductTariffs
         } else {
             $prompt = $this->adminUi($user, 'tariff_resources_mode_custom', [
                 'selected' => count($selected),
-                'total' => count($this->productResourceCourseIds($productId)),
+                'total' => $totalCount,
             ]);
         }
         $text = $header."\n\n".$prompt;
@@ -849,10 +852,19 @@ trait ProductTariffs
 
     private function resetTariffResources(int $user, int $tariffId): void
     {
-        if (! $this->getTariff($tariffId)) {
+        $tariff = $this->getTariff($tariffId);
+        if (! $tariff) {
             return;
         }
-        $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id = ?', [$tariffId]);
+        $courseIds = $this->productResourceCourseIds((int) $tariff['product_id']);
+        $this->transaction(function () use ($tariffId, $courseIds): void {
+            foreach ($courseIds as $courseId) {
+                $this->query(
+                    'INSERT OR IGNORE INTO bot_tariff_resources (store_id, tariff_id, course_id) VALUES ({{store}}, ?, ?)',
+                    [$tariffId, $courseId],
+                );
+            }
+        });
         $this->tariffResources($user, $tariffId, 0);
     }
 
