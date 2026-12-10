@@ -37,6 +37,9 @@ trait ProductAdministration
 
     private function boldEntitiesForLines(string $text, array $prefixes): array
     {
+        if (in_array('📚', $prefixes, true) && ! in_array('📁', $prefixes, true)) {
+            $prefixes[] = '📁';
+        }
         $entities = [];
         $lines = explode("\n", $text);
         foreach ($lines as $line) {
