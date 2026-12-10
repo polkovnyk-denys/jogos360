@@ -53,7 +53,6 @@ trait ProductStorefront
         if (($product['description'] ?? '') !== '') {
             $text .= "\n\n".$product['description'];
         }
-        $text .= $this->formatCourseListSection($user, $this->productResourceCourseIds($id));
         if ($promo !== null) {
             $text .= "\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
         }

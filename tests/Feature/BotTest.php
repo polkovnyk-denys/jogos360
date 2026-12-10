@@ -2037,7 +2037,7 @@ final class BotTest extends TestCase
         $offerMsg = $lastBuyer(601);
         $this->assertSame('project_cover_photo_id', $offerMsg['photo'] ?? null);
         $this->assertStringContainsString('Онлайн-курс по растяжке для начинающих', $offerMsg['caption'] ?? '');
-        $this->assertStringContainsString('Курс по растяжке', $offerMsg['caption'] ?? '');
+        $this->assertStringNotContainsString('Доступные ресурсы:', $offerMsg['caption'] ?? '');
 
         // Web checkout works for product + tariff 1 (200 UAH via WayForPay)
         $checkout = new CheckoutService(StoreDatabase::store($projectId), ...BotConfig::checkout((string) $projectId));
