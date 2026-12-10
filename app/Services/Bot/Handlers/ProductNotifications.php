@@ -221,7 +221,7 @@ trait ProductNotifications
             ':expires' => $this->date(time() + 3 * BotConfig::DAY, $user),
         ]);
         if ($note['kind'] !== 'text' && ($note['file_id'] ?? '') !== '' && $this->hasBot()) {
-            $this->sendMaterial($user, $note['kind'], $note['file_id'], $text, [], false);
+            $this->sendPreviewMaterial($user, $note['kind'], $note['file_id'], $text);
 
             return;
         }

@@ -1896,6 +1896,10 @@ final class BotTest extends TestCase
                 'ok' => true, 'result' => ['file_path' => 'photos/cover.jpg', 'file_size' => 24],
             ]),
             'api.telegram.org/file/bot123:example_key/photos/cover.jpg' => Http::response('img-bytes', 200),
+            'api.telegram.org/bot994:*/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/cover.jpg', 'file_size' => 24],
+            ]),
+            'api.telegram.org/file/bot994:flexpower_secret_token/photos/cover.jpg' => Http::response('img-bytes', 200),
             'api.telegram.org/bot994:*/sendPhoto' => Http::response([
                 'ok' => true, 'result' => ['message_id' => 555, 'photo' => [['file_id' => 'project_cover_photo_id']]],
             ]),
@@ -2193,6 +2197,34 @@ final class BotTest extends TestCase
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
             && $request['chat_id'] === 602
             && $request['text'] === "Добро пожаловать в Flex Power!\n\nℹ️ Бот создан с помощью сервиса — @jogos360bot");
+
+        // Sending a photo+caption right on the message slot card saves immediately & preview delivers media to controller chat
+        $push($this->telegramCallback(501, "p{$projectId}|cb_msg_slot:home_intro.ru", 75));
+        $push([
+            'update_id' => 76,
+            'message' => [
+                'message_id' => 76,
+                'photo' => [['file_id' => 'ctrl_home_photo_id']],
+                'caption' => 'Здравствуй мой друг!',
+                'chat' => ['id' => 501, 'type' => 'private'],
+                'date' => time(),
+            ],
+        ]);
+        $this->assertDatabaseHas('bot_bot_messages', [
+            'store_id' => $projectId,
+            'locale' => 'ru',
+            'slot' => 'home_intro',
+            'media_kind' => 'photo',
+            'file_id' => 'project_cover_photo_id',
+            'body' => 'Здравствуй мой друг!',
+        ]);
+        $slotAfter = $lastFor(501);
+        $this->assertStringContainsString('— Медиа: Фото', $slotAfter['text']);
+        $this->assertStringContainsString('— Сообщение: Задано', $slotAfter['text']);
+
+        $push($this->telegramCallback(501, "p{$projectId}|cb_msg_preview:home_intro.ru", 77));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/bot123:example_key/sendPhoto')
+            && str_contains($request->body(), 'Здравствуй мой друг!'));
     }
 
     private function enableServiceNotifications(): void

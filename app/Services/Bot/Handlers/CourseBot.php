@@ -60,6 +60,7 @@ final class CourseBot
         ?array $checkoutConfig = null,
         private readonly ?Closure $sellerOnboarding = null,
         private readonly ?array $projectMeta = null,
+        private readonly ?Closure $previewTransfer = null,
     ) {
         $this->checkout = $checkoutConfig ? new CheckoutService($this->database, ...$checkoutConfig) : null;
     }
@@ -100,6 +101,20 @@ final class CourseBot
             [$this->button($this->adminUi($user, 'btn_connect_bot'), 'connect_bot')],
             [$this->button($this->adminUi($user, 'btn_back'), $backAction)],
         ]);
+    }
+
+    private function sendPreviewMaterial(int $user, string $kind, string $file, string $body, array $buttons = []): void
+    {
+        if ($this->control !== null && $this->previewTransfer !== null) {
+            try {
+                ($this->previewTransfer)($user, $kind, $file, $body, $buttons);
+
+                return;
+            } catch (TelegramError $exception) {
+                error_log('Предпросмотр медиа: '.$exception->getMessage());
+            }
+        }
+        $this->sendMaterial($user, $kind, $file, $body, $buttons, protected: false);
     }
 
     private function query(string $sql, array $params = []): PDOStatement

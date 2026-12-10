@@ -82,6 +82,7 @@ trait ManagesProjects
             $managed && $api !== null ? fn (int $user, string $kind, string $file, ?string $fileName = null) => $this->controller->transfer($api, $user, $kind, $file, $fileName) : null,
             supportOwners: $owner === false ? $this->admins : [(int) $owner],
             checkoutConfig: BotConfig::checkout((string) $project['id'], (bool) $project['enabled'] && $hasBot),
+            previewTransfer: $managed && $api !== null ? fn (int $user, string $kind, string $file, string $body, array $buttons) => $api->deliverCopy($this->controller, $user, $kind, $file, $body, $buttons) : null,
             projectMeta: [
                 'id' => (int) $project['id'],
                 'name' => $project['name'] ?? null,

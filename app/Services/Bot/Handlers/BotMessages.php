@@ -168,7 +168,7 @@ trait BotMessages
         }
         $text = ($row['body'] ?? '') !== '' ? $row['body'] : self::BOT_MESSAGE_SLOTS[$slot];
         if (($row['media_kind'] ?? '') !== '' && ($row['file_id'] ?? '') !== '' && $this->hasBot()) {
-            $this->sendMaterial($user, $row['media_kind'], $row['file_id'], $text, $buttons, protected: false);
+            $this->sendPreviewMaterial($user, $row['media_kind'], $row['file_id'], $text, $buttons);
 
             return;
         }
@@ -229,11 +229,13 @@ trait BotMessages
 
     private function botMessageSlotCard(int $user, string $argument): void
     {
-        $this->saveSession($user, null);
         [$slot, $locale] = array_pad(explode('.', $argument, 2), 2, $this->sellingLocale());
         if (! isset(self::BOT_MESSAGE_SLOTS[$slot]) || ! BotLocale::supports($locale)) {
+            $this->saveSession($user, null);
+
             return;
         }
+        $this->saveSession($user, ['type' => 'custom_msg', 'slot' => $slot, 'locale' => $locale]);
         $row = $this->botMessageSlot($locale, $slot);
         $mediaKind = $row['media_kind'] ?? '';
         $media = $mediaKind !== ''
@@ -378,7 +380,7 @@ trait BotMessages
             $buttons[] = [['text' => BotLocale::text($locale, 'open_link'), 'url' => $row['url']]];
         }
         if (($row['media_kind'] ?? '') !== '' && ($row['file_id'] ?? '') !== '' && $this->hasBot()) {
-            $this->sendMaterial($user, $row['media_kind'], $row['file_id'], $text, $buttons, protected: false);
+            $this->sendPreviewMaterial($user, $row['media_kind'], $row['file_id'], $text, $buttons);
 
             return;
         }
