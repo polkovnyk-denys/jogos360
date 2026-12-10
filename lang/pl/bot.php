@@ -210,4 +210,6 @@ return [
     'tariff_after_trial' => 'Następnie: :period — :price',
     'product_enrolled' => '✅ Dostęp przyznany! Kursy dodano do sekcji „🎓 Kursy”.',
     'btn_renew_product' => '🔄 Odnów / Wybierz plan',
+    'welcome_default' => '👋 Witamy! Miło Cię tu widzieć.',
+    'project_home_intro' => "Menu główne\n\nWybierz sekcję poniżej.",
 ];

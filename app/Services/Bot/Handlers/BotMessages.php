@@ -74,6 +74,9 @@ trait BotMessages
     private function defaultSlotText(string $locale, string $slot): string
     {
         return match ($slot) {
+            'home_intro' => $this->allowProjects
+                ? BotLocale::text($locale, 'home_intro')
+                : BotLocale::text($locale, 'project_home_intro'),
             'referral_intro' => 'Стандартное сообщение реферальной программы.',
             'user_agreement', 'privacy_policy', 'public_offer', 'subscription_offer' => BotLocale::text($locale, 'terms_intro'),
             default => BotLocale::text($locale, $slot),

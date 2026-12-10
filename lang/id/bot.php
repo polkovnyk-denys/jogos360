@@ -210,4 +210,6 @@ return [
     'tariff_after_trial' => 'Selanjutnya: :period — :price',
     'product_enrolled' => '✅ Akses dibuka! Kursus ditambahkan ke "🎓 Kursus".',
     'btn_renew_product' => '🔄 Perpanjang / Pilih paket',
+    'welcome_default' => '👋 Selamat datang! Senang bertemu Anda di sini.',
+    'project_home_intro' => "Menu utama\n\nPilih bagian di bawah ini.",
 ];

@@ -210,4 +210,6 @@ return [
     'tariff_after_trial' => 'Ensuite : :period — :price',
     'product_enrolled' => '✅ Accès accordé ! Les cours ont été ajoutés à « 🎓 Cours ».',
     'btn_renew_product' => '🔄 Renouveler / Choisir une offre',
+    'welcome_default' => '👋 Bienvenue ! Ravi de vous retrouver ici.',
+    'project_home_intro' => "Menu principal\n\nChoisissez une rubrique ci-dessous.",
 ];

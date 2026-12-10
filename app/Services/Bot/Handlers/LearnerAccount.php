@@ -45,16 +45,20 @@ trait LearnerAccount
         ];
     }
 
-    private function sendLearnerKeyboard(int $user): void
+    private function sendLearnerKeyboard(int $user, ?string $text = null): void
     {
         if ($this->control !== null || ($this->allowProjects && ! $this->hasPublishedCourses())) {
             return;
         }
-        ($this->api)('sendMessage', [
+        $payload = [
             'chat_id' => $user,
-            'text' => $this->ui($user, 'menu_hint'),
+            'text' => $text ?? $this->ui($user, 'menu_hint'),
             'reply_markup' => $this->learnerKeyboard($user),
-        ]);
+        ];
+        if ($this->protectContentEnabled()) {
+            $payload['protect_content'] = true;
+        }
+        ($this->api)('sendMessage', $payload);
     }
 
     private function matchLearnerReplyButton(int $user, string $text): bool

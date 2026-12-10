@@ -210,4 +210,6 @@ return [
     'tariff_after_trial' => 'Далее: :period — :price',
     'product_enrolled' => '✅ Доступ открыт! Ресурсы добавлены в раздел «🎓 Курсы».',
     'btn_renew_product' => '🔄 Продлить / Выбрать тариф',
+    'welcome_default' => '👋 Добро пожаловать! Рады видеть вас в боте.',
+    'project_home_intro' => "Главное меню\n\nВыберите нужный раздел ниже.",
 ];

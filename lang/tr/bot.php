@@ -210,4 +210,6 @@ return [
     'tariff_after_trial' => 'Sonra: :period — :price',
     'product_enrolled' => '✅ Erişim verildi! Kurslar "🎓 Kurslar" bölümüne eklendi.',
     'btn_renew_product' => '🔄 Yenile / Plan seç',
+    'welcome_default' => '👋 Hoş geldiniz! Sizi burada görmekten mutluyuz.',
+    'project_home_intro' => "Ana menü\n\nAşağıdan bir bölüm seçin.",
 ];

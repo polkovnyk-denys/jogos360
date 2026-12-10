@@ -2176,6 +2176,23 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(501, "p{$noBotProjectId}|prod_preview:1", 72));
         $noBotButtons = array_column(array_merge(...$lastFor(501)['reply_markup']['inline_keyboard']), 'callback_data');
         $this->assertContains("p{$noBotProjectId}|connect_bot", $noBotButtons);
+
+        // Sending /start again in a connected project bot (after language was chosen) sends default welcome + neutral project menu, or custom welcome
+        $pushProject($this->message(602, '/start', 20));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 602
+            && $request['text'] === '👋 Добро пожаловать! Рады видеть вас в боте.'
+            && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Тарифные планы');
+        $projectMenu = $lastBuyer(602);
+        $this->assertStringContainsString('Главное меню', $projectMenu['text'] ?? '');
+        $this->assertStringNotContainsString('Jogos', $projectMenu['text'] ?? '');
+
+        $push($this->telegramCallback(501, "p{$projectId}|welcome_setting:welcome_ru", 73));
+        $push($this->message(501, 'Добро пожаловать в Flex Power!', 74));
+        $pushProject($this->message(602, '/start', 21));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['chat_id'] === 602
+            && $request['text'] === 'Добро пожаловать в Flex Power!');
     }
 
     private function enableServiceNotifications(): void

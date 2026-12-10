@@ -137,7 +137,7 @@ trait CustomerCourses
                 $this->enqueue('start', "start:{$user}", $user, 0, $now);
             });
             $welcome = $this->setting('welcome_'.$this->language($user));
-            if ($welcome !== '') {
+            if ($welcome !== '' && $argument !== '') {
                 $this->send($user, $welcome, protected: true, boldHeading: false);
             }
         }
@@ -175,6 +175,14 @@ trait CustomerCourses
     {
         if ($argument === '' && $this->allowProjects && ! $this->hasPublishedCourses() && $this->sellerOnboarding !== null) {
             ($this->sellerOnboarding)($user, $this->language($user));
+
+            return;
+        }
+        if ($argument === '') {
+            $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["preview_product_{$user}"]);
+            $welcome = $this->setting('welcome_'.$this->language($user));
+            $this->sendLearnerKeyboard($user, $welcome !== '' ? $welcome : $this->ui($user, 'welcome_default'));
+            $this->menu($user);
 
             return;
         }
@@ -329,7 +337,8 @@ trait CustomerCourses
                 $buttons[] = $this->button($this->ui($user, 'support_inbox'), 'support_inbox:0');
             }
         }
-        $this->sendSlot($user, 'home_intro', $this->ui($user, 'home_intro'), array_chunk($buttons, 2), protected: true);
+        $defaultIntro = $this->allowProjects ? $this->ui($user, 'home_intro') : $this->ui($user, 'project_home_intro');
+        $this->sendSlot($user, 'home_intro', $defaultIntro, array_chunk($buttons, 2), protected: true);
     }
 
     private function pages(int $user, array $buttons, string $action, int $page, bool $more, array $back, bool $admin = false): array
