@@ -8,4 +8,7 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('bot:tick')->everyMinute()->withoutOverlapping();
+Schedule::call(static fn (): int => Artisan::call('bot:tick'))
+    ->name('bot:tick')
+    ->everyMinute()
+    ->withoutOverlapping();

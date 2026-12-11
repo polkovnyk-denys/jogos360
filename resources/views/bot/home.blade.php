@@ -79,9 +79,13 @@
                         @else
                             Зафиксированных запусков <code>bot:tick</code> в журнале ещё не было.
                         @endif
-                        Проверьте cron на сервере (должен запускаться каждую минуту):
+                        Проверьте cron на сервере (нужен CLI <code>php</code> ≥ 8.2, а не <code>lsphp</code>; запуск каждую минуту):
                     </p>
                     <pre class="code-scroll" role="region" aria-label="Команда cron для планировщика" tabindex="0"><code>{{ $monitor['cronCommand'] }}</code></pre>
+                    <p class="subtext">
+                        SAPI: <code>{{ $monitor['phpSapi'] }}</code> · <code>proc_open</code>: {{ $monitor['procOpenAvailable'] ? 'доступна' : 'отключена (используйте прямой вызов bot:tick)' }}.
+                        Если <code>schedule:run</code> не подходит, можно вызывать напрямую: <code>{{ $monitor['directCronCommand'] }}</code>
+                    </p>
                 </div>
             @endif
 

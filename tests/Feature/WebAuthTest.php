@@ -145,6 +145,7 @@ final class WebAuthTest extends TestCase
             ->assertSee('Планировщик и очереди · последние 10 минут')
             ->assertSeeText('Планировщик bot:tick не запускался за последние 10 минут')
             ->assertSee('schedule:run')
+            ->assertDontSee('/usr/local/bin/lsphp')
             ->assertSee('Свежее сообщение автоматизации')
             ->assertSee('Ошибка Telegram (403): blocked')
             ->assertDontSee('Старое событие 15 мин назад')
@@ -170,6 +171,10 @@ final class WebAuthTest extends TestCase
         $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => 0, 'id' => 2, 'state' => 'pending']);
         $this->assertDatabaseHas('bot_queue_logs', ['queue' => 'tick', 'status' => 'tick_ok']);
         $this->assertDatabaseHas('bot_queue_logs', ['queue' => 'automation', 'status' => 'sent', 'user_id' => 701]);
+
+        $ticksBeforeSchedule = DB::table('bot_queue_logs')->where('queue', 'tick')->count();
+        $this->artisan('schedule:run')->assertSuccessful();
+        $this->assertSame($ticksBeforeSchedule + 1, DB::table('bot_queue_logs')->where('queue', 'tick')->count());
 
         $this->actingAs($user)
             ->get('/queues')

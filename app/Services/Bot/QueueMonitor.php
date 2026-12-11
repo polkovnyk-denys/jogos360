@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Exception;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\Process\PhpExecutableFinder;
 
 final class QueueMonitor
 {
@@ -180,7 +181,7 @@ final class QueueMonitor
             })
             ->all();
 
-        $phpBin = PHP_BINARY !== '' ? PHP_BINARY : 'php';
+        $phpBin = $this->resolveCliPhpBinary();
 
         return [
             'now' => $now,
@@ -204,7 +205,10 @@ final class QueueMonitor
             ],
             'pendingJobs' => $pendingJobs,
             'logs' => $logs,
+            'phpSapi' => PHP_SAPI,
+            'procOpenAvailable' => function_exists('proc_open'),
             'cronCommand' => '* * * * * cd '.base_path().' && '.$phpBin.' artisan schedule:run >> /dev/null 2>&1',
+            'directCronCommand' => '* * * * * cd '.base_path().' && '.$phpBin.' artisan bot:tick >> /dev/null 2>&1',
         ];
     }
 
@@ -253,6 +257,25 @@ final class QueueMonitor
     private function formatClock(int $timestamp, DateTimeZone $tz): string
     {
         return (new DateTimeImmutable("@{$timestamp}"))->setTimezone($tz)->format('H:i:s');
+    }
+
+    private function resolveCliPhpBinary(): string
+    {
+        if (\in_array(\PHP_SAPI, ['cli', 'cli-server', 'phpdbg'], true)
+            && PHP_BINARY !== ''
+            && ! preg_match('/(?:lsphp|php-fpm|cgi)/i', basename(PHP_BINARY))) {
+            return PHP_BINARY;
+        }
+        $cliInBindir = \PHP_BINDIR.(\DIRECTORY_SEPARATOR === '\\' ? '\\php.exe' : '/php');
+        if (@is_executable($cliInBindir) && ! @is_dir($cliInBindir)) {
+            return $cliInBindir;
+        }
+        $found = (new PhpExecutableFinder)->find(false);
+        if (is_string($found) && $found !== '' && ! preg_match('/(?:lsphp|php-fpm|cgi)/i', basename($found))) {
+            return $found;
+        }
+
+        return 'php';
     }
 
     private function formatTime(int $timestamp, DateTimeZone $tz): string
