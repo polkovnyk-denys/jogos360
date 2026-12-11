@@ -2487,25 +2487,27 @@ final class BotTest extends TestCase
         $this->assertDatabaseMissing('bot_automation_jobs', ['store_id' => $projectId, 'rule_id' => 1]);
         $this->assertStringContainsString('Автоматические сценарии для событий всего бота.', $lastFor(510)['text'] ?? '');
 
-        // Reset home_intro: /start sends no inline menu (Catalog / Resources / Support / Inbox) and immediately opens Plans catalog
+        // Reset home_intro: with 1 published product, /start skips "Выбор продукта" and opens Tariff Plans directly without "Каталог" button
         $push($this->telegramCallback(510, "p{$projectId}|cb_msg_reset:home_intro.ru", $updateId++));
         $pushProject($this->message(704, '/start', 94));
         $pushProject($this->telegramCallback(704, 'set_language:ru', 95));
         $buyerStartMsg = $lastBuyer(704);
         $buyerStartCallbacks = array_column(array_merge(...$buyerStartMsg['reply_markup']['inline_keyboard']), 'callback_data');
-        $this->assertSame('Выбирайте подходящий продукт:', $buyerStartMsg['text'] ?? '');
-        $this->assertSame(['product:1'], $buyerStartCallbacks);
+        $this->assertStringContainsString('Клубный продукт', $buyerStartMsg['text'] ?? '');
+        $this->assertSame(['tariff:2', 'tariff:1'], $buyerStartCallbacks);
+        $this->assertNotContains('catalog:0', $buyerStartCallbacks);
         $this->assertNotContains('mine:0', $buyerStartCallbacks);
         $this->assertNotContains('support', $buyerStartCallbacks);
         $this->assertNotContains('support_inbox:0', $buyerStartCallbacks);
         $this->assertNotContains('notifications', $buyerStartCallbacks);
         $this->assertNotContains('language', $buyerStartCallbacks);
 
-        // Even project owner / support agent sees no Catalog/Resources/Support/Inbox inline menu on /start
+        // Even project owner / support agent skips product selector with 1 product and sees no Catalog/Inbox buttons
         $pushProject($this->message(510, '/start', 195));
         $pushProject($this->telegramCallback(510, 'set_language:ru', 196));
         $ownerStartCallbacks = array_column(array_merge(...$lastBuyer(510)['reply_markup']['inline_keyboard']), 'callback_data');
-        $this->assertSame(['product:1'], $ownerStartCallbacks);
+        $this->assertSame(['tariff:2', 'tariff:1'], $ownerStartCallbacks);
+        $this->assertNotContains('catalog:0', $ownerStartCallbacks);
         $this->assertNotContains('support_inbox:0', $ownerStartCallbacks);
 
         // Add Day 1..Day 29 lessons to Course #1 + a separate Resource #2 whose lesson unlocks on Day 1
@@ -2611,6 +2613,17 @@ final class BotTest extends TestCase
         $this->assertNotContains('Клубный продукт', $expiredResources);
         $this->assertNotContains('Бонус дня 1', $expiredResources);
 
+        // Adding and publishing a 2nd product restores "Выбор продукта" and "📚 Каталог" under product tariffs, while keeping cb_msg_toggle working
+        $push($this->telegramCallback(510, "p{$projectId}|new_product", $updateId++));
+        $push($this->message(510, 'Второй продукт', $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|prod_toggle:2", $updateId++));
+        $pushProject($this->message(704, '/start', 107));
+        $twoProductsStart = $lastBuyer(704);
+        $this->assertSame('Выбирайте подходящий продукт:', $twoProductsStart['text'] ?? '');
+        $this->assertSame(['product:2', 'product:1'], array_column(array_merge(...$twoProductsStart['reply_markup']['inline_keyboard']), 'callback_data'));
+        $pushProject($this->telegramCallback(704, 'product:1', 112));
+        $this->assertContains('catalog:0', array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'callback_data'));
+
         // Bot-wide message slot toggle: disabling "Выбор продукта" stops sending it on /start and catalog:0 across all languages
         $push($this->telegramCallback(510, "p{$projectId}|cb_msg_toggle:course_catalog.ru", $updateId++));
         $disabledCard = $lastFor(510);
@@ -2621,7 +2634,7 @@ final class BotTest extends TestCase
         $this->assertContains('⏸ Выбор продукта', array_column(array_merge(...$lastFor(510)['reply_markup']['inline_keyboard']), 'text'));
 
         $beforeStartMsgs = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count();
-        $pushProject($this->message(704, '/start', 107));
+        $pushProject($this->message(704, '/start', 113));
         $afterStartMsgs = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count();
         $this->assertSame($beforeStartMsgs + 1, $afterStartMsgs);
         $this->assertStringContainsString('Добро пожаловать!', $lastBuyer(704)['text'] ?? '');

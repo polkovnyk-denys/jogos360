@@ -22,6 +22,14 @@ trait ProductStorefront
             && (int) ($decoded['expires_at'] ?? 0) >= time();
     }
 
+    private function hasMultipleCatalogItems(): bool
+    {
+        $products = (int) ($this->row('SELECT COUNT(*) AS count FROM {{read:products}} WHERE published = 1')['count'] ?? 0);
+        $courses = (int) ($this->row('SELECT COUNT(*) AS count FROM {{read:courses}} WHERE published = 1')['count'] ?? 0);
+
+        return ($products + $courses) > 1;
+    }
+
     private function sendProductClosed(int $user): void
     {
         $buttons = [[$this->button($this->ui($user, 'catalog'), 'catalog:0')]];
@@ -126,11 +134,16 @@ trait ProductStorefront
         } elseif ($folderId > 0) {
             $buttons[] = [$this->button($this->ui($user, 'back'), "product:{$id}")];
         } else {
-            $row = [$this->button($this->ui($user, 'catalog'), 'catalog:0')];
+            $row = [];
+            if ($this->hasMultipleCatalogItems()) {
+                $row[] = $this->button($this->ui($user, 'catalog'), 'catalog:0');
+            }
             if ($this->allowProjects) {
                 $row[] = $this->button($this->ui($user, 'home'), 'menu');
             }
-            $buttons[] = $row;
+            if ($row !== []) {
+                $buttons[] = $row;
+            }
         }
 
         if (($product['media_kind'] ?? '') !== '' && ($product['file_id'] ?? '') !== '' && $this->hasBot()) {

@@ -465,6 +465,11 @@ trait CustomerCourses
 
         $products = $this->query('SELECT * FROM {{read:products}} WHERE published = 1 ORDER BY id DESC')->fetchAll();
         $courses = $this->query('SELECT * FROM {{read:courses}} WHERE published = 1 ORDER BY id DESC')->fetchAll();
+        if ($page === 0 && count($products) === 1 && $courses === []) {
+            $this->product($user, (int) $products[0]['id']);
+
+            return;
+        }
         $entries = [];
         foreach ($products as $p) {
             $entries[] = ['label' => $p['title'], 'action' => "product:{$p['id']}"];
