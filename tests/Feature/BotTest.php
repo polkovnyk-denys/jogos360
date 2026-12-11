@@ -953,10 +953,12 @@ final class BotTest extends TestCase
         ], $lastKeyboard());
 
         $push($this->telegramCallback(17, 'cb_msg_slot:home_intro.en', 4));
+        $this->assertStringContainsString('— Статус: Включено', Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['text'] ?? '');
         $this->assertSame([
             'cb_msg_edit:home_intro.en',
             'cb_msg_reset:home_intro.en',
             'cb_msg_preview:home_intro.en',
+            'cb_msg_toggle:home_intro.en',
             'cb_msgs:lang.en',
         ], $lastKeyboard());
 
@@ -1013,6 +1015,22 @@ final class BotTest extends TestCase
             ->assertOk()
             ->assertSee('Read user agreement')
             ->assertSee('?start=doc_user_agreement');
+
+        // Disabling a legal slot hides its button from /terms and web checkout and skips doc: while preserving saved content
+        $push($this->telegramCallback(17, 'cb_msg_toggle:privacy_policy.en', 160));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'slot_disabled_privacy_policy', 'value' => '1']);
+        $push($this->message(41, '/terms', 161));
+        $termsAfterDisable = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->last()[0]['reply_markup']['inline_keyboard'];
+        $this->assertNotContains('https://bot.test/privacy.pdf', array_column(array_merge(...$termsAfterDisable), 'url'));
+        $this->get('/api/bot/checkout?checkout=course&store=main&course=1&lang=en')
+            ->assertOk()
+            ->assertDontSee('https://bot.test/privacy.pdf');
+        $docCallsBefore = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 41)->count();
+        $push($this->telegramCallback(41, 'doc:privacy_policy', 162));
+        $docCallsAfter = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 41)->count();
+        $this->assertSame($docCallsBefore, $docCallsAfter);
+        $push($this->telegramCallback(17, 'cb_msg_toggle:privacy_policy.en', 163));
+        $this->assertDatabaseMissing('bot_bot_settings', ['store_id' => 0, 'name' => 'slot_disabled_privacy_policy']);
 
         $push($this->telegramCallback(17, 'cb_msg_reset:privacy_policy.en', 16));
         $this->assertDatabaseMissing('bot_bot_messages', ['store_id' => 0, 'locale' => 'en', 'slot' => 'privacy_policy']);
@@ -2592,6 +2610,42 @@ final class BotTest extends TestCase
         $expiredResources = array_column(array_merge(...$expiredMsg['reply_markup']['inline_keyboard']), 'text');
         $this->assertNotContains('Клубный продукт', $expiredResources);
         $this->assertNotContains('Бонус дня 1', $expiredResources);
+
+        // Bot-wide message slot toggle: disabling "Выбор продукта" stops sending it on /start and catalog:0 across all languages
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_toggle:course_catalog.ru", $updateId++));
+        $disabledCard = $lastFor(510);
+        $this->assertStringContainsString('— Статус: Отключено', $disabledCard['text']);
+        $this->assertContains('🟢 Включить', array_column(array_merge(...$disabledCard['reply_markup']['inline_keyboard']), 'text'));
+
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msgs:lang.en", $updateId++));
+        $this->assertContains('⏸ Выбор продукта', array_column(array_merge(...$lastFor(510)['reply_markup']['inline_keyboard']), 'text'));
+
+        $beforeStartMsgs = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count();
+        $pushProject($this->message(704, '/start', 107));
+        $afterStartMsgs = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count();
+        $this->assertSame($beforeStartMsgs + 1, $afterStartMsgs);
+        $this->assertStringContainsString('Добро пожаловать!', $lastBuyer(704)['text'] ?? '');
+        $this->assertStringNotContainsString('Выбирайте подходящий продукт', $lastBuyer(704)['text'] ?? '');
+
+        $beforeCatalogCalls = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count();
+        $pushProject($this->telegramCallback(704, 'catalog:0', 108));
+        $this->assertSame($beforeCatalogCalls, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count());
+
+        // Disabling order_email skips email step straight to Stars invoice; disabling payment_received skips post-purchase message
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_toggle:order_email.ru", $updateId++));
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_toggle:payment_received.ru", $updateId++));
+        $invoicesBeforeSkip = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendInvoice'))->count();
+        $pushProject($this->telegramCallback(704, 'tariff_terms:1', 109));
+        $this->assertCount($invoicesBeforeSkip + 1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendInvoice')));
+
+        $paidMsgsBefore = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count();
+        $pushProject($this->telegramCallback(704, 'test_buy_tariff:1', 110));
+        $this->assertSame($paidMsgsBefore, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && $r['chat_id'] === 704)->count());
+
+        // Re-enabling "Выбор продукта" restores catalog delivery immediately
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_toggle:course_catalog.ru", $updateId++));
+        $pushProject($this->message(704, '/start', 111));
+        $this->assertSame('Выбирайте подходящий продукт:', $lastBuyer(704)['text'] ?? '');
     }
 
     private function enableServiceNotifications(): void

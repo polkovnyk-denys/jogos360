@@ -26,6 +26,9 @@ trait SupportDesk
 
     private function support(int $user): void
     {
+        if (! $this->isSlotEnabled('support_intro')) {
+            return;
+        }
         $contact = $this->setting('support', $this->support);
         $buttons = [];
         $text = $this->ui($user, 'support_intro');

@@ -309,6 +309,9 @@ trait CustomerCourses
 
     private function sendSubscriptionGate(int $user, array $missing, bool $retry): void
     {
+        if (! $this->isSlotEnabled('subscription_required')) {
+            return;
+        }
         $buttons = [];
         foreach ($missing as $chat) {
             $label = $chat['title'] !== '' ? $chat['title'] : $this->ui($user, 'open_channel');

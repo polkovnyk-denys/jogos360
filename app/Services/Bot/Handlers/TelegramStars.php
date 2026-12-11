@@ -171,7 +171,7 @@ trait TelegramStars
             return;
         }
 
-        if (ServiceNotifications::enabled() && $order['buyer_email'] === null && ! $skipEmail) {
+        if (ServiceNotifications::enabled() && $this->isSlotEnabled('order_email') && $order['buyer_email'] === null && ! $skipEmail) {
             $savedEmail = ServiceNotifications::email(
                 (string) ($this->row('SELECT email FROM {{read:subscribers}} WHERE user_id = ?', [$user])['email'] ?? ''),
             );

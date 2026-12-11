@@ -82,6 +82,11 @@ trait BotMessages
         };
     }
 
+    private function isSlotEnabled(string $slot): bool
+    {
+        return isset(self::BOT_MESSAGE_SLOTS[$slot]) && $this->setting("slot_disabled_{$slot}") !== '1';
+    }
+
     private function sendSlot(
         int $user,
         string $slot,
@@ -90,6 +95,9 @@ trait BotMessages
         bool $protected = false,
         array $replace = [],
     ): void {
+        if (! $this->isSlotEnabled($slot)) {
+            return;
+        }
         $locale = $this->control === null ? $this->language($user) : $this->sellingLocale();
         $custom = $this->botMessageSlot($locale, $slot);
         $text = ($custom['body'] ?? '') !== '' ? $this->replacePlaceholders($custom['body'], $replace) : $defaultText;
@@ -108,6 +116,9 @@ trait BotMessages
     {
         $configured = [];
         foreach (self::LEGAL_SLOTS as $slot) {
+            if (! $this->isSlotEnabled($slot)) {
+                continue;
+            }
             $row = $this->botMessageSlot($locale, $slot);
             if ($row && (($row['body'] ?? '') !== '' || ($row['media_kind'] ?? '') !== '' || ($row['url'] ?? '') !== '')) {
                 $configured[$slot] = $row;
@@ -151,7 +162,7 @@ trait BotMessages
 
     private function sendLegalSlot(int $user, string $slot): void
     {
-        if (! in_array($slot, self::LEGAL_SLOTS, true)) {
+        if (! in_array($slot, self::LEGAL_SLOTS, true) || ! $this->isSlotEnabled($slot)) {
             return;
         }
         $locale = $this->control === null ? $this->language($user) : $this->sellingLocale();
@@ -212,9 +223,11 @@ trait BotMessages
 
         $buttons = [];
         foreach (array_keys(self::BOT_MESSAGE_SLOTS) as $slot) {
+            $enabled = $this->isSlotEnabled($slot);
             $row = $this->botMessageSlot($locale, $slot);
             $customized = $row && (($row['body'] ?? '') !== '' || ($row['media_kind'] ?? '') !== '' || ($row['url'] ?? '') !== '');
-            $buttons[] = [$this->button(($customized ? '● ' : '').$this->adminUi($user, 'slot_'.$slot), "cb_msg_slot:{$slot}.{$locale}")];
+            $prefix = ! $enabled ? '⏸ ' : ($customized ? '● ' : '');
+            $buttons[] = [$this->button($prefix.$this->adminUi($user, 'slot_'.$slot), "cb_msg_slot:{$slot}.{$locale}")];
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_msgs_lang', ['name' => BotLocale::NAMES[$locale]]), 'cb_msgs:langs')];
         $buttons[] = [$this->button($this->adminUi($user, 'btn_msgs_welcome'), 'cb_msgs:welcome')];
@@ -235,6 +248,7 @@ trait BotMessages
             return;
         }
         $this->saveSession($user, ['type' => 'custom_msg', 'slot' => $slot, 'locale' => $locale]);
+        $enabled = $this->isSlotEnabled($slot);
         $row = $this->botMessageSlot($locale, $slot);
         $mediaKind = $row['media_kind'] ?? '';
         $media = $mediaKind !== ''
@@ -248,6 +262,7 @@ trait BotMessages
             'slot' => $this->adminUi($user, 'slot_'.$slot),
             'name' => BotLocale::NAMES[$locale],
             'code' => $locale,
+            'state' => $this->adminUi($user, $enabled ? 'msg_state_on' : 'msg_state_off'),
             'media' => $media,
             'status' => $msgStatus,
             'body' => mb_strimwidth($currentText, 0, 1200, '…'),
@@ -264,6 +279,7 @@ trait BotMessages
         } else {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_preview'), "cb_msg_preview:{$slot}.{$locale}")];
         }
+        $buttons[] = [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_msg_toggle:{$slot}.{$locale}")];
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "cb_msgs:lang.{$locale}")];
         $this->send($user, $text, $buttons);
     }
@@ -343,6 +359,21 @@ trait BotMessages
              ON CONFLICT(store_id, locale, slot) DO UPDATE SET body = excluded.body, media_kind = excluded.media_kind, file_id = excluded.file_id, url = excluded.url',
             [$locale, $slot, $body, $mediaKind, $fileId, $url],
         );
+    }
+
+    private function toggleBotMessageSlot(int $user, string $argument): void
+    {
+        [$slot, $locale] = array_pad(explode('.', $argument, 2), 2, $this->sellingLocale());
+        if (! isset(self::BOT_MESSAGE_SLOTS[$slot]) || ! BotLocale::supports($locale)) {
+            return;
+        }
+        $key = "slot_disabled_{$slot}";
+        if ($this->setting($key) === '1') {
+            $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', [$key]);
+        } else {
+            $this->setSetting($key, '1');
+        }
+        $this->botMessageSlotCard($user, "{$slot}.{$locale}");
     }
 
     private function resetBotMessage(int $user, string $argument): void

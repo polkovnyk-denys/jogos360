@@ -456,7 +456,7 @@ trait WebCheckout
                 $content .= "<p>{$text('gift_ready')}</p><p><code>{$link}</code></p><div class='actions'><a class='primary' href='{$link}'>{$text('gift_open_link')}</a></div>";
             } else {
                 $link = e("https://t.me/{$username}?start=claim_{$code}");
-                $paidSlot = $this->botMessageSlot($locale, 'payment_received');
+                $paidSlot = $this->isSlotEnabled('payment_received') ? $this->botMessageSlot($locale, 'payment_received') : null;
                 $paidInfo = ($paidSlot['body'] ?? '') !== '' ? e($paidSlot['body']).' ' : '';
                 $content .= "<p>{$paidInfo}{$text('claim_instructions')}</p><div class='actions'><a class='primary' href='{$link}'>{$text('claim_course')}</a></div>";
             }

@@ -135,6 +135,7 @@ trait CourseAdministration
             'cb_msg_reset' => $this->resetBotMessage($user, $argument),
             'cb_msg_del_media' => $this->deleteBotMessageMedia($user, $argument),
             'cb_msg_preview' => $this->previewBotMessage($user, $argument),
+            'cb_msg_toggle' => $this->toggleBotMessageSlot($user, $argument),
             'cb_utm' => $this->utmList($user, min($id, 1_000_000)),
             'cb_utm_new' => $this->beginUtmCreate($user),
             'cb_utm_target' => $this->selectUtmTarget($user, $id),
