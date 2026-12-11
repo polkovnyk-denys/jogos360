@@ -6,6 +6,7 @@ namespace App\Services\Bot\Platform;
 
 use App\Services\Bot\BotLocale;
 use App\Services\Bot\Persistence\StoreDatabase;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
 use Closure;
@@ -46,6 +47,13 @@ final class ProjectsManager
                 $this->bot($project)->tick();
             } catch (Throwable $exception) {
                 error_log("Проект @{$project['username']}: ".$exception->getMessage());
+                QueueMonitor::record(
+                    'tick',
+                    'tick_error',
+                    "Проект #{$project['id']}: {$exception->getMessage()}",
+                    (int) $project['id'],
+                    reference: "project:{$project['id']}",
+                );
             }
         }
     }

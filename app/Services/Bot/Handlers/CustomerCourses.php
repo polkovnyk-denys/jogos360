@@ -399,7 +399,10 @@ trait CustomerCourses
                 $buttons[] = [$this->button($course['title'], "course:{$course['id']}")];
             }
             $title = $this->ui($user, 'my_courses');
-            $text = $courses ? $title : $title."\n\n".$this->ui($user, 'no_courses');
+            $body = $courses !== []
+                ? $this->ui($user, 'my_resources_intro')
+                : $this->ui($user, 'my_resources_empty');
+            $text = $title."\n\n".$body;
             $paged = $this->pages($user, $buttons, 'mine:', $page, count($courses) === $limit, [$this->button($this->ui($user, 'home'), 'menu')]);
             $this->send($user, $text, $paged);
 
@@ -421,8 +424,9 @@ trait CustomerCourses
         foreach (array_slice($slice, 0, BotConfig::PAGE) as $entry) {
             $buttons[] = [$this->button($entry['label'], $entry['action'])];
         }
-        $title = $this->ui($user, 'course_catalog');
-        $text = $slice ? $title : $title."\n\n".$this->ui($user, 'no_courses');
+        $catalogText = $this->ui($user, 'course_catalog');
+        $heading = strtok($catalogText, "\n") ?: $catalogText;
+        $text = $slice ? $catalogText : $heading."\n\n".$this->ui($user, 'no_courses');
         $paged = $this->pages($user, $buttons, 'catalog:', $page, count($slice) === $limit,
             [$this->button($this->ui($user, 'home'), 'menu')]);
         $this->sendSlot($user, 'course_catalog', $text, $paged);
@@ -472,7 +476,11 @@ trait CustomerCourses
                 return;
             }
         }
-        $text = "{$course['title']}\n\n{$course['description']}";
+        $description = trim((string) ($course['description'] ?? ''));
+        if ($description === '' || $description === trim((string) $course['title'])) {
+            $description = $this->ui($user, $access ? 'resource_default_unlocked' : 'resource_default_offer');
+        }
+        $text = "{$course['title']}\n\n{$description}";
         if ($access) {
             $text .= $access['expires_at']
                 ? "\n\n".$this->ui($user, 'access_until').$this->date($access['expires_at'], $user)
@@ -620,7 +628,7 @@ trait CustomerCourses
         $back = $this->button($this->ui($user, 'back_lessons'), "learn:{$lesson['course_id']}.0");
         $unlock = $access['started_at'] + $lesson['delay_days'] * BotConfig::DAY;
         if ($unlock > time()) {
-            $this->send($user, "{$lesson['title']}\n".$this->ui($user, 'available_from').$this->date($unlock, $user), [[$back]], protected: true);
+            $this->send($user, "{$lesson['title']}\n\n".$this->ui($user, 'available_from').$this->date($unlock, $user), [[$back]], protected: true);
 
             return;
         }

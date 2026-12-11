@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Bot\Notifications;
 
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
 use Illuminate\Support\Facades\DB;
@@ -105,6 +106,7 @@ final class ServiceNotifications
                     'notification_id' => $message->id,
                     'telegram_code' => $exception->getCode(),
                 ]);
+                QueueMonitor::record('service', 'retry', "Уведомление #{$message->id} ({$message->event_key}): {$exception->getMessage()}", reference: "service:{$message->id}");
                 if (in_array($exception->getCode(), [0, 401, 403, 429], true)) {
                     break;
                 }
@@ -113,6 +115,7 @@ final class ServiceNotifications
             }
 
             (clone $table)->where('id', $message->id)->update(['sent_at' => time(), 'message' => null]);
+            QueueMonitor::record('service', 'sent', "Уведомление #{$message->id} ({$message->event_key}): доставлено", reference: "service:{$message->id}");
         }
     }
 }

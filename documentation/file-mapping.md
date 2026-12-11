@@ -11,7 +11,7 @@
 | Раздел «Мой бот» (настройки, сообщения, UTM, формы, промокоды, подарки, донаты) | `ChatBotAdministration.php`, `BotMessages.php`, `BotForms.php`, `PromoAdministration.php`, `GiftsAndDonations.php` в `app/Services/Bot/Handlers` |
 | Поддержка, цепочки, рассылки и сообщества | `SupportDesk.php`, `CourseAutomation.php`, `TelegramCommunities.php` в `app/Services/Bot/Handlers` |
 | Объявления платформы авторам | `app/Services/Bot/Platform/AnnouncesToAuthors.php` |
-| Сервисные уведомления об оплатах и регистрации продавцов | `app/Services/Bot/Notifications/ServiceNotifications.php`, `bot_service_notifications` |
+| Сервисные уведомления об оплатах и журнал очередей | `app/Services/Bot/Notifications/ServiceNotifications.php`, `bot_service_notifications`, `app/Services/Bot/QueueMonitor.php`, `bot_queue_logs` |
 | Провайдеры, заказы и проверка платежа | `app/Services/Bot/Payments` (`CheckoutService.php`, `PaymentGateways.php`) |
 | Адаптеры платёжных систем | `app/Services/Bot/Payments/Gateways` |
 | Хранилище, импорт и миграции | `app/Services/Bot/Persistence` (`StoreDatabase.php`, `LegacyImporter.php`), `database/migrations/*` |

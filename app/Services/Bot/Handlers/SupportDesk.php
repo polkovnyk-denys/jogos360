@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramError;
 use PDO;
 
@@ -317,6 +318,7 @@ trait SupportDesk
                 if ($row['side'] === 'customer') {
                     if (! $this->canHandleTickets($user) || ! in_array($user, $this->supportRecipients(), true)) {
                         $this->query("UPDATE bot_support_deliveries SET state = 'skipped' WHERE {{store}} = store_id AND id = ?", [$row['delivery_id']]);
+                        QueueMonitor::record('support', 'skipped', "Обращение #{$ticket}: получатель снят с поддержки", $this->database->storeId, (int) $user, "support:{$row['delivery_id']}:t{$ticket}");
 
                         continue;
                     }
@@ -334,6 +336,7 @@ trait SupportDesk
                     ]);
                 }
                 $this->query("UPDATE bot_support_deliveries SET state = 'sent' WHERE {{store}} = store_id AND id = ?", [$row['delivery_id']]);
+                QueueMonitor::record('support', 'sent', "Обращение #{$ticket} ({$row['side']}): доставлено", $this->database->storeId, (int) $user, "support:{$row['delivery_id']}:t{$ticket}");
                 if ($messageId === null) {
                     usleep(80_000);
                 }
@@ -341,9 +344,11 @@ trait SupportDesk
                 $attempts = $row['attempts'] + 1;
                 if (in_array($exception->getCode(), [400, 403], true) || $attempts >= 8) {
                     $this->query("UPDATE bot_support_deliveries SET state = 'failed', attempts = ? WHERE {{store}} = store_id AND id = ?", [$attempts, $row['delivery_id']]);
+                    QueueMonitor::record('support', 'failed', "Обращение #{$ticket}: {$exception->getMessage()}", $this->database->storeId, (int) $user, "support:{$row['delivery_id']}:t{$ticket}");
                 } else {
                     $this->query('UPDATE bot_support_deliveries SET due_at = ?, attempts = ? WHERE {{store}} = store_id AND id = ?',
                         [time() + min(3600, 60 * 2 ** $attempts), $attempts, $row['delivery_id']]);
+                    QueueMonitor::record('support', 'retry', "Обращение #{$ticket}: повтор #{$attempts} — {$exception->getMessage()}", $this->database->storeId, (int) $user, "support:{$row['delivery_id']}:t{$ticket}");
                 }
                 if ($exception->getCode() === 429) {
                     break;

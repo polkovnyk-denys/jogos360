@@ -567,7 +567,7 @@ trait WebCheckout
         $title = BotLocale::text($locale, 'donate_title');
         $state = $donation['state'];
         if ($state === 'paid') {
-            $content = "<p>{$text('donate_thanks')}</p>";
+            $content = '<p>'.nl2br($text('donate_thanks')).'</p>';
         } elseif ($state === 'pending') {
             $refresh = e($statusUrl);
             if ($donation['provider'] === 'manual' && $donation['transfer_reference'] === null) {

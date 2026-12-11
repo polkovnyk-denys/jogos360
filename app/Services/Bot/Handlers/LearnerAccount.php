@@ -176,7 +176,7 @@ trait LearnerAccount
         }
         $rows[] = [$this->button($this->ui($user, 'tz_manual'), 'my_tz_input')];
         $rows[] = [$this->button($this->ui($user, 'back'), 'my_account')];
-        $this->send($user, $this->ui($user, 'tz_choose')."\n{$current}", $rows);
+        $this->send($user, $this->ui($user, 'tz_choose')." {$current}", $rows);
     }
 
     private function setLearnerTimezone(int $user, string $tz): void

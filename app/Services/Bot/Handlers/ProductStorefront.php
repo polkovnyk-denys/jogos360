@@ -72,9 +72,8 @@ trait ProductStorefront
         $id = (int) $product['id'];
         $locale = $preview ? $this->adminLocale($user) : $this->language($user);
         $text = $product['title'];
-        if (($product['description'] ?? '') !== '') {
-            $text .= "\n\n".$product['description'];
-        }
+        $description = trim((string) ($product['description'] ?? ''));
+        $text .= "\n\n".($description !== '' ? $description : BotLocale::text($locale, 'product_default_desc'));
         if ($promo !== null) {
             $text .= "\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
         }
@@ -187,7 +186,7 @@ trait ProductStorefront
             ? BotLocale::text($locale, 'free_badge')
             : $this->formatMoneyAmount($tariff['currency'], $amount);
 
-        $text = "{$product['title']}\n{$tariff['title']}\n\n"
+        $text = "{$product['title']} — {$tariff['title']}\n\n"
             .$this->ui($user, 'access_period')."{$period}\n"
             .$this->ui($user, 'tariff_price_line', ['price' => $price]);
         if ($promo !== null) {

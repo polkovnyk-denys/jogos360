@@ -495,7 +495,7 @@ trait ProductAdministration
 
         if ($resources === []) {
             $courseId = $this->transaction(function () use ($product, $productId): int {
-                $desc = ($product['description'] ?? '') !== '' ? $product['description'] : $product['title'];
+                $desc = trim((string) ($product['description'] ?? ''));
                 $title = mb_strimwidth($product['title'], 0, 40, '');
                 $this->query(
                     'INSERT INTO bot_courses (store_id, id, product_id, title, description, stars, days) VALUES ({{store}}, {{next:courses}}, ?, ?, ?, 0, 0)',

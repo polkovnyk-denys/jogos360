@@ -6,6 +6,7 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramError;
 use PDO;
 
@@ -383,23 +384,31 @@ trait CourseAutomation
         $now = time();
         $this->scheduleExpiry($now);
         $jobs = $this->query(
-            "SELECT j.*, r.enabled FROM {{read:automation_jobs:j}} JOIN {{read:automation_rules:r}} ON r.id = j.rule_id
+            "SELECT j.*, r.enabled, r.event FROM {{read:automation_jobs:j}} JOIN {{read:automation_rules:r}} ON r.id = j.rule_id
              WHERE j.state = 'pending' AND j.due_at <= ? ORDER BY j.due_at, j.id LIMIT 100",
             [$now],
         )->fetchAll();
 
         foreach ($jobs as $job) {
-            $user = $job['user_id'];
+            $user = (int) $job['user_id'];
+            $storeId = $this->database->storeId;
+            $ref = "job:{$job['id']}:r{$job['rule_id']}";
+            $prefix = "Правило #{$job['rule_id']} ({$job['event']} · {$job['kind']})";
             $muted = $job['kind'] !== 'tag' && $job['kind'] !== 'invite'
                 && $this->row('SELECT 1 FROM {{read:muted_users}} WHERE user_id = ?', [$user]);
             if (! $job['enabled'] || $muted || ($job['locale'] !== '*' && $this->language($user) !== $job['locale'])) {
+                $reason = ! $job['enabled']
+                    ? 'правило выключено'
+                    : ($muted ? 'уведомления выключены пользователем' : "язык {$this->language($user)} ≠ {$job['locale']}");
                 $this->query("UPDATE bot_automation_jobs SET state = 'skipped' WHERE {{store}} = store_id AND id = ?", [$job['id']]);
+                QueueMonitor::record('automation', 'skipped', "{$prefix}: {$reason}", $storeId, $user, $ref);
 
                 continue;
             }
             if (str_starts_with($job['event_key'], 'purchase:')
                 && $this->row('SELECT 1 FROM {{read:payments}} WHERE id = ? AND refunded_at IS NOT NULL', [(int) substr($job['event_key'], 9)])) {
                 $this->query("UPDATE bot_automation_jobs SET state = 'skipped' WHERE {{store}} = store_id AND id = ?", [$job['id']]);
+                QueueMonitor::record('automation', 'skipped', "{$prefix}: платёж возвращён", $storeId, $user, $ref);
 
                 continue;
             }
@@ -407,6 +416,7 @@ trait CourseAutomation
                 $order = $this->checkout?->order((int) substr($job['event_key'], strlen('external_purchase:')));
                 if (($order['state'] ?? '') !== 'paid') {
                     $this->query("UPDATE bot_automation_jobs SET state = 'skipped' WHERE {{store}} = store_id AND id = ?", [$job['id']]);
+                    QueueMonitor::record('automation', 'skipped', "{$prefix}: заказ не оплачен", $storeId, $user, $ref);
 
                     continue;
                 }
@@ -414,17 +424,20 @@ trait CourseAutomation
             try {
                 $this->runAction($job);
                 $this->query("UPDATE bot_automation_jobs SET state = 'sent' WHERE {{store}} = store_id AND id = ?", [$job['id']]);
+                QueueMonitor::record('automation', 'sent', "{$prefix}: доставлено", $storeId, $user, $ref);
                 usleep(80_000);
             } catch (TelegramError $exception) {
                 error_log($exception->getMessage());
                 $attempts = $job['attempts'] + 1;
                 if (in_array($exception->getCode(), [400, 403], true) || $attempts >= 8) {
                     $this->query("UPDATE bot_automation_jobs SET state = 'failed', attempts = ? WHERE {{store}} = store_id AND id = ?", [$attempts, $job['id']]);
+                    QueueMonitor::record('automation', 'failed', "{$prefix}: {$exception->getMessage()}", $storeId, $user, $ref);
 
                     continue;
                 }
                 $this->query('UPDATE bot_automation_jobs SET due_at = ?, attempts = ? WHERE {{store}} = store_id AND id = ?',
                     [time() + min(3600, 60 * 2 ** $attempts), $attempts, $job['id']]);
+                QueueMonitor::record('automation', 'retry', "{$prefix}: повтор #{$attempts} — {$exception->getMessage()}", $storeId, $user, $ref);
                 if ($exception->getCode() === 429) {
                     break;
                 }

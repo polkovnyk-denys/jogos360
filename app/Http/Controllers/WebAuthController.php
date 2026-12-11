@@ -4,18 +4,41 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Services\Bot\QueueMonitor;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 final class WebAuthController extends Controller
 {
-    public function home(Request $request): View
+    public function home(Request $request, QueueMonitor $monitor): View
     {
-        return view('bot.home', ['user' => $request->user()]);
+        $user = $request->user();
+
+        return view('bot.home', [
+            'user' => $user,
+            'monitor' => $user !== null
+                ? $monitor->snapshot((string) $request->query('queue', ''), (string) $request->query('status', ''))
+                : null,
+        ]);
+    }
+
+    public function queues(Request $request, QueueMonitor $monitor): View
+    {
+        return $this->home($request, $monitor);
+    }
+
+    public function runTick(Request $request): RedirectResponse
+    {
+        Artisan::call('bot:tick');
+
+        return redirect()
+            ->route('home', array_filter($request->only(['queue', 'status'])))
+            ->with('tick_status', 'Тик планировщика выполнен — журнал за последние 10 минут обновлён.');
     }
 
     public function login(Request $request): RedirectResponse

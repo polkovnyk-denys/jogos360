@@ -1,30 +1,258 @@
 @extends('bot.layout')
 
 @section('title', $user ? 'Кабинет · Jogos' : 'Вход · Jogos')
+@section('main_class', $user ? 'wide' : '')
 
 @section('content')
     @if ($user)
-        <span class="brand">Jogos</span>
-        <h1 id="account-heading">Вы вошли в систему</h1>
-        <p class="lead">Активная сессия подтверждена для зарегистрированного аккаунта.</p>
+        <header class="dash-header">
+            <div>
+                <span class="brand">Jogos</span>
+                <h1 id="account-heading">Вы вошли в систему</h1>
+                <p class="subtext">{{ $user->name }} ({{ $user->email }}) · Авторизован</p>
+            </div>
+            <nav class="dash-nav" aria-label="Действия кабинета">
+                <ul>
+                    <li><a class="btn-outline" href="{{ route('queues.index') }}">Логи очередей</a></li>
+                    <li><a class="btn-outline" href="{{ url('/up') }}">Статус сервера</a></li>
+                    <li>
+                        <form method="POST" action="{{ route('logout') }}">
+                            @csrf
+                            <button type="submit" class="btn-outline">Выйти</button>
+                        </form>
+                    </li>
+                </ul>
+            </nav>
+        </header>
 
-        <dl class="meta">
-            <dt>Имя</dt>
-            <dd>{{ $user->name }}</dd>
-            <dt>E-mail</dt>
-            <dd>{{ $user->email }}</dd>
-            <dt>Состояние</dt>
-            <dd>Авторизован</dd>
-        </dl>
+        @if (session('tick_status'))
+            <div class="status-banner is-ok" role="status" aria-live="polite">
+                <p><span aria-hidden="true">✅</span> {{ session('tick_status') }}</p>
+            </div>
+        @endif
 
-        <form method="POST" action="{{ route('logout') }}" aria-labelledby="account-heading">
-            @csrf
-            <button type="submit" class="primary">Выйти</button>
-        </form>
+        <section class="section" aria-labelledby="queue-status-heading">
+            <div class="section-head">
+                <div>
+                    <h2 id="queue-status-heading">Планировщик и очереди · последние {{ $monitor['windowMinutes'] }} минут</h2>
+                    <p class="subtext">Окно наблюдения: {{ $monitor['sinceFormatted'] }} — {{ $monitor['nowFormatted'] }} ({{ $monitor['timezone'] }})</p>
+                </div>
+                <div class="dash-nav">
+                    <ul>
+                        <li>
+                            <a class="btn-outline" href="{{ route('queues.index', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
+                                <span aria-hidden="true">🔄</span> Обновить
+                            </a>
+                        </li>
+                        <li>
+                            <form method="POST" action="{{ route('queues.tick', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
+                                @csrf
+                                <button type="submit" class="btn-secondary">
+                                    <span aria-hidden="true">▶️</span> Запустить bot:tick сейчас
+                                </button>
+                            </form>
+                        </li>
+                    </ul>
+                </div>
+            </div>
 
-        <div class="links">
-            <a href="{{ url('/up') }}">Статус сервера</a>
-        </div>
+            @if ($monitor['lastTick'] && $monitor['lastTick']['recent'])
+                <div class="status-banner {{ $monitor['lastTick']['status'] === 'tick_error' ? 'is-warn' : 'is-ok' }}">
+                    <p>
+                        @if ($monitor['lastTick']['status'] === 'tick_error')
+                            <span aria-hidden="true">⚠️</span> Планировщик запускался, но зафиксированы ошибки
+                        @else
+                            <span aria-hidden="true">✅</span> Планировщик работает
+                        @endif
+                    </p>
+                    <p>
+                        Последний запуск <code>bot:tick</code>: <strong>{{ $monitor['lastTick']['formatted'] }}</strong>
+                        ({{ $monitor['lastTick']['summary'] }}). Запусков за 10 мин: <strong>{{ $monitor['counts']['ticks'] }}</strong>.
+                    </p>
+                </div>
+            @else
+                <div class="status-banner is-warn" role="alert">
+                    <p><span aria-hidden="true">⚠️</span> Планировщик <code>bot:tick</code> не запускался за последние {{ $monitor['windowMinutes'] }} минут</p>
+                    <p>
+                        @if ($monitor['lastTick'])
+                            Последний известный запуск был: <strong>{{ $monitor['lastTick']['formatted'] }}</strong>.
+                        @else
+                            Зафиксированных запусков <code>bot:tick</code> в журнале ещё не было.
+                        @endif
+                        Проверьте cron на сервере (должен запускаться каждую минуту):
+                    </p>
+                    <pre class="code-scroll" role="region" aria-label="Команда cron для планировщика" tabindex="0"><code>{{ $monitor['cronCommand'] }}</code></pre>
+                </div>
+            @endif
+
+            <div class="stat-grid" aria-label="Сводка за последние 10 минут">
+                <div class="stat-card">
+                    <span class="stat-label">Тиков за 10 мин</span>
+                    <span class="stat-value">{{ $monitor['counts']['ticks'] }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Отправлено</span>
+                    <span class="stat-value">{{ $monitor['counts']['sent'] }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Пропущено</span>
+                    <span class="stat-value">{{ $monitor['counts']['skipped'] }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Повторы / ошибки</span>
+                    <span class="stat-value">{{ $monitor['counts']['retry'] + $monitor['counts']['failed'] }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Ожидают в очереди</span>
+                    <span class="stat-value">{{ $monitor['pending']['total'] }}</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="section" aria-labelledby="queue-logs-heading">
+            <div class="section-head">
+                <h2 id="queue-logs-heading">Журнал отработки очередей за последние {{ $monitor['windowMinutes'] }} минут</h2>
+            </div>
+
+            <search>
+                <form class="filter-bar" method="GET" action="{{ route('queues.index') }}">
+                    <div class="filter-group">
+                        <label for="filter-queue">Очередь</label>
+                        <select id="filter-queue" name="queue">
+                            <option value="">Все очереди</option>
+                            @foreach ($monitor['queues'] as $code => $label)
+                                <option value="{{ $code }}" @selected($monitor['queueFilter'] === $code)>{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="filter-status">Статус</label>
+                        <select id="filter-status" name="status">
+                            <option value="">Все статусы</option>
+                            @foreach ($monitor['statuses'] as $code => $label)
+                                <option value="{{ $code }}" @selected($monitor['statusFilter'] === $code)>{{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <button type="submit" class="btn-secondary">Применить</button>
+                    @if ($monitor['queueFilter'] !== '' || $monitor['statusFilter'] !== '')
+                        <a class="btn-outline" href="{{ route('queues.index') }}">Сбросить</a>
+                    @endif
+                </form>
+            </search>
+
+            @if ($monitor['logs'] === [])
+                <div class="empty-state">
+                    За последние {{ $monitor['windowMinutes'] }} минут записей по выбранным условиям нет.
+                </div>
+            @else
+                <div tabindex="0" role="region" aria-labelledby="queue-logs-caption" class="table-wrapper">
+                    <table class="logs-table">
+                        <caption id="queue-logs-caption">Последние события очередей ({{ count($monitor['logs']) }})</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Время</th>
+                                <th scope="col">Очередь</th>
+                                <th scope="col">Статус</th>
+                                <th scope="col">Проект</th>
+                                <th scope="col">Получатель</th>
+                                <th scope="col">Детали</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($monitor['logs'] as $entry)
+                                @php
+                                    [$badgeClass, $badgeIcon] = match ($entry['status']) {
+                                        'sent', 'tick_ok' => ['badge-ok', '✅'],
+                                        'skipped' => ['badge-muted', '⏭️'],
+                                        'retry' => ['badge-warn', '🔄'],
+                                        default => ['badge-error', '❌'],
+                                    };
+                                @endphp
+                                <tr>
+                                    <th scope="row">{{ $entry['timeShort'] }}</th>
+                                    <td>{{ $entry['queueLabel'] }}</td>
+                                    <td>
+                                        <span class="badge {{ $badgeClass }}">
+                                            <span aria-hidden="true">{{ $badgeIcon }}</span>
+                                            {{ $entry['statusLabel'] }}
+                                        </span>
+                                    </td>
+                                    <td>{{ $entry['storeLabel'] }}</td>
+                                    <td>{{ $entry['userId'] ?? '—' }}</td>
+                                    <td>
+                                        {{ $entry['summary'] }}
+                                        @if ($entry['reference'] !== null)
+                                            <span class="ref-code">{{ $entry['reference'] }}</span>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </section>
+
+        <section class="section" aria-labelledby="pending-heading">
+            <div class="section-head">
+                <div>
+                    <h2 id="pending-heading">Ожидающие задачи в очередях сейчас</h2>
+                    <p class="subtext">
+                        Автоматизация: {{ $monitor['pending']['automation'] }} (просрочено: {{ $monitor['pending']['automationOverdue'] }}) ·
+                        Поддержка: {{ $monitor['pending']['support'] }} ·
+                        Объявления: {{ $monitor['pending']['announcement'] }} ·
+                        Сервис-бот: {{ $monitor['pending']['service'] }}
+                    </p>
+                </div>
+            </div>
+
+            @if ($monitor['pendingJobs'] === [])
+                <div class="empty-state">
+                    В очереди автоматизации сейчас нет ожидающих (pending) задач.
+                </div>
+            @else
+                <div tabindex="0" role="region" aria-labelledby="pending-caption" class="table-wrapper">
+                    <table class="pending-table">
+                        <caption id="pending-caption">Ожидающие задачи автоматизации ({{ count($monitor['pendingJobs']) }})</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">План запуска</th>
+                                <th scope="col">Событие / действие</th>
+                                <th scope="col">Проект</th>
+                                <th scope="col">Получатель</th>
+                                <th scope="col">Состояние</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($monitor['pendingJobs'] as $job)
+                                <tr>
+                                    <th scope="row">{{ $job['dueFormatted'] }}</th>
+                                    <td>
+                                        #{{ $job['ruleId'] }} · {{ $job['ruleEvent'] ?? $job['eventKey'] }} · {{ $job['kind'] }} ({{ $job['locale'] }})
+                                        <span class="ref-code">{{ $job['eventKey'] }}</span>
+                                    </td>
+                                    <td>{{ $job['storeLabel'] }}</td>
+                                    <td>{{ $job['userId'] }}</td>
+                                    <td>
+                                        @if (! $job['ruleEnabled'])
+                                            <span class="badge badge-muted"><span aria-hidden="true">⏸️</span> Правило выключено</span>
+                                        @elseif ($job['overdue'])
+                                            <span class="badge badge-warn"><span aria-hidden="true">⚠️</span> Просрочено, ждёт bot:tick</span>
+                                        @else
+                                            <span class="badge badge-info"><span aria-hidden="true">⏱️</span> Ждёт времени</span>
+                                        @endif
+                                        @if ($job['attempts'] > 0)
+                                            <span class="ref-code">Попыток: {{ $job['attempts'] }}</span>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </section>
     @else
         <span class="brand">Jogos</span>
         <h1 id="login-heading">Вход в кабинет</h1>

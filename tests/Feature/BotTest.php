@@ -518,7 +518,7 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'stars_enabled', 'value' => '0']);
         $push($this->telegramCallback(41, 'buy:1', 5));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
-            && $request['chat_id'] === 41 && $request['text'] === 'Продажи временно закрыты.');
+            && $request['chat_id'] === 41 && str_contains($request['text'], 'Продажи временно закрыты'));
 
         $push($this->telegramCallback(17, 'ext_stars_toggle:on', 6));
         $push($this->telegramCallback(41, 'buy:1', 7));
@@ -2304,7 +2304,7 @@ final class BotTest extends TestCase
             'course_catalog' => ['Выбор продукта', 'Выбирайте подходящий продукт:'],
             'stars_offer' => ['Разовая оплата', 'Оплата :amount звёзд на срок :term.'],
             'order_email' => ['электронную почту', 'Укажите e-mail для чека:'],
-            'payment_received' => ['Оплата получена', 'Доступ успешно активирован!'],
+            'payment_received' => ['Вам открыт доступ!', 'Доступ успешно активирован!'],
             'support_intro' => ['Поддержка', 'Напишите в нашу службу заботы:'],
             'referral_intro' => ['Реферальная программа', 'Пригласите друга и получите 20%.'],
             'subscription_required' => ['подпишитесь на каналы', 'Подпишитесь на канал проекта, чтобы продолжить.'],
@@ -2447,14 +2447,46 @@ final class BotTest extends TestCase
         $push($this->message(510, '1', $updateId++));
         $push($this->message(510, 'Текст бонуса 1 дня', $updateId++));
 
-        // Buyer buys on Day 0 -> sees only Course #1 in 📁 Ресурсы (not future-only Resource #2), and only Day 0 inside learn:1.0
-        $pushProject($this->telegramCallback(704, 'test_buy_tariff:1', 96));
+        foreach (array_keys(BotLocale::NAMES) as $locale) {
+            foreach (['my_resources_intro', 'my_resources_empty', 'product_default_desc', 'resource_default_unlocked', 'resource_default_offer'] as $key) {
+                $this->assertNotSame("bot.{$key}", BotLocale::text($locale, $key));
+            }
+        }
+        // Opening product with empty description uses friendly default text instead of a single dry title line
+        $pushProject($this->telegramCallback(704, 'product:1', 96));
+        $productOfferText = $lastBuyer(704)['text'] ?? '';
+        $this->assertStringContainsString('Клубный продукт', $productOfferText);
+        $this->assertStringContainsString('Ознакомьтесь с доступными тарифными планами ниже', $productOfferText);
+
+        // Empty "📁 Ресурсы" before purchase shows tariff-plan availability message instead of "no available products"
         $pushProject($this->telegramCallback(704, 'mine:0', 97));
-        $day0Resources = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $emptyResourcesText = $lastBuyer(704)['text'] ?? '';
+        $this->assertStringContainsString('📁 Ресурсы', $emptyResourcesText);
+        $this->assertStringContainsString('Здесь вам будут доступны ресурсы по вашему тарифному плану.', $emptyResourcesText);
+        $this->assertStringNotContainsString('В этом разделе пока нет доступных продуктов.', $emptyResourcesText);
+
+        // Reset payment_received slot so post-purchase delivers warm bold heading + "Обновлён раздел «📁 Ресурсы»"
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_reset:payment_received.ru", $updateId++));
+
+        // Buyer buys on Day 0 -> receives warm bold post-purchase message, sees Course #1 in 📁 Ресурсы & default text when description empty
+        $pushProject($this->telegramCallback(704, 'test_buy_tariff:1', 98));
+        $paidNotice = $lastBuyer(704);
+        $this->assertStringStartsWith("✅ Вам открыт доступ!\n\n", $paidNotice['text'] ?? '');
+        $this->assertStringContainsString('Обновлён раздел «📁 Ресурсы»', $paidNotice['text'] ?? '');
+        $this->assertSame('bold', $paidNotice['entities'][0]['type'] ?? null);
+        $this->assertSame(0, $paidNotice['entities'][0]['offset'] ?? null);
+
+        $pushProject($this->telegramCallback(704, 'mine:0', 99));
+        $day0ResourcesMsg = $lastBuyer(704);
+        $this->assertStringContainsString('Здесь собраны ресурсы и материалы, доступные по вашему тарифному плану.', $day0ResourcesMsg['text'] ?? '');
+        $day0Resources = array_column(array_merge(...$day0ResourcesMsg['reply_markup']['inline_keyboard']), 'text');
         $this->assertContains('Клубный продукт', $day0Resources);
         $this->assertNotContains('Бонус дня 1', $day0Resources);
 
-        $pushProject($this->telegramCallback(704, 'learn:1.0', 98));
+        $pushProject($this->telegramCallback(704, 'course:1', 100));
+        $this->assertStringContainsString('Все открытые материалы этого ресурса уже ждут вас внутри', $lastBuyer(704)['text'] ?? '');
+
+        $pushProject($this->telegramCallback(704, 'learn:1.0', 101));
         $day0LessonsMsg = $lastBuyer(704);
         $day0LessonButtons = array_column(array_merge(...$day0LessonsMsg['reply_markup']['inline_keyboard']), 'text');
         $this->assertStringContainsString('Открыто материалов — 1', $day0LessonsMsg['text'] ?? '');
@@ -2467,21 +2499,24 @@ final class BotTest extends TestCase
         DB::table('bot_enrollments')->where('store_id', $projectId)->where('user_id', 704)->update([
             'started_at' => time() - BotConfig::DAY - 60,
         ]);
-        $pushProject($this->telegramCallback(704, 'mine:0', 99));
+        $pushProject($this->telegramCallback(704, 'mine:0', 102));
         $day1Resources = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
         $this->assertContains('Бонус дня 1', $day1Resources);
 
-        $pushProject($this->telegramCallback(704, 'learn:1.0', 100));
+        $pushProject($this->telegramCallback(704, 'learn:1.0', 103));
         $day1Lessons = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
         $this->assertContains('День 1', $day1Lessons);
         $this->assertNotContains('День 29', $day1Lessons);
 
-        // Expired access grants disappear from 📁 Ресурсы
+        // Expired access grants disappear from 📁 Ресурсы while keeping tariff-plan message
         DB::table('bot_access_grants')->where('store_id', $projectId)->where('user_id', 704)->update([
             'expires_at' => time() - 10,
         ]);
-        $pushProject($this->telegramCallback(704, 'mine:0', 101));
-        $expiredResources = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $pushProject($this->telegramCallback(704, 'mine:0', 104));
+        $expiredMsg = $lastBuyer(704);
+        $this->assertStringContainsString('Здесь вам будут доступны ресурсы по вашему тарифному плану.', $expiredMsg['text'] ?? '');
+        $this->assertStringNotContainsString('В этом разделе пока нет доступных продуктов.', $expiredMsg['text'] ?? '');
+        $expiredResources = array_column(array_merge(...$expiredMsg['reply_markup']['inline_keyboard']), 'text');
         $this->assertNotContains('Клубный продукт', $expiredResources);
         $this->assertNotContains('Бонус дня 1', $expiredResources);
     }

@@ -6,6 +6,7 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramError;
 
 trait ProductNotifications
@@ -380,9 +381,25 @@ trait ProductNotifications
                      VALUES ({{store}}, ?, ?, ?, ?)',
                     [(int) $row['notification_id'], $user, $expiresAt, $now],
                 );
+                QueueMonitor::record(
+                    'product_notification',
+                    'sent',
+                    "{$row['product_title']} ({$row['trigger_type']}): отправлено",
+                    $this->database->storeId,
+                    $user,
+                    "notif:{$row['notification_id']}",
+                );
                 usleep(40_000);
             } catch (TelegramError $exception) {
                 error_log($exception->getMessage());
+                QueueMonitor::record(
+                    'product_notification',
+                    'failed',
+                    "{$row['product_title']} ({$row['trigger_type']}): {$exception->getMessage()}",
+                    $this->database->storeId,
+                    $user,
+                    "notif:{$row['notification_id']}",
+                );
                 if (in_array($exception->getCode(), [400, 403], true)) {
                     $this->query('INSERT OR IGNORE INTO bot_muted_users (store_id, user_id) VALUES ({{store}}, ?)', [$user]);
                 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Bot\Platform;
 
 use App\Services\Bot\BotLocale;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramError;
 use Illuminate\Support\Facades\DB;
 use PDO;
@@ -142,14 +143,17 @@ trait AnnouncesToAuthors
                     'link_preview_options' => ['is_disabled' => true],
                 ]);
                 $this->query("UPDATE bot_announcement_deliveries SET state = 'sent' WHERE announcement_id = ? AND user_id = ?", $key);
+                QueueMonitor::record('announcement', 'sent', "Объявление #{$delivery['announcement_id']}: доставлено", null, (int) $delivery['user_id'], "announce:{$delivery['announcement_id']}");
                 usleep(80_000);
             } catch (TelegramError $exception) {
                 $attempts = $delivery['attempts'] + 1;
                 if (in_array($exception->getCode(), [400, 403], true) || $attempts >= 8) {
                     $this->query("UPDATE bot_announcement_deliveries SET state = 'failed', attempts = ? WHERE announcement_id = ? AND user_id = ?", [$attempts, ...$key]);
+                    QueueMonitor::record('announcement', 'failed', "Объявление #{$delivery['announcement_id']}: {$exception->getMessage()}", null, (int) $delivery['user_id'], "announce:{$delivery['announcement_id']}");
                 } else {
                     $this->query('UPDATE bot_announcement_deliveries SET attempts = ?, due_at = ? WHERE announcement_id = ? AND user_id = ?',
                         [$attempts, time() + min(3600, 60 * 2 ** $attempts), ...$key]);
+                    QueueMonitor::record('announcement', 'retry', "Объявление #{$delivery['announcement_id']}: повтор #{$attempts} — {$exception->getMessage()}", null, (int) $delivery['user_id'], "announce:{$delivery['announcement_id']}");
                 }
                 if ($exception->getCode() === 429) {
                     break;
