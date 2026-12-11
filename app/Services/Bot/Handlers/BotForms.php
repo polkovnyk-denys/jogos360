@@ -336,6 +336,6 @@ trait BotForms
             );
         });
         $thanks = ($form['thanks_text'] ?? '') !== '' ? $form['thanks_text'] : $this->ui($user, 'form_thanks');
-        $this->send($user, $thanks, [[$this->button($this->ui($user, 'home'), 'menu')]]);
+        $this->send($user, $thanks, $this->allowProjects ? [[$this->button($this->ui($user, 'home'), 'menu')]] : []);
     }
 }

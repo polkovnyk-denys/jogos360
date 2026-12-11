@@ -165,8 +165,8 @@ trait TelegramStars
         $order = $this->currentOrder($payload, $user);
         if (! $order) {
             $this->send($user, $this->ui($user, 'expired_offer'), [
-                    [$this->button($this->ui($user, 'catalog'), 'catalog:0'), $this->button($this->ui($user, 'my_courses'), 'mine:0')],
-                ]);
+                [$this->button($this->ui($user, 'catalog'), 'catalog:0'), $this->myAccessButton($user)],
+            ]);
 
             return;
         }
@@ -340,7 +340,7 @@ trait TelegramStars
             )->rowCount();
             if ($updated) {
                 $this->send($user, $this->ui($user, 'donate_thanks'), [
-                    [$this->button($this->ui($user, 'home'), 'menu')],
+                    [$this->accountOrHomeButton($user)],
                 ]);
             }
 
@@ -419,7 +419,7 @@ trait TelegramStars
                 return;
             }
             $buttons = $order['product_id'] !== null
-                ? [[$this->button($this->ui($user, 'my_courses'), 'mine:0')], [$this->button($this->ui($user, 'home'), 'menu')]]
+                ? $this->afterProductAccessButtons($user)
                 : [[$this->button($this->ui($user, 'open_course'), "course:{$order['course_id']}")]];
             $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), $buttons);
         }

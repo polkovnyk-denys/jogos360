@@ -297,7 +297,7 @@ final class CourseBot
 
                     return;
                 case 'mycourses':
-                    $this->catalog($user, true, 0);
+                    $this->allowProjects ? $this->catalog($user, true, 0) : $this->mySubscriptions($user, 0);
 
                     return;
                 case 'support':
@@ -448,7 +448,7 @@ final class CourseBot
                 'gift_prod' => $this->giftProductMenu($user, $id),
                 'gift_tariff_stars' => $this->buyTariffGiftWithStars($user, $id),
                 'gift_tariff_test' => $this->buyTariffTestGift($user, $id),
-                'mine' => $this->catalog($user, true, $page),
+                'mine' => $this->allowProjects ? $this->catalog($user, true, $page) : $this->mySubscriptions($user, $page),
                 'course' => $this->course($user, $id),
                 'join' => $this->join($user, $id),
                 'test_buy' => $this->testPurchase($user, $id),

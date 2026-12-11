@@ -110,6 +110,11 @@ trait CustomerCourses
             return;
         }
         $this->sendLearnerKeyboard($user);
+        if (! $this->allowProjects) {
+            $this->learnerAccount($user);
+
+            return;
+        }
         $this->menu($user);
     }
 
@@ -201,6 +206,12 @@ trait CustomerCourses
             $customWelcome = $this->setting('welcome_'.$this->language($user));
             $welcome = $this->appendBotAttribution($user, $customWelcome !== '' ? $customWelcome : $this->ui($user, 'welcome_default'));
             $this->sendLearnerKeyboard($user, $welcome);
+            if (! $this->allowProjects) {
+                $this->sendCustomProjectIntro($user);
+                $this->catalog($user, false, 0, checkSubscription: false);
+
+                return;
+            }
             $this->menu($user);
 
             return;
@@ -328,40 +339,65 @@ trait CustomerCourses
         $this->routeStartTarget($user, $pending);
     }
 
+    private function myAccessButton(int $user): array
+    {
+        return $this->allowProjects
+            ? $this->button($this->ui($user, 'my_courses'), 'mine:0')
+            : $this->button($this->ui($user, 'kb_subscriptions'), 'my_subs:0');
+    }
+
+    private function afterProductAccessButtons(int $user): array
+    {
+        if ($this->allowProjects) {
+            return [
+                [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
+                [$this->button($this->ui($user, 'home'), 'menu')],
+            ];
+        }
+
+        return [[$this->myAccessButton($user)]];
+    }
+
+    private function accountOrHomeButton(int $user): array
+    {
+        return $this->allowProjects
+            ? $this->button($this->ui($user, 'home'), 'menu')
+            : $this->button($this->ui($user, 'back'), 'my_account');
+    }
+
+    private function sendCustomProjectIntro(int $user): void
+    {
+        $slot = $this->botMessageSlot($this->language($user), 'home_intro');
+        if (! $slot || (($slot['body'] ?? '') === '' && ($slot['media_kind'] ?? '') === '' && ($slot['url'] ?? '') === '')) {
+            return;
+        }
+        $this->sendSlot($user, 'home_intro', $this->ui($user, 'project_home_intro'), [], protected: true);
+    }
+
     private function menu(int $user): void
     {
+        if (! $this->allowProjects) {
+            $this->catalog($user, false, 0);
+
+            return;
+        }
         $buttons = [
             $this->button($this->ui($user, 'catalog'), 'catalog:0'),
             $this->button($this->ui($user, 'my_courses'), 'mine:0'),
+            $this->button($this->ui($user, 'notifications'), 'notifications'),
+            $this->button($this->ui($user, 'support'), 'support'),
+            $this->button($this->ui($user, 'language'), 'language'),
         ];
-        if ($this->allowProjects) {
-            $buttons[] = $this->button($this->ui($user, 'notifications'), 'notifications');
-            $buttons[] = $this->button($this->ui($user, 'support'), 'support');
-            $buttons[] = $this->button($this->ui($user, 'language'), 'language');
-        } else {
-            $buttons[] = $this->button($this->ui($user, 'support'), 'support');
-        }
         if ($this->donationsEnabled()) {
             $buttons[] = $this->button($this->ui($user, 'donate_button'), 'donate');
         }
-        if ($this->allowProjects) {
-            if (in_array($user, $this->admins, true)) {
-                $this->saveSession($user, null);
-                $buttons[] = $this->button($this->adminUi($user, 'kb_admin'), 'platform_admin');
-            } elseif ($this->control === null && $this->canHandleTickets($user)) {
-                $buttons[] = $this->button($this->ui($user, 'support_inbox'), 'support_inbox:0');
-            }
-        } else {
-            if ($this->canManageInChat($user)) {
-                $this->saveSession($user, null);
-                $buttons[] = $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0');
-            }
-            if ($this->control === null && $this->canHandleTickets($user)) {
-                $buttons[] = $this->button($this->ui($user, 'support_inbox'), 'support_inbox:0');
-            }
+        if (in_array($user, $this->admins, true)) {
+            $this->saveSession($user, null);
+            $buttons[] = $this->button($this->adminUi($user, 'kb_admin'), 'platform_admin');
+        } elseif ($this->control === null && $this->canHandleTickets($user)) {
+            $buttons[] = $this->button($this->ui($user, 'support_inbox'), 'support_inbox:0');
         }
-        $defaultIntro = $this->allowProjects ? $this->ui($user, 'home_intro') : $this->ui($user, 'project_home_intro');
-        $this->sendSlot($user, 'home_intro', $defaultIntro, array_chunk($buttons, 2), protected: true);
+        $this->sendSlot($user, 'home_intro', $this->ui($user, 'home_intro'), array_chunk($buttons, 2), protected: true);
     }
 
     private function pages(int $user, array $buttons, string $action, int $page, bool $more, array $back, bool $admin = false): array
@@ -376,14 +412,16 @@ trait CustomerCourses
         if ($nav !== []) {
             $buttons[] = $nav;
         }
-        $buttons[] = $back;
+        if ($back !== []) {
+            $buttons[] = $back;
+        }
 
         return $buttons;
     }
 
-    private function catalog(int $user, bool $mine, int $page): void
+    private function catalog(int $user, bool $mine, int $page, bool $checkSubscription = true): void
     {
-        if (! $mine && $this->control === null && ! in_array($user, $this->admins, true)) {
+        if (! $mine && $checkSubscription && $this->control === null && ! in_array($user, $this->admins, true)) {
             $missing = $this->missingRequiredChats($user);
             if ($missing !== []) {
                 $this->sendSubscriptionGate($user, $missing, false);
@@ -441,7 +479,7 @@ trait CustomerCourses
         $heading = strtok($catalogText, "\n") ?: $catalogText;
         $text = $slice ? $catalogText : $heading."\n\n".$this->ui($user, 'no_courses');
         $paged = $this->pages($user, $buttons, 'catalog:', $page, count($slice) === $limit,
-            [$this->button($this->ui($user, 'home'), 'menu')]);
+            $this->allowProjects ? [$this->button($this->ui($user, 'home'), 'menu')] : []);
         $this->sendSlot($user, 'course_catalog', $text, $paged);
     }
 
@@ -521,7 +559,7 @@ trait CustomerCourses
             $buttons[] = [$this->button($this->ui($user, 'gift_button'), "gift_buy:{$id}")];
         }
         $buttons[] = [$this->button($this->ui($user, 'catalog'), 'catalog:0'),
-            $this->button($this->ui($user, 'my_courses'), 'mine:0')];
+            $this->myAccessButton($user)];
         $this->send($user, $text, $buttons, protected: true);
     }
 
@@ -624,7 +662,7 @@ trait CustomerCourses
             : $this->ui($user, 'no_unlocked_lessons');
         $this->send($user, "{$course['title']}\n\n{$progress}",
             $this->pages($user, $buttons, "learn:{$id}.", $page, count($lessons) === $limit,
-                [$this->button($this->ui($user, 'my_courses'), 'mine:0')]), protected: true);
+                [$this->myAccessButton($user)]), protected: true);
     }
 
     private function openLesson(int $user, int $id, bool $complete): void
@@ -633,7 +671,7 @@ trait CustomerCourses
         $access = $lesson ? $this->access($user, $lesson['course_id']) : null;
         if (! $access) {
             $this->send($user, $this->ui($user, 'need_access'),
-                [[$this->button($this->ui($user, 'my_courses'), 'mine:0')]]);
+                [[$this->myAccessButton($user)]]);
 
             return;
         }
@@ -663,7 +701,10 @@ trait CustomerCourses
 
             return;
         }
-        $data = ['chat_id' => $user, $kind => $file, 'reply_markup' => ['inline_keyboard' => $buttons]];
+        $data = ['chat_id' => $user, $kind => $file];
+        if ($buttons !== []) {
+            $data['reply_markup'] = ['inline_keyboard' => $buttons];
+        }
         if ($body !== '' && $kind !== 'video_note') {
             $data['caption'] = $body;
         }
@@ -682,14 +723,11 @@ trait CustomerCourses
         }
 
         $muted = $this->row('SELECT user_id FROM {{read:muted_users}} WHERE user_id = ?', [$user]);
-        $nav = $this->allowProjects
-            ? [$this->button($this->ui($user, 'home'), 'menu')]
-            : [$this->button($this->ui($user, 'back'), 'my_account'), $this->button($this->ui($user, 'home'), 'menu')];
         $this->send($user, $muted
             ? $this->ui($user, 'notifications_off')
             : $this->ui($user, 'notifications_on'), [
                 [$this->button($muted ? $this->ui($user, 'turn_on') : $this->ui($user, 'turn_off'), $muted ? 'unmute' : 'mute')],
-                $nav,
+                [$this->accountOrHomeButton($user)],
             ]);
     }
 }

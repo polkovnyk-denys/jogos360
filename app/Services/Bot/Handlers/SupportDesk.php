@@ -43,7 +43,9 @@ trait SupportDesk
         if ($contact !== '') {
             $buttons[] = [['text' => $this->ui($user, 'external_contact'), 'url' => "https://t.me/{$contact}"]];
         }
-        $buttons[] = [$this->button($this->ui($user, 'home'), 'menu')];
+        if ($this->allowProjects) {
+            $buttons[] = [$this->button($this->ui($user, 'home'), 'menu')];
+        }
         if (! $this->supportRecipients() && $contact === '') {
             $this->send($user, $text, $buttons);
 

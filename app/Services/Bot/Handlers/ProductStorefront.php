@@ -22,15 +22,21 @@ trait ProductStorefront
             && (int) ($decoded['expires_at'] ?? 0) >= time();
     }
 
+    private function sendProductClosed(int $user): void
+    {
+        $buttons = [[$this->button($this->ui($user, 'catalog'), 'catalog:0')]];
+        if ($this->allowProjects) {
+            $buttons[] = [$this->button($this->ui($user, 'home'), 'menu')];
+        }
+        $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), $buttons);
+    }
+
     private function openProductByPublicId(int $user, string $publicId, bool $preview = false): void
     {
         $product = $this->getProductByPublicId($publicId);
         $allowDraft = $preview && in_array($user, $this->admins, true);
         if (! $product || (! $allowDraft && ! $product['published'])) {
-            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
-                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
-                [$this->button($this->ui($user, 'home'), 'menu')],
-            ]);
+            $this->sendProductClosed($user);
 
             return;
         }
@@ -50,10 +56,7 @@ trait ProductStorefront
         $product = $this->getProduct($id);
         $allowUnpublished = $preview || $allowDraft || $this->isPreviewingProduct($user, $id);
         if (! $product || (! $allowUnpublished && ! $product['published'])) {
-            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
-                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
-                [$this->button($this->ui($user, 'home'), 'menu')],
-            ]);
+            $this->sendProductClosed($user);
 
             return;
         }
@@ -123,7 +126,11 @@ trait ProductStorefront
         } elseif ($folderId > 0) {
             $buttons[] = [$this->button($this->ui($user, 'back'), "product:{$id}")];
         } else {
-            $buttons[] = [$this->button($this->ui($user, 'catalog'), 'catalog:0'), $this->button($this->ui($user, 'home'), 'menu')];
+            $row = [$this->button($this->ui($user, 'catalog'), 'catalog:0')];
+            if ($this->allowProjects) {
+                $row[] = $this->button($this->ui($user, 'home'), 'menu');
+            }
+            $buttons[] = $row;
         }
 
         if (($product['media_kind'] ?? '') !== '' && ($product['file_id'] ?? '') !== '' && $this->hasBot()) {
@@ -264,10 +271,7 @@ trait ProductStorefront
                 }
                 $this->grantProductAccess($user, $product, $tariff, "tariff:{$tariff['id']}:{$now}", $now, $days, 'enroll', "tariff_enroll:{$tariff['id']}:{$now}");
             });
-            $this->send($user, $this->ui($user, 'product_enrolled'), [
-                [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
-                [$this->button($this->ui($user, 'home'), 'menu')],
-            ]);
+            $this->send($user, $this->ui($user, 'product_enrolled'), $this->afterProductAccessButtons($user));
 
             return;
         }
@@ -318,10 +322,7 @@ trait ProductStorefront
             $now = time();
             $this->grantProductAccess($user, $product, $tariff, "test:{$now}", $now, $days, 'purchase', "test_purchase:{$user}:{$now}");
         });
-        $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), [
-            [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
-            [$this->button($this->ui($user, 'home'), 'menu')],
-        ]);
+        $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), $this->afterProductAccessButtons($user));
     }
 
     private function grantProductAccess(

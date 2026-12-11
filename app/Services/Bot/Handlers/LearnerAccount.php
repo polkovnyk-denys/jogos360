@@ -107,19 +107,31 @@ trait LearnerAccount
     {
         $offset = $page * BotConfig::PAGE;
         $limit = BotConfig::PAGE + 1;
+        $now = time();
         $active = $this->query(
             'SELECT c.id, c.title, a.expires_at
              FROM {{read:active_access:a}}
              JOIN {{read:courses:c}} ON c.id = a.course_id
+             LEFT JOIN {{read:enrollments:e}} ON e.user_id = a.user_id AND e.course_id = c.id
              WHERE a.user_id = ?
+               AND (
+                   NOT EXISTS (SELECT 1 FROM {{read:lessons:l}} WHERE l.course_id = c.id)
+                   OR (
+                       e.started_at IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM {{read:lessons:l}} WHERE l.course_id = c.id AND (e.started_at + l.delay_days * ?) <= ?)
+                   )
+               )
              ORDER BY c.id DESC LIMIT ? OFFSET ?',
-            [$user, $limit, $offset],
+            [$user, BotConfig::DAY, $now, $limit, $offset],
         )->fetchAll();
 
         if ($active === [] && $page === 0) {
-            $text = $this->ui($user, 'subscriptions_title')."\n\n"
-                .$this->ui($user, 'no_active_subscription')."\n\n"
-                .$this->ui($user, 'go_to_plans');
+            $hasAnyAccess = $this->row('SELECT 1 FROM {{read:active_access}} WHERE user_id = ? LIMIT 1', [$user]) !== null;
+            $text = $hasAnyAccess
+                ? $this->ui($user, 'subscriptions_title')."\n\n".$this->ui($user, 'my_resources_empty')
+                : $this->ui($user, 'subscriptions_title')."\n\n"
+                    .$this->ui($user, 'no_active_subscription')."\n\n"
+                    .$this->ui($user, 'go_to_plans');
             $this->send($user, $text, [
                 [$this->button($this->ui($user, 'plans_button'), 'catalog:0')],
             ]);
@@ -139,7 +151,8 @@ trait LearnerAccount
         $buttons[] = [$this->button($this->ui($user, 'plans_button'), 'catalog:0')];
 
         $this->send($user, implode("\n", $lines), $this->pages(
-            $user, $buttons, 'my_subs:', $page, count($active) === $limit, [$this->button($this->ui($user, 'home'), 'menu')],
+            $user, $buttons, 'my_subs:', $page, count($active) === $limit,
+            $this->allowProjects ? [$this->button($this->ui($user, 'home'), 'menu')] : [],
         ));
     }
 
@@ -161,10 +174,14 @@ trait LearnerAccount
             .'— '.$this->ui($user, 'account_notifications').": {$notifState}\n\n"
             .$this->ui($user, 'account_manage');
 
-        $this->send($user, $text, [
+        $buttons = [
             [$this->button($this->ui($user, 'btn_language'), 'language'), $this->button($this->ui($user, 'btn_timezone'), 'my_tz')],
             [$this->button($this->ui($user, 'btn_email'), 'my_email'), $this->button($this->ui($user, 'notifications'), 'notifications')],
-        ]);
+        ];
+        if ($this->donationsEnabled()) {
+            $buttons[] = [$this->button($this->ui($user, 'donate_button'), 'donate')];
+        }
+        $this->send($user, $text, $buttons);
     }
 
     private function learnerTimezoneMenu(int $user): void

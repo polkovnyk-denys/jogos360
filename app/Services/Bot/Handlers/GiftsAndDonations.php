@@ -248,10 +248,7 @@ trait GiftsAndDonations
 
             return;
         }
-        $this->send($user, $this->ui($user, 'gift_claimed'), $result['product'] !== null ? [
-            [$this->button($this->ui($user, 'my_courses'), 'mine:0')],
-            [$this->button($this->ui($user, 'home'), 'menu')],
-        ] : []);
+        $this->send($user, $this->ui($user, 'gift_claimed'), $result['product'] !== null ? $this->afterProductAccessButtons($user) : []);
         if ($result['product'] === null) {
             $this->course($user, $result['course']);
         }
@@ -354,7 +351,7 @@ trait GiftsAndDonations
     private function donateMenu(int $user): void
     {
         if (! $this->donationsEnabled()) {
-            $this->menu($user);
+            $this->allowProjects ? $this->menu($user) : $this->learnerAccount($user);
 
             return;
         }
@@ -375,7 +372,7 @@ trait GiftsAndDonations
         if ($this->isTestPaymentEnabled()) {
             $buttons[] = [$this->button($this->ui($user, 'donate_test'), 'donate_test')];
         }
-        $buttons[] = [$this->button($this->ui($user, 'home'), 'menu')];
+        $buttons[] = [$this->accountOrHomeButton($user)];
         $this->send($user, $this->ui($user, 'donate_intro'), $buttons);
     }
 
@@ -461,7 +458,7 @@ trait GiftsAndDonations
             ['test_donate_'.bin2hex(random_bytes(8)), $user, $now, $now],
         );
         $this->send($user, $this->ui($user, 'donate_thanks'), [
-            [$this->button($this->ui($user, 'home'), 'menu')],
+            [$this->accountOrHomeButton($user)],
         ]);
     }
 }
