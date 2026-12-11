@@ -365,7 +365,7 @@ return [
     'action_tag' => '🏷 Etiket ata',
     'action_invite' => '👥 Kanala veya gruba davet et',
     'action_form' => '🪪 Form / anket başlat',
-    'event_start' => '👋 İlk /start',
+    'event_start' => '👋 Başlatma (/start)',
     'event_enroll' => '✨ Ücretsiz kayıt',
     'event_purchase' => '💳 Başarılı ödeme',
     'event_refund' => '↩️ İade',

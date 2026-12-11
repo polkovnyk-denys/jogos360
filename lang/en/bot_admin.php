@@ -357,7 +357,7 @@ return [
     'action_tag' => '🏷 Assign tag',
     'action_invite' => '👥 Invite to channel or group',
     'action_form' => '🪪 Launch form / survey',
-    'event_start' => '👋 First /start',
+    'event_start' => '👋 Bot /start',
     'event_enroll' => '✨ Free enrollment',
     'event_purchase' => '💳 Paid purchase',
     'event_refund' => '↩️ Refund',

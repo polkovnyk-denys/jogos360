@@ -357,7 +357,7 @@ return [
     'action_tag' => '🏷 Присвоїти тег',
     'action_invite' => '👥 Запросити в канал або групу',
     'action_form' => '🪪 Запустити форму / опитування',
-    'event_start' => '👋 Перший /start',
+    'event_start' => '👋 Запуск бота (/start)',
     'event_enroll' => '✨ Безкоштовний запис',
     'event_purchase' => '💳 Успішна оплата',
     'event_refund' => '↩️ Повернення',

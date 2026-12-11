@@ -126,16 +126,21 @@ trait CustomerCourses
         }
 
         $isNew = ! ($subscriber['started_at'] ?? null);
-        if ($isNew) {
-            $this->transaction(function () use ($user): void {
-                $now = time();
+        $skipSellerStart = $argument === '' && $this->allowProjects && ! $this->hasPublishedCourses() && $this->sellerOnboarding !== null;
+        $this->transaction(function () use ($user, $isNew, $argument, $skipSellerStart): void {
+            $now = time();
+            if ($isNew) {
                 $this->query(
                     'INSERT INTO bot_subscribers (store_id, user_id, lang, started_at) VALUES ({{store}}, ?, ?, ?)
                      ON CONFLICT(store_id, user_id) DO UPDATE SET started_at = excluded.started_at, lang = excluded.lang, pending_start = NULL',
                     [$user, $this->language($user), $now],
                 );
-                $this->enqueue('start', "start:{$user}", $user, 0, $now);
-            });
+            }
+            if (! $skipSellerStart && ! str_starts_with($argument, 'preview_')) {
+                $this->enqueue('start', "start:{$user}:".bin2hex(random_bytes(4)), $user, 0, $now);
+            }
+        });
+        if ($isNew) {
             $customWelcome = $this->setting('welcome_'.$this->language($user));
             if ($customWelcome !== '' && $argument !== '') {
                 $this->send($user, $this->appendBotAttribution($user, $customWelcome), protected: true, boldHeading: false);

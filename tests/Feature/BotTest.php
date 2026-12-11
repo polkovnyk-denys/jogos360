@@ -2412,6 +2412,14 @@ final class BotTest extends TestCase
         $pushProject($this->telegramCallback(703, 'set_language:ru', 93));
         $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => $projectId, 'rule_id' => 1, 'user_id' => 703]);
 
+        // Returning users (701 already started earlier, and 703 repeating /start) also trigger /start rules; preview links do not
+        $pushProject($this->message(701, '/start', 192));
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => $projectId, 'rule_id' => 1, 'user_id' => 701]);
+        $pushProject($this->message(703, '/start', 193));
+        $this->assertSame(2, DB::table('bot_automation_jobs')->where('store_id', $projectId)->where('rule_id', 1)->where('user_id', 703)->count());
+        $pushProject($this->message(701, '/start preview_prt_abcdefghijkl', 194));
+        $this->assertSame(1, DB::table('bot_automation_jobs')->where('store_id', $projectId)->where('rule_id', 1)->where('user_id', 701)->count());
+
         $push($this->telegramCallback(510, "p{$projectId}|rule_info:1", $updateId++));
         $ruleButtons = array_column(array_merge(...$lastFor(510)['reply_markup']['inline_keyboard']), 'callback_data');
         $this->assertContains("p{$projectId}|rule_del:1", $ruleButtons);

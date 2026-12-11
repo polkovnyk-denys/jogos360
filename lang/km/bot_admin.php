@@ -357,7 +357,7 @@ return [
     'action_tag' => '🏷 កំណត់ស្លាក',
     'action_invite' => '👥 អញ្ជើញចូលឆានែល/ក្រុម',
     'action_form' => '🪪 បើកទម្រង់',
-    'event_start' => '👋 /start ដំបូង',
+    'event_start' => '👋 ចាប់ផ្តើម (/start)',
     'event_enroll' => '✨ ចុះឈ្មោះឥតគិតថ្លៃ',
     'event_purchase' => '💳 បង់ប្រាក់ជោគជ័យ',
     'event_refund' => '↩️ បង្វិលសង',

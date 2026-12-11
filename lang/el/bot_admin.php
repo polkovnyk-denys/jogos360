@@ -365,7 +365,7 @@ return [
     'action_tag' => '🏷 Ανάθεση ετικέτας',
     'action_invite' => '👥 Πρόσκληση σε κανάλι ή ομάδα',
     'action_form' => '🪪 Εκκίνηση φόρμας / δημοσκόπησης',
-    'event_start' => '👋 Πρώτο /start',
+    'event_start' => '👋 Εκκίνηση (/start)',
     'event_enroll' => '✨ Δωρεάν εγγραφή',
     'event_purchase' => '💳 Επιτυχής πληρωμή',
     'event_refund' => '↩️ Επιστροφή χρημάτων',

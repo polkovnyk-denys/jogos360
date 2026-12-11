@@ -357,7 +357,7 @@ return [
     'action_tag' => '🏷 Przypisz tag',
     'action_invite' => '👥 Zaproś na kanał lub grupę',
     'action_form' => '🪪 Uruchom formularz',
-    'event_start' => '👋 Pierwszy /start',
+    'event_start' => '👋 Uruchomienie (/start)',
     'event_enroll' => '✨ Bezpłatny zapis',
     'event_purchase' => '💳 Opłacono',
     'event_refund' => '↩️ Zwrot',

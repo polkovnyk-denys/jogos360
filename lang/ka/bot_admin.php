@@ -365,7 +365,7 @@ return [
     'action_tag' => '🏷 ტეგის მინიჭება',
     'action_invite' => '👥 არხში ან ჯგუფში მოწვევა',
     'action_form' => '🪪 ფორმის / გამოკითხვის გაშვება',
-    'event_start' => '👋 პირველი /start',
+    'event_start' => '👋 დაწყება (/start)',
     'event_enroll' => '✨ უფასო ჩაწერა',
     'event_purchase' => '💳 წარმატებული გადახდა',
     'event_refund' => '↩️ დაბრუნება',

@@ -365,7 +365,7 @@ return [
     'action_tag' => '🏷 Attribuer une étiquette',
     'action_invite' => '👥 Inviter dans un canal ou groupe',
     'action_form' => '🪪 Lancer un formulaire / sondage',
-    'event_start' => '👋 Premier /start',
+    'event_start' => '👋 Lancement (/start)',
     'event_enroll' => '✨ Inscription gratuite',
     'event_purchase' => '💳 Paiement réussi',
     'event_refund' => '↩️ Remboursement',

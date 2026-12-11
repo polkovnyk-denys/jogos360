@@ -365,7 +365,7 @@ return [
     'action_tag' => '🏷 Присвоить тег',
     'action_invite' => '👥 Пригласить в канал или группу',
     'action_form' => '🪪 Запустить форму / опрос',
-    'event_start' => '👋 Первый /start',
+    'event_start' => '👋 Запуск бота (/start)',
     'event_enroll' => '✨ Бесплатная запись',
     'event_purchase' => '💳 Успешная оплата',
     'event_refund' => '↩️ Возврат',

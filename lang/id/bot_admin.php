@@ -357,7 +357,7 @@ return [
     'action_tag' => '🏷 Beri tag',
     'action_invite' => '👥 Undang ke saluran/grup',
     'action_form' => '🪪 Mulai formulir',
-    'event_start' => '👋 /start pertama',
+    'event_start' => '👋 Mulai (/start)',
     'event_enroll' => '✨ Daftar gratis',
     'event_purchase' => '💳 Pembayaran sukses',
     'event_refund' => '↩️ Pengembalian',
