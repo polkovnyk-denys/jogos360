@@ -80,7 +80,11 @@ trait CustomerCourses
 
     private function languageMenu(int $user): void
     {
-        $this->send($user, $this->ui($user, 'choose_language'), $this->languageButtons('set_language:'));
+        $buttons = $this->languageButtons('set_language:');
+        if (! $this->allowProjects && $this->row('SELECT 1 FROM {{read:subscribers}} WHERE user_id = ? AND started_at IS NOT NULL', [$user])) {
+            $buttons[] = [$this->button($this->ui($user, 'back'), 'my_account')];
+        }
+        $this->send($user, $this->ui($user, 'choose_language'), $buttons);
     }
 
     private function chooseLanguage(int $user, string $language): void
@@ -329,10 +333,14 @@ trait CustomerCourses
         $buttons = [
             $this->button($this->ui($user, 'catalog'), 'catalog:0'),
             $this->button($this->ui($user, 'my_courses'), 'mine:0'),
-            $this->button($this->ui($user, 'notifications'), 'notifications'),
-            $this->button($this->ui($user, 'support'), 'support'),
-            $this->button($this->ui($user, 'language'), 'language'),
         ];
+        if ($this->allowProjects) {
+            $buttons[] = $this->button($this->ui($user, 'notifications'), 'notifications');
+            $buttons[] = $this->button($this->ui($user, 'support'), 'support');
+            $buttons[] = $this->button($this->ui($user, 'language'), 'language');
+        } else {
+            $buttons[] = $this->button($this->ui($user, 'support'), 'support');
+        }
         if ($this->donationsEnabled()) {
             $buttons[] = $this->button($this->ui($user, 'donate_button'), 'donate');
         }
@@ -674,11 +682,14 @@ trait CustomerCourses
         }
 
         $muted = $this->row('SELECT user_id FROM {{read:muted_users}} WHERE user_id = ?', [$user]);
+        $nav = $this->allowProjects
+            ? [$this->button($this->ui($user, 'home'), 'menu')]
+            : [$this->button($this->ui($user, 'back'), 'my_account'), $this->button($this->ui($user, 'home'), 'menu')];
         $this->send($user, $muted
             ? $this->ui($user, 'notifications_off')
             : $this->ui($user, 'notifications_on'), [
                 [$this->button($muted ? $this->ui($user, 'turn_on') : $this->ui($user, 'turn_off'), $muted ? 'unmute' : 'mute')],
-                [$this->button($this->ui($user, 'home'), 'menu')],
+                $nav,
             ]);
     }
 }

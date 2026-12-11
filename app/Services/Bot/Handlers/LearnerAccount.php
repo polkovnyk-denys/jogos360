@@ -150,17 +150,20 @@ trait LearnerAccount
         $langName = BotLocale::NAMES[$locale];
         $tz = $this->learnerTimezone($user)->getName();
         $email = ($sub['email'] ?? '') !== '' ? $sub['email'] : $this->ui($user, 'account_email_missing');
+        $muted = $this->row('SELECT user_id FROM {{read:muted_users}} WHERE user_id = ?', [$user]) !== null;
+        $notifState = $this->ui($user, $muted ? 'account_notifications_off' : 'account_notifications_on');
 
         $text = $this->ui($user, 'account_title')."\n\n"
             ."— Telegram ID: {$user}\n"
             .'— '.$this->ui($user, 'account_lang').": {$langName}\n"
             .'— '.$this->ui($user, 'account_tz').": {$tz}\n"
-            .'— '.$this->ui($user, 'account_email').": {$email}\n\n"
+            .'— '.$this->ui($user, 'account_email').": {$email}\n"
+            .'— '.$this->ui($user, 'account_notifications').": {$notifState}\n\n"
             .$this->ui($user, 'account_manage');
 
         $this->send($user, $text, [
             [$this->button($this->ui($user, 'btn_language'), 'language'), $this->button($this->ui($user, 'btn_timezone'), 'my_tz')],
-            [$this->button($this->ui($user, 'btn_email'), 'my_email')],
+            [$this->button($this->ui($user, 'btn_email'), 'my_email'), $this->button($this->ui($user, 'notifications'), 'notifications')],
         ]);
     }
 

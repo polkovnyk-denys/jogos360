@@ -224,4 +224,7 @@ return [
     'product_default_desc' => 'Explore the tariff plans below to check details, see included resources, and unlock access.',
     'resource_default_unlocked' => 'All unlocked materials for this resource are ready inside — press “📖 Open materials” below to begin.',
     'resource_default_offer' => 'Review the access details below and choose a convenient option to unlock the materials right away.',
+    'account_notifications' => 'Ειδοποιήσεις',
+    'account_notifications_on' => 'Ενεργές',
+    'account_notifications_off' => 'Ανενεργές',
 ];

@@ -1149,9 +1149,20 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Язык: 🇷🇺 Русский', $accountMsg['text']);
         $this->assertStringContainsString('Часовой пояс: UTC', $accountMsg['text']);
         $this->assertStringContainsString('Почта: Не указана', $accountMsg['text']);
+        $this->assertStringContainsString('Уведомления: Включены', $accountMsg['text']);
         $this->assertSame('language', $accountMsg['reply_markup']['inline_keyboard'][0][0]['callback_data']);
         $this->assertSame('my_tz', $accountMsg['reply_markup']['inline_keyboard'][0][1]['callback_data']);
         $this->assertSame('my_email', $accountMsg['reply_markup']['inline_keyboard'][1][0]['callback_data']);
+        $this->assertSame('notifications', $accountMsg['reply_markup']['inline_keyboard'][1][1]['callback_data']);
+
+        $pushProject($this->telegramCallback(55, 'notifications', 201));
+        $notifMenu = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertSame(['mute', 'my_account', 'menu'], array_column(array_merge(...$notifMenu['reply_markup']['inline_keyboard']), 'callback_data'));
+        $pushProject($this->telegramCallback(55, 'mute', 202));
+        $pushProject($this->telegramCallback(55, 'my_account', 203));
+        $mutedAccountMsg = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === 55)->last()[0];
+        $this->assertStringContainsString('Уведомления: Выключены', $mutedAccountMsg['text']);
+        $pushProject($this->telegramCallback(55, 'unmute', 204));
 
         $pushProject($this->telegramCallback(55, 'my_tz', 5));
         $pushProject($this->telegramCallback(55, 'my_tz_input', 6));
@@ -2438,9 +2449,14 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(510, "p{$projectId}|cb_msg_reset:home_intro.ru", $updateId++));
         $pushProject($this->message(704, '/start', 94));
         $pushProject($this->telegramCallback(704, 'set_language:ru', 95));
-        $buyerMenuButtons = array_column(array_merge(...$lastBuyer(704)['reply_markup']['inline_keyboard']), 'text');
+        $buyerMenuInline = $lastBuyer(704)['reply_markup']['inline_keyboard'];
+        $buyerMenuButtons = array_column(array_merge(...$buyerMenuInline), 'text');
+        $buyerMenuCallbacks = array_column(array_merge(...$buyerMenuInline), 'callback_data');
         $this->assertContains('📁 Ресурсы', $buyerMenuButtons);
         $this->assertNotContains('🎓 Курсы', $buyerMenuButtons);
+        $this->assertNotContains('notifications', $buyerMenuCallbacks);
+        $this->assertNotContains('language', $buyerMenuCallbacks);
+        $this->assertSame(['catalog:0', 'mine:0', 'support'], $buyerMenuCallbacks);
 
         // Add Day 1..Day 29 lessons to Course #1 + a separate Resource #2 whose lesson unlocks on Day 1
         DB::table('bot_lessons')->insert([
