@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'Notifikasi',
     'account_notifications_on' => 'Aktif',
     'account_notifications_off' => 'Nonaktif',
+    'tariff_plans' => "🗓️ Paket tarif\n\nDi sini Anda dapat memilih salah satu paket tarif yang tersedia dan mendapatkan akses.",
 ];

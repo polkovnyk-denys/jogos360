@@ -935,6 +935,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(17, 'cb_msgs:menu', 3));
         $this->assertSame([
             'cb_msg_slot:home_intro.en',
+            'cb_msg_slot:tariff_plans.en',
             'cb_msg_slot:course_catalog.en',
             'cb_msg_slot:stars_offer.en',
             'cb_msg_slot:order_email.en',
@@ -2347,9 +2348,10 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(510, "p{$projectId}|prod_tariff_days:30", 19));
         $push($this->telegramCallback(510, "p{$projectId}|ext_toggle:test.on", 20));
 
-        // Verify all 13 slots show default text directly on card & can be edited right away
+        // Verify all 14 slots show default text directly on card & can be edited right away
         $customSlots = [
             'home_intro' => ['👋 Приветствие', 'Привет от нашего проекта!'],
+            'tariff_plans' => ['Тарифные планы', 'Выберите удобный тариф для доступа к материалам:'],
             'course_catalog' => ['Выбор продукта', 'Выбирайте подходящий продукт:'],
             'stars_offer' => ['Разовая оплата', 'Оплата :amount звёзд на срок :term.'],
             'order_email' => ['электронную почту', 'Укажите e-mail для чека:'],
@@ -2493,7 +2495,7 @@ final class BotTest extends TestCase
         $pushProject($this->telegramCallback(704, 'set_language:ru', 95));
         $buyerStartMsg = $lastBuyer(704);
         $buyerStartCallbacks = array_column(array_merge(...$buyerStartMsg['reply_markup']['inline_keyboard']), 'callback_data');
-        $this->assertStringContainsString('Клубный продукт', $buyerStartMsg['text'] ?? '');
+        $this->assertSame('Выберите удобный тариф для доступа к материалам:', $buyerStartMsg['text'] ?? '');
         $this->assertSame(['tariff:2', 'tariff:1'], $buyerStartCallbacks);
         $this->assertNotContains('catalog:0', $buyerStartCallbacks);
         $this->assertNotContains('mine:0', $buyerStartCallbacks);
@@ -2528,6 +2530,8 @@ final class BotTest extends TestCase
                 $this->assertNotSame("bot.{$key}", BotLocale::text($locale, $key));
             }
         }
+        // Reset tariff_plans slot so opening product with empty description uses friendly default text instead of custom slot text
+        $push($this->telegramCallback(510, "p{$projectId}|cb_msg_reset:tariff_plans.ru", $updateId++));
         // Opening product with empty description uses friendly default text instead of a single dry title line
         $pushProject($this->telegramCallback(704, 'product:1', 96));
         $productOfferText = $lastBuyer(704)['text'] ?? '';
@@ -2817,6 +2821,179 @@ final class BotTest extends TestCase
         $pushProject($this->telegramCallback(801, 'notifications', 9));
         $this->assertSame($editsBeforeSeq, Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/editMessageText'))->count());
         $this->assertSame($deletesBeforeSeq, Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage'))->count());
+    }
+
+    public function test_tariff_plans_slot_customization_and_delayed_delivery(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        $sequence = 500;
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot994:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 994, 'is_bot' => true, 'username' => 'plans_delay_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/tariff.jpg', 'file_size' => 24],
+            ]),
+            'api.telegram.org/file/bot123:example_key/photos/tariff.jpg' => Http::response('img-bytes', 200),
+            'api.telegram.org/bot994:*/sendPhoto' => function () use (&$sequence) {
+                return Http::response([
+                    'ok' => true,
+                    'result' => [
+                        'message_id' => ++$sequence,
+                        'photo' => [['file_id' => 'project_tariff_photo_id']],
+                    ],
+                ]);
+            },
+            'api.telegram.org/*/send*' => function () use (&$sequence) {
+                return Http::response(['ok' => true, 'result' => ['message_id' => ++$sequence]]);
+            },
+            'api.telegram.org/*/editMessageText' => Http::response(['ok' => true, 'result' => ['message_id' => $sequence]]),
+            'api.telegram.org/*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 994, 'is_bot' => true, 'username' => 'plans_delay_bot']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+        $inlineActions = fn ($message): array => array_values(array_filter(
+            array_column(array_merge(...($message['reply_markup']['inline_keyboard'] ?? [[]])), 'callback_data'),
+        ));
+
+        $push($this->message(17, '/add_author 530', 1));
+        $push($this->message(530, '/start', 2));
+        $push($this->telegramCallback(530, 'set_language:ru', 3));
+        $push($this->telegramCallback(530, 'connect_project', 4));
+        $push($this->message(530, 'Тест тарифов', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Тест тарифов')->value('id');
+        $push($this->telegramCallback(530, "p{$projectId}|connect_bot", 6));
+        $push($this->message(530, '994:plans_delay_secret_token_here', 7));
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+
+        // Single published product with a tariff
+        $push($this->telegramCallback(530, "p{$projectId}|new_product", 8));
+        $push($this->message(530, 'Основной продукт', 9));
+        $push($this->telegramCallback(530, "p{$projectId}|prod_tariff_new:1.0", 10));
+        $push($this->telegramCallback(530, "p{$projectId}|prod_tariff_kind:1.0.regular", 11));
+        $push($this->message(530, 'Базовый', 12));
+        $push($this->telegramCallback(530, "p{$projectId}|prod_tariff_cur:XTR", 13));
+        $push($this->message(530, '50', 14));
+        $push($this->telegramCallback(530, "p{$projectId}|prod_tariff_days:30", 15));
+        $push($this->telegramCallback(530, "p{$projectId}|prod_toggle:1", 16));
+        $push($this->telegramCallback(530, "p{$projectId}|cb_display_set:vanishing", 17));
+
+        // Check tariff_plans slot in menu right after home_intro, non-disableable, and shows delay
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msgs:menu", 18));
+        $menuActions = $inlineActions($lastFor(530));
+        $this->assertSame("p{$projectId}|cb_msg_slot:tariff_plans.ru", $menuActions[1]);
+
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_slot:tariff_plans.ru", 19));
+        $cardMsg = $lastFor(530);
+        $this->assertStringContainsString('— Статус: Включено', $cardMsg['text'] ?? '');
+        $this->assertStringContainsString('— Задержка отправки: Сразу (0 мин.)', $cardMsg['text'] ?? '');
+        $this->assertSame([
+            "p{$projectId}|cb_msg_edit:tariff_plans.ru",
+            "p{$projectId}|cb_msg_reset:tariff_plans.ru",
+            "p{$projectId}|cb_msg_preview:tariff_plans.ru",
+            "p{$projectId}|cb_msg_delay:tariff_plans.ru",
+            "p{$projectId}|cb_msgs:lang.ru",
+        ], $inlineActions($cardMsg));
+
+        // Attempt to force cb_msg_toggle does NOT disable tariff_plans
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_toggle:tariff_plans.ru", 20));
+        $this->assertDatabaseMissing('bot_bot_settings', ['store_id' => $projectId, 'name' => 'slot_disabled_tariff_plans']);
+
+        // Configure delay presets & custom integer minutes
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay:tariff_plans.ru", 21));
+        $this->assertSame([
+            "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.0",
+            "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.1440",
+            "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.4320",
+            "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.10080",
+            "p{$projectId}|cb_msg_slot:tariff_plans.ru",
+        ], $inlineActions($lastFor(530)));
+
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.1440", 22));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => $projectId, 'name' => 'tariff_plans_delay_minutes', 'value' => '1440']);
+        $this->assertStringContainsString('— Задержка отправки: 1 дн. (1440 мин.)', $lastFor(530)['text'] ?? '');
+
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay:tariff_plans.ru", 23));
+        $push($this->message(530, 'abc', 24));
+        $this->assertStringContainsString('0 до 525600', $lastFor(530)['text'] ?? '');
+        $push($this->message(530, '45', 25));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => $projectId, 'name' => 'tariff_plans_delay_minutes', 'value' => '45']);
+        $this->assertStringContainsString('— Задержка отправки: 45 мин.', $lastFor(530)['text'] ?? '');
+
+        // Reset delay to 0 and configure custom text + link + photo for tariff_plans
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay:tariff_plans.ru", 26));
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.0", 27));
+        $this->assertDatabaseMissing('bot_bot_settings', ['store_id' => $projectId, 'name' => 'tariff_plans_delay_minutes']);
+
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        // With default (uncustomized) slot & delay = 0, /start sends standard product offer right away
+        $pushProject($this->message(900, '/start', 1));
+        $pushProject($this->telegramCallback(900, 'set_language:ru', 2));
+        $this->assertStringContainsString('Основной продукт', $lastFor(900)['text'] ?? '');
+
+        // Now configure custom text + link + photo for tariff_plans
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_slot:tariff_plans.ru", 28));
+        $push($this->message(530, "https://example.com/tariffs\nВыберите удобный тариф для доступа:", 29));
+        $photoMsg = $this->message(530, '', 30);
+        $photoMsg['message']['photo'] = [['file_id' => 'tariff_cover_small'], ['file_id' => 'tariff_cover_big']];
+        $push($photoMsg);
+
+        // With delay = 0, /start sends welcome & immediately sends custom tariff_plans photo/text/link + tariffs
+        $pushProject($this->message(901, '/start', 3));
+        $pushProject($this->telegramCallback(901, 'set_language:ru', 4));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot994:plans_delay_secret_token_here/sendPhoto')
+            && ! $r->isMultipart()
+            && ($r->data()['chat_id'] ?? null) === 901
+            && ($r->data()['caption'] ?? '') === 'Выберите удобный тариф для доступа:'
+            && ($r->data()['reply_markup']['inline_keyboard'][0][0]['url'] ?? '') === 'https://example.com/tariffs'
+            && ($r->data()['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? '') === 'tariff:1');
+
+        // Enable 3-day delay (4320 min): /start greets buyer WITHOUT sending tariffs yet
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay:tariff_plans.ru", 31));
+        $push($this->telegramCallback(530, "p{$projectId}|cb_msg_delay_set:tariff_plans.ru.4320", 32));
+
+        $pushProject($this->message(902, '/start', 10));
+        $pushProject($this->telegramCallback(902, 'set_language:ru', 11));
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/bot994:plans_delay_secret_token_here/sendPhoto')
+            && ! $r->isMultipart()
+            && ($r->data()['chat_id'] ?? null) === 902);
+        $dueAt = DB::table('bot_subscribers')->where('store_id', $projectId)->where('user_id', 902)->value('tariff_plans_due_at');
+        $this->assertGreaterThan(time() + 4300 * 60, (int) $dueAt);
+
+        // Before due time, tick does NOT send tariff_plans
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/bot994:plans_delay_secret_token_here/sendPhoto')
+            && ! $r->isMultipart()
+            && ($r->data()['chat_id'] ?? null) === 902);
+
+        // When due time passes, tick delivers tariff_plans, clears due timestamp, tracks vanishing screen & QueueMonitor
+        DB::table('bot_subscribers')->where('store_id', $projectId)->where('user_id', 902)->update(['tariff_plans_due_at' => time() - 5]);
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot994:plans_delay_secret_token_here/sendPhoto')
+            && ! $r->isMultipart()
+            && ($r->data()['chat_id'] ?? null) === 902
+            && ($r->data()['caption'] ?? '') === 'Выберите удобный тариф для доступа:');
+        $this->assertNull(DB::table('bot_subscribers')->where('store_id', $projectId)->where('user_id', 902)->value('tariff_plans_due_at'));
+        $this->assertDatabaseHas('bot_queue_logs', ['store_id' => $projectId, 'queue' => 'tariff_plans', 'status' => 'sent', 'user_id' => 902]);
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => $projectId, 'name' => 'buyer_screen_902']);
+
+        // Muted buyer due tariff_plans is cleared & logged as skipped without sending
+        DB::table('bot_subscribers')->insert(['store_id' => $projectId, 'user_id' => 903, 'lang' => 'ru', 'started_at' => time(), 'tariff_plans_due_at' => time() - 5]);
+        DB::table('bot_muted_users')->insert(['store_id' => $projectId, 'user_id' => 903]);
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/bot994:plans_delay_secret_token_here/sendPhoto')
+            && ! $r->isMultipart()
+            && ($r->data()['chat_id'] ?? null) === 903);
+        $this->assertNull(DB::table('bot_subscribers')->where('store_id', $projectId)->where('user_id', 903)->value('tariff_plans_due_at'));
+        $this->assertDatabaseHas('bot_queue_logs', ['store_id' => $projectId, 'queue' => 'tariff_plans', 'status' => 'skipped', 'user_id' => 903]);
     }
 
     private function enableServiceNotifications(): void

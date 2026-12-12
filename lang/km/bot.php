@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'ការជូនដំណឹង',
     'account_notifications_on' => 'បានបើក',
     'account_notifications_off' => 'បានបិទ',
+    'tariff_plans' => "🗓️ គម្រោងតម្លៃ\n\nនៅទីនេះអ្នកអាចជ្រើសរើសគម្រោងតម្លៃណាមួយដែលមាន ហើយទទួលបានសិទ្ធិចូលប្រើ។",
 ];

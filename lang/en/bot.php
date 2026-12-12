@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'Notifications',
     'account_notifications_on' => 'Enabled',
     'account_notifications_off' => 'Disabled',
+    'tariff_plans' => "🗓️ Tariff plans\n\nHere you can choose one of the available tariff plans and get access.",
 ];

@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'Bildirimler',
     'account_notifications_on' => 'Açık',
     'account_notifications_off' => 'Kapalı',
+    'tariff_plans' => "🗓️ Tarife planları\n\nBuradan mevcut tarife planlarından birini seçip erişim sağlayabilirsiniz.",
 ];

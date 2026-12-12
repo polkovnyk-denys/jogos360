@@ -6,6 +6,7 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
+use App\Services\Bot\QueueMonitor;
 use App\Services\Bot\Telegram\TelegramError;
 use DateTimeImmutable;
 
@@ -214,7 +215,13 @@ trait CustomerCourses
             $this->sendLearnerKeyboard($user, $welcome);
             if (! $this->allowProjects) {
                 $this->withVanishingAnchor(fn () => $this->sendCustomProjectIntro($user));
-                $this->catalog($user, false, 0, checkSubscription: false);
+                $delay = $this->tariffPlansDelayMinutes();
+                if ($delay > 0) {
+                    $this->scheduleTariffPlansDelivery($user, $delay);
+                } else {
+                    $this->clearScheduledTariffPlans($user);
+                    $this->catalog($user, false, 0, checkSubscription: false);
+                }
 
                 return;
             }
@@ -746,5 +753,97 @@ trait CustomerCourses
                 [$this->button($muted ? $this->ui($user, 'turn_on') : $this->ui($user, 'turn_off'), $muted ? 'unmute' : 'mute')],
                 [$this->accountOrHomeButton($user)],
             ]);
+    }
+
+    private function scheduleTariffPlansDelivery(int $user, int $delayMinutes): void
+    {
+        $dueAt = time() + $delayMinutes * 60;
+        $this->query(
+            'INSERT INTO bot_subscribers (store_id, user_id, tariff_plans_due_at) VALUES ({{store}}, ?, ?)
+             ON CONFLICT(store_id, user_id) DO UPDATE SET tariff_plans_due_at = excluded.tariff_plans_due_at',
+            [$user, $dueAt],
+        );
+    }
+
+    private function clearScheduledTariffPlans(int $user): void
+    {
+        $this->query(
+            'UPDATE bot_subscribers SET tariff_plans_due_at = NULL WHERE {{store}} = store_id AND user_id = ?',
+            [$user],
+        );
+    }
+
+    private function deliverDelayedTariffPlans(): void
+    {
+        if ($this->allowProjects || ! $this->hasBot()) {
+            return;
+        }
+        $now = time();
+        $rows = $this->query(
+            'SELECT s.user_id, s.tariff_plans_due_at
+             FROM {{read:subscribers:s}}
+             WHERE s.tariff_plans_due_at IS NOT NULL
+               AND s.tariff_plans_due_at <= ?
+             ORDER BY s.tariff_plans_due_at, s.user_id
+             LIMIT 100',
+            [$now],
+        )->fetchAll();
+        foreach ($rows as $row) {
+            $user = (int) $row['user_id'];
+            $muted = $this->row('SELECT 1 FROM {{read:muted_users}} WHERE user_id = ?', [$user]) !== null;
+            $this->query(
+                'UPDATE bot_subscribers SET tariff_plans_due_at = NULL WHERE {{store}} = store_id AND user_id = ? AND tariff_plans_due_at = ?',
+                [$user, (int) $row['tariff_plans_due_at']],
+            );
+            if ($muted) {
+                QueueMonitor::record(
+                    'tariff_plans',
+                    'skipped',
+                    'Тарифные планы: пользователь отключил уведомления',
+                    $this->database->storeId,
+                    $user,
+                    "tariff_plans:{$user}",
+                );
+
+                continue;
+            }
+            $prevVanishingUser = $this->vanishingUser;
+            $prevAfterUserMsg = $this->vanishingAfterUserMessage;
+            $prevCallbackMsgId = $this->vanishingCallbackMsgId;
+            try {
+                if ($this->vanishingModeEnabled()) {
+                    $this->vanishingUser = $user;
+                    $this->vanishingAfterUserMessage = true;
+                    $this->vanishingCallbackMsgId = null;
+                }
+                $this->catalog($user, false, 0);
+                QueueMonitor::record(
+                    'tariff_plans',
+                    'sent',
+                    'Тарифные планы: отправлено',
+                    $this->database->storeId,
+                    $user,
+                    "tariff_plans:{$user}",
+                );
+                usleep(40_000);
+            } catch (TelegramError $exception) {
+                error_log($exception->getMessage());
+                QueueMonitor::record(
+                    'tariff_plans',
+                    'failed',
+                    "Тарифные планы: {$exception->getMessage()}",
+                    $this->database->storeId,
+                    $user,
+                    "tariff_plans:{$user}",
+                );
+                if (in_array($exception->getCode(), [400, 403], true)) {
+                    $this->query('INSERT OR IGNORE INTO bot_muted_users (store_id, user_id) VALUES ({{store}}, ?)', [$user]);
+                }
+            } finally {
+                $this->vanishingUser = $prevVanishingUser;
+                $this->vanishingAfterUserMessage = $prevAfterUserMsg;
+                $this->vanishingCallbackMsgId = $prevCallbackMsgId;
+            }
+        }
     }
 }

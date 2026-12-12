@@ -269,6 +269,7 @@ return [
 
     // Bot messages
     'slot_home_intro' => 'Karşılama',
+    'slot_tariff_plans' => 'Tarife planları',
     'slot_course_catalog' => 'Ürün seçimi',
     'slot_stars_offer' => 'Ödeme yorumu',
     'slot_order_email' => 'E-posta',
@@ -308,6 +309,17 @@ return [
     'msg_edit_hint_media' => 'Metin, fotoğraf, video, animasyon, belge, sesli mesaj veya HTTPS bağlantısı gönderin. Açıklamasız medya gönderirseniz metin varsayılan kalır.',
     'msg_too_long' => '4000 karaktere kadar metin gönderin.',
     'msg_invalid' => 'Metin, HTTPS bağlantısı veya desteklenen bir medya/belge dosyası gönderin.',
+    'msg_card_delay' => "\n— Gönderim gecikmesi: :delay",
+    'msg_delay_immediate' => 'Hemen (0 dk)',
+    'msg_delay_minutes' => ':min dk',
+    'msg_delay_days' => ':days g (:min dk)',
+    'btn_msg_delay' => '⏱ Gönderim gecikmesi: :delay',
+    'msg_delay_prompt' => "⏱ «Tarife planları» gönderim gecikmesi\n\nMevcut gecikme: :delay\n\nAşağıdan hazır bir seçenek seçin veya dakika cinsinden gecikme gönderin (0 ile 525600 arası tam sayı; 0 karşılamadan hemen sonra gönderir):",
+    'msg_delay_invalid' => '0 ile 525600 dakika arasında bir tam sayı gönderin.',
+    'btn_delay_preset_0' => '⚡ Hemen (0 dk)',
+    'btn_delay_preset_1d' => '1 gün · 1440 dk',
+    'btn_delay_preset_3d' => '3 gün · 4320 dk',
+    'btn_delay_preset_7d' => '7 gün · 10080 dk',
 
     // Forms, promo codes, gifts, donations
     'forms_title' => "🪪 Formlar\n\nMüşteriler için formlar ve anketler.",

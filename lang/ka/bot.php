@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'შეტყობინებები',
     'account_notifications_on' => 'ჩართულია',
     'account_notifications_off' => 'გამორთულია',
+    'tariff_plans' => "🗓️ სატარიფო გეგმები\n\nაქ შეგიძლიათ აირჩიოთ ერთ-ერთი მოქმედი სატარიფო გეგმა და გაიხსნათ წვდომა.",
 ];

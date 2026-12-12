@@ -18,6 +18,7 @@ final class QueueMonitor
 
     public const QUEUES = [
         'tick' => 'Планировщик',
+        'tariff_plans' => 'Тарифные планы',
         'automation' => 'Действия / рассылки',
         'product_notification' => 'Уведомления подписки',
         'support' => 'Поддержка',

@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'Ειδοποιήσεις',
     'account_notifications_on' => 'Ενεργές',
     'account_notifications_off' => 'Ανενεργές',
+    'tariff_plans' => "🗓️ Προγράμματα χρέωσης\n\nΕδώ μπορείτε να επιλέξετε ένα από τα διαθέσιμα προγράμματα και να αποκτήσετε πρόσβαση.",
 ];

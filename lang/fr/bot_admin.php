@@ -269,6 +269,7 @@ return [
 
     // Bot messages
     'slot_home_intro' => 'Accueil',
+    'slot_tariff_plans' => 'Offres tarifaires',
     'slot_course_catalog' => 'Choix du produit',
     'slot_stars_offer' => 'Commentaire de paiement',
     'slot_order_email' => 'E-mail',
@@ -308,6 +309,17 @@ return [
     'msg_edit_hint_media' => 'Envoyez un texte, photo, vidéo, animation, document, vocal ou lien HTTPS. Sans légende, le texte reste celui par défaut.',
     'msg_too_long' => "Envoyez un texte jusqu'à 4000 caractères.",
     'msg_invalid' => 'Envoyez un texte, un lien HTTPS ou un fichier média/document pris en charge.',
+    'msg_card_delay' => "\n— Délai d’envoi : :delay",
+    'msg_delay_immediate' => 'Immédiat (0 min)',
+    'msg_delay_minutes' => ':min min',
+    'msg_delay_days' => ':days j (:min min)',
+    'btn_msg_delay' => '⏱ Délai d’envoi : :delay',
+    'msg_delay_prompt' => "⏱ Délai d’envoi des « Offres tarifaires »\n\nDélai actuel : :delay\n\nChoisissez une option ci-dessous ou envoyez un délai en minutes (entier de 0 à 525600 ; 0 envoie juste après l’accueil) :",
+    'msg_delay_invalid' => 'Envoyez un entier entre 0 et 525600 minutes.',
+    'btn_delay_preset_0' => '⚡ Immédiat (0 min)',
+    'btn_delay_preset_1d' => '1 jour · 1440 min',
+    'btn_delay_preset_3d' => '3 jours · 4320 min',
+    'btn_delay_preset_7d' => '7 jours · 10080 min',
 
     // Forms, promo codes, gifts, donations
     'forms_title' => "🪪 Formulaires\n\nFormulaires et sondages clients.",

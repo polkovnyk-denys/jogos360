@@ -11,6 +11,7 @@ trait BotMessages
 {
     private const BOT_MESSAGE_SLOTS = [
         'home_intro' => 'Приветствие',
+        'tariff_plans' => 'Тарифные планы',
         'course_catalog' => 'Выбор продукта',
         'stars_offer' => 'Комментарий к платежу',
         'order_email' => 'Почта',
@@ -31,6 +32,12 @@ trait BotMessages
         'public_offer',
         'subscription_offer',
     ];
+
+    private const MANDATORY_SLOTS = [
+        'tariff_plans',
+    ];
+
+    private const TARIFF_PLANS_MAX_DELAY = 525600;
 
     private function sellingLocale(): string
     {
@@ -82,9 +89,56 @@ trait BotMessages
         };
     }
 
+    private function canDisableSlot(string $slot): bool
+    {
+        return isset(self::BOT_MESSAGE_SLOTS[$slot]) && ! in_array($slot, self::MANDATORY_SLOTS, true);
+    }
+
     private function isSlotEnabled(string $slot): bool
     {
-        return isset(self::BOT_MESSAGE_SLOTS[$slot]) && $this->setting("slot_disabled_{$slot}") !== '1';
+        if (! isset(self::BOT_MESSAGE_SLOTS[$slot])) {
+            return false;
+        }
+        if (! $this->canDisableSlot($slot)) {
+            return true;
+        }
+
+        return $this->setting("slot_disabled_{$slot}") !== '1';
+    }
+
+    private function tariffPlansDelayMinutes(): int
+    {
+        $raw = $this->setting('tariff_plans_delay_minutes');
+        if ($raw === '' || ! ctype_digit($raw)) {
+            return 0;
+        }
+
+        return min((int) $raw, self::TARIFF_PLANS_MAX_DELAY);
+    }
+
+    private function setTariffPlansDelayMinutes(int $minutes): void
+    {
+        if ($minutes <= 0) {
+            $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ['tariff_plans_delay_minutes']);
+
+            return;
+        }
+        $this->setSetting('tariff_plans_delay_minutes', (string) min($minutes, self::TARIFF_PLANS_MAX_DELAY));
+    }
+
+    private function formatTariffPlansDelay(int $user, int $minutes): string
+    {
+        if ($minutes <= 0) {
+            return $this->adminUi($user, 'msg_delay_immediate');
+        }
+        if ($minutes % 1440 === 0) {
+            return $this->adminUi($user, 'msg_delay_days', [
+                'days' => intdiv($minutes, 1440),
+                'min' => $minutes,
+            ]);
+        }
+
+        return $this->adminUi($user, 'msg_delay_minutes', ['min' => $minutes]);
     }
 
     private function sendSlot(
@@ -225,7 +279,8 @@ trait BotMessages
         foreach (array_keys(self::BOT_MESSAGE_SLOTS) as $slot) {
             $enabled = $this->isSlotEnabled($slot);
             $row = $this->botMessageSlot($locale, $slot);
-            $customized = $row && (($row['body'] ?? '') !== '' || ($row['media_kind'] ?? '') !== '' || ($row['url'] ?? '') !== '');
+            $customized = ($row && (($row['body'] ?? '') !== '' || ($row['media_kind'] ?? '') !== '' || ($row['url'] ?? '') !== ''))
+                || ($slot === 'tariff_plans' && $this->tariffPlansDelayMinutes() > 0);
             $prefix = ! $enabled ? '⏸ ' : ($customized ? '● ' : '');
             $buttons[] = [$this->button($prefix.$this->adminUi($user, 'slot_'.$slot), "cb_msg_slot:{$slot}.{$locale}")];
         }
@@ -270,6 +325,12 @@ trait BotMessages
         if ($hasUrl) {
             $text .= $this->adminUi($user, 'msg_card_link', ['url' => $row['url']]);
         }
+        $delayLabel = $slot === 'tariff_plans'
+            ? $this->formatTariffPlansDelay($user, $this->tariffPlansDelayMinutes())
+            : '';
+        if ($slot === 'tariff_plans') {
+            $text .= $this->adminUi($user, 'msg_card_delay', ['delay' => $delayLabel]);
+        }
 
         $buttons = [
             [$this->button($this->adminUi($user, 'btn_msg_edit'), "cb_msg_edit:{$slot}.{$locale}"), $this->button($this->adminUi($user, 'btn_msg_reset'), "cb_msg_reset:{$slot}.{$locale}")],
@@ -279,7 +340,12 @@ trait BotMessages
         } else {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_preview'), "cb_msg_preview:{$slot}.{$locale}")];
         }
-        $buttons[] = [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_msg_toggle:{$slot}.{$locale}")];
+        if ($slot === 'tariff_plans') {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_delay', ['delay' => $delayLabel]), "cb_msg_delay:{$slot}.{$locale}")];
+        }
+        if ($this->canDisableSlot($slot)) {
+            $buttons[] = [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_msg_toggle:{$slot}.{$locale}")];
+        }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "cb_msgs:lang.{$locale}")];
         $this->send($user, $text, $buttons);
     }
@@ -367,12 +433,66 @@ trait BotMessages
         if (! isset(self::BOT_MESSAGE_SLOTS[$slot]) || ! BotLocale::supports($locale)) {
             return;
         }
+        if (! $this->canDisableSlot($slot)) {
+            $this->botMessageSlotCard($user, "{$slot}.{$locale}");
+
+            return;
+        }
         $key = "slot_disabled_{$slot}";
         if ($this->setting($key) === '1') {
             $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', [$key]);
         } else {
             $this->setSetting($key, '1');
         }
+        $this->botMessageSlotCard($user, "{$slot}.{$locale}");
+    }
+
+    private function beginTariffPlansDelay(int $user, string $argument): void
+    {
+        [$slot, $locale] = array_pad(explode('.', $argument, 2), 2, $this->sellingLocale());
+        if ($slot !== 'tariff_plans' || ! BotLocale::supports($locale)) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'custom_msg_delay', 'slot' => $slot, 'locale' => $locale]);
+        $current = $this->formatTariffPlansDelay($user, $this->tariffPlansDelayMinutes());
+        $buttons = [
+            [$this->button($this->adminUi($user, 'btn_delay_preset_0'), "cb_msg_delay_set:{$slot}.{$locale}.0")],
+            [
+                $this->button($this->adminUi($user, 'btn_delay_preset_1d'), "cb_msg_delay_set:{$slot}.{$locale}.1440"),
+                $this->button($this->adminUi($user, 'btn_delay_preset_3d'), "cb_msg_delay_set:{$slot}.{$locale}.4320"),
+            ],
+            [$this->button($this->adminUi($user, 'btn_delay_preset_7d'), "cb_msg_delay_set:{$slot}.{$locale}.10080")],
+            [$this->button($this->adminUi($user, 'btn_cancel'), "cb_msg_slot:{$slot}.{$locale}")],
+        ];
+        $this->send($user, $this->adminUi($user, 'msg_delay_prompt', ['delay' => $current]), $buttons);
+    }
+
+    private function selectTariffPlansDelay(int $user, string $argument): void
+    {
+        if (! preg_match('/^([a-z_]+)\.([a-z]{2})\.([0-9]{1,6})$/D', $argument, $match)
+            || $match[1] !== 'tariff_plans' || ! BotLocale::supports($match[2])) {
+            return;
+        }
+        $minutes = (int) $match[3];
+        if ($minutes > self::TARIFF_PLANS_MAX_DELAY) {
+            return;
+        }
+        $this->setTariffPlansDelayMinutes($minutes);
+        $this->botMessageSlotCard($user, "{$match[1]}.{$match[2]}");
+    }
+
+    private function saveTariffPlansDelayInput(int $user, array $session, string $text): void
+    {
+        $slot = $session['slot'] ?? 'tariff_plans';
+        $locale = $session['locale'] ?? $this->sellingLocale();
+        if (! preg_match('/^[0-9]{1,6}$/D', $text) || (int) $text > self::TARIFF_PLANS_MAX_DELAY) {
+            $this->send($user, $this->adminUi($user, 'msg_delay_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel'), "cb_msg_slot:{$slot}.{$locale}")],
+            ]);
+
+            return;
+        }
+        $this->setTariffPlansDelayMinutes((int) $text);
         $this->botMessageSlotCard($user, "{$slot}.{$locale}");
     }
 

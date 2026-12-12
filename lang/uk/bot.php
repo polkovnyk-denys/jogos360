@@ -227,4 +227,5 @@ return [
     'account_notifications' => 'Сповіщення',
     'account_notifications_on' => 'Увімкнено',
     'account_notifications_off' => 'Вимкнено',
+    'tariff_plans' => "🗓️ Тарифні плани\n\nТут ви можете обрати один із доступних тарифних планів і оформити доступ.",
 ];

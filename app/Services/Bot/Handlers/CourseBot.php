@@ -236,6 +236,7 @@ final class CourseBot
                 'ext_orders', 'ext_order', 'ext_revoke', 'ext_confirm', 'ext_manual_ok', 'ext_manual_no', 'ext_manual_paid', 'ext_manual_reject',
                 'cb_menu', 'cb_bots', 'cb_lang', 'cb_lang_set', 'cb_lang_ask', 'cb_tz', 'cb_tz_set', 'cb_tz_input',
                 'cb_msgs', 'cb_msg_slot', 'cb_msg_edit', 'cb_msg_reset', 'cb_msg_del_media', 'cb_msg_preview', 'cb_msg_toggle',
+                'cb_msg_delay', 'cb_msg_delay_set',
                 'cb_utm', 'cb_utm_new', 'cb_utm_target', 'cb_utm_info', 'cb_utm_del',
                 'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_toggle', 'cb_form_del',
                 'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_del',
@@ -668,6 +669,7 @@ final class CourseBot
         $this->expireManagedMembers();
         $this->runAutomations();
         $this->deliverProductNotifications();
+        $this->deliverDelayedTariffPlans();
         foreach ($this->checkout?->pendingTochkaOrders() ?? [] as $order) {
             try {
                 $signal = $this->checkout->providerStatus($order);

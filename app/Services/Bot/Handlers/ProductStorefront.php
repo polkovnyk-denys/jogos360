@@ -82,9 +82,15 @@ trait ProductStorefront
     {
         $id = (int) $product['id'];
         $locale = $preview ? $this->adminLocale($user) : $this->language($user);
-        $text = $product['title'];
-        $description = trim((string) ($product['description'] ?? ''));
-        $text .= "\n\n".($description !== '' ? $description : BotLocale::text($locale, 'product_default_desc'));
+        $tariffSlot = (! $preview && $folderId === 0) ? $this->botMessageSlot($locale, 'tariff_plans') : null;
+        $hasCustomBody = $tariffSlot !== null && ($tariffSlot['body'] ?? '') !== '';
+        if ($hasCustomBody) {
+            $text = (string) $tariffSlot['body'];
+        } else {
+            $text = $product['title'];
+            $description = trim((string) ($product['description'] ?? ''));
+            $text .= "\n\n".($description !== '' ? $description : BotLocale::text($locale, 'product_default_desc'));
+        }
         if ($promo !== null) {
             $text .= "\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
         }
@@ -146,12 +152,19 @@ trait ProductStorefront
             }
         }
 
-        if (($product['media_kind'] ?? '') !== '' && ($product['file_id'] ?? '') !== '' && $this->hasBot()) {
-            $this->sendMaterial($user, $product['media_kind'], $product['file_id'], $text, $buttons, ! $preview && $this->protectContentEnabled());
+        if ($tariffSlot !== null && ($tariffSlot['url'] ?? '') !== '') {
+            array_unshift($buttons, [['text' => $this->ui($user, 'open_link'), 'url' => $tariffSlot['url']]]);
+        }
+
+        $hasCustomMedia = $tariffSlot !== null && ($tariffSlot['media_kind'] ?? '') !== '' && ($tariffSlot['file_id'] ?? '') !== '';
+        $mediaKind = $hasCustomMedia ? $tariffSlot['media_kind'] : ($product['media_kind'] ?? '');
+        $fileId = $hasCustomMedia ? $tariffSlot['file_id'] : ($product['file_id'] ?? '');
+        if ($mediaKind !== '' && $fileId !== '' && $this->hasBot()) {
+            $this->sendMaterial($user, $mediaKind, $fileId, $text, $buttons, ! $preview && $this->protectContentEnabled());
 
             return;
         }
-        $this->send($user, $text, $buttons, protected: ! $preview && $this->protectContentEnabled());
+        $this->send($user, $text, $buttons, protected: ! $preview && $this->protectContentEnabled(), boldHeading: ! $hasCustomBody);
     }
 
     private function buyerTariffButtonLabel(string $locale, array $tariff, ?array $promo = null): string
