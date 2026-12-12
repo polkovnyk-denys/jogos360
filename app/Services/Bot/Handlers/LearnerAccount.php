@@ -59,6 +59,9 @@ trait LearnerAccount
             $payload['protect_content'] = true;
         }
         ($this->api)('sendMessage', $payload);
+        if ($this->vanishingUser === $user) {
+            $this->vanishingAfterUserMessage = true;
+        }
     }
 
     private function matchLearnerReplyButton(int $user, string $text): bool

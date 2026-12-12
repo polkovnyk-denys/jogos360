@@ -435,6 +435,9 @@ trait GiftsAndDonations
                 'currency' => 'XTR',
                 'prices' => [['label' => $this->ui($user, 'donate_title'), 'amount' => $amount]],
             ]);
+            if ($this->shouldVanishFor($user)) {
+                $this->clearBuyerScreen($user);
+            }
         } catch (TelegramError $exception) {
             if ($exception->getCode() !== 400) {
                 throw $exception;

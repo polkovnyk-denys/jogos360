@@ -41,6 +41,14 @@ final class CourseBot
 
     private bool $callbackAnswered = false;
 
+    private ?int $vanishingUser = null;
+
+    private ?int $vanishingCallbackMsgId = null;
+
+    private bool $vanishingAfterUserMessage = false;
+
+    private bool $vanishingAnchor = false;
+
     private ?CheckoutService $checkout;
 
     private ?array $actorProfile = null;
@@ -162,6 +170,20 @@ final class CourseBot
             'first_name' => is_string($from['first_name'] ?? null) ? mb_substr($from['first_name'], 0, 128) : null,
         ] : null;
 
+        $isCallback = isset($update['callback_query']);
+        $isPrivateMessage = ! $isCallback && ($update['message']['chat']['type'] ?? null) === 'private';
+        $actorChatId = $isCallback
+            ? ($update['callback_query']['message']['chat']['id'] ?? null)
+            : ($isPrivateMessage ? ($update['message']['chat']['id'] ?? null) : null);
+        $this->vanishingUser = ($this->control === null && is_int($actorChatId) && $this->vanishingModeEnabled() && ! $this->canManageInChat($actorChatId))
+            ? $actorChatId
+            : null;
+        $this->vanishingCallbackMsgId = ($this->vanishingUser !== null && $isCallback && is_int($update['callback_query']['message']['message_id'] ?? null))
+            ? $update['callback_query']['message']['message_id']
+            : null;
+        $this->vanishingAfterUserMessage = $this->vanishingUser !== null && $isPrivateMessage;
+        $this->vanishingAnchor = false;
+
         try {
             if (isset($update['pre_checkout_query'])) {
                 $this->checkout($update['pre_checkout_query']);
@@ -179,6 +201,10 @@ final class CourseBot
             error_log($exception->getMessage());
         } finally {
             $this->actorProfile = null;
+            $this->vanishingUser = null;
+            $this->vanishingCallbackMsgId = null;
+            $this->vanishingAfterUserMessage = false;
+            $this->vanishingAnchor = false;
         }
 
         $this->query('INSERT OR IGNORE INTO bot_processed_updates (store_id, id, received_at) VALUES ({{store}}, ?, ?)', [$id, time()]);
@@ -215,6 +241,7 @@ final class CourseBot
                 'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_del',
                 'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
+                'cb_display', 'cb_display_set',
             ], true)) {
                 return;
             }
@@ -223,6 +250,115 @@ final class CourseBot
             $update['message']['text'] = '/admin';
         }
         $this->update($update);
+    }
+
+    private function buyerScreen(int $user): ?array
+    {
+        $raw = $this->setting("buyer_screen_{$user}");
+        if ($raw === '') {
+            return null;
+        }
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! is_int($decoded['id'] ?? null)) {
+            return null;
+        }
+
+        return ['id' => $decoded['id'], 'media' => (bool) ($decoded['media'] ?? false)];
+    }
+
+    private function saveBuyerScreen(int $user, int $messageId, bool $media): void
+    {
+        $this->setSetting("buyer_screen_{$user}", json_encode(['id' => $messageId, 'media' => $media], JSON_THROW_ON_ERROR));
+    }
+
+    private function deleteTelegramMessage(int $user, int $messageId): void
+    {
+        try {
+            ($this->control ?? $this->api)('deleteMessage', ['chat_id' => $user, 'message_id' => $messageId]);
+        } catch (TelegramError $exception) {
+            if (! in_array($exception->getCode(), [400, 403], true)) {
+                throw $exception;
+            }
+        }
+    }
+
+    private function clearBuyerScreen(int $user): void
+    {
+        $screen = $this->buyerScreen($user);
+        if ($screen === null) {
+            return;
+        }
+        $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["buyer_screen_{$user}"]);
+        $this->deleteTelegramMessage($user, $screen['id']);
+    }
+
+    private function shouldVanishFor(int $user): bool
+    {
+        return $this->control === null && $this->vanishingUser === $user && ! $this->vanishingAnchor;
+    }
+
+    private function withVanishingAnchor(Closure $work): void
+    {
+        $previous = $this->vanishingAnchor;
+        $this->vanishingAnchor = true;
+        try {
+            $work();
+        } finally {
+            $this->vanishingAnchor = $previous;
+        }
+    }
+
+    private function sendOrReplace(int $user, string $method, array $data, bool $isMedia): void
+    {
+        if (! $this->shouldVanishFor($user)) {
+            ($this->control ?? $this->api)($method, $data);
+
+            return;
+        }
+
+        $screen = $this->buyerScreen($user);
+        $canEditInPlace = ! $this->vanishingAfterUserMessage
+            && ! $isMedia
+            && $screen !== null
+            && ! $screen['media']
+            && ($this->vanishingCallbackMsgId === null || $this->vanishingCallbackMsgId === $screen['id']);
+
+        if ($canEditInPlace) {
+            $edit = [
+                'chat_id' => $user,
+                'message_id' => $screen['id'],
+                'text' => $data['text'],
+                'link_preview_options' => $data['link_preview_options'] ?? ['is_disabled' => true],
+                'reply_markup' => $data['reply_markup'] ?? ['inline_keyboard' => []],
+            ];
+            if (isset($data['entities'])) {
+                $edit['entities'] = $data['entities'];
+            }
+            try {
+                ($this->control ?? $this->api)('editMessageText', $edit);
+
+                return;
+            } catch (TelegramError $exception) {
+                if (str_contains($exception->getMessage(), 'message is not modified')) {
+                    return;
+                }
+                if (! in_array($exception->getCode(), [400, 403], true)) {
+                    throw $exception;
+                }
+            }
+        }
+
+        $result = ($this->control ?? $this->api)($method, $data);
+        $newId = is_array($result) && is_int($result['message_id'] ?? null) ? $result['message_id'] : null;
+        if ($screen !== null && $screen['id'] !== $newId) {
+            $this->deleteTelegramMessage($user, $screen['id']);
+        }
+        if ($newId !== null) {
+            $this->saveBuyerScreen($user, $newId, $isMedia);
+        } elseif ($screen !== null) {
+            $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["buyer_screen_{$user}"]);
+        }
+        $this->vanishingAfterUserMessage = false;
     }
 
     private function send(int $user, string $text, array $buttons = [], bool $protected = false, bool $boldHeading = true, ?array $entities = null): void
@@ -238,7 +374,7 @@ final class CourseBot
         if ($protected && $this->protectContentEnabled()) {
             $data['protect_content'] = true;
         }
-        ($this->control ?? $this->api)('sendMessage', $data);
+        $this->sendOrReplace($user, 'sendMessage', $data, isMedia: false);
     }
 
     private function button(string $text, string $action): array

@@ -167,6 +167,8 @@ trait CourseAdministration
             'cb_promo_info' => $this->promoInfo($user, $id),
             'cb_promo_toggle' => $this->togglePromo($user, $id),
             'cb_promo_del' => $this->deletePromo($user, $id),
+            'cb_display' => $this->displayStyleMenu($user),
+            'cb_display_set' => $this->selectDisplayStyle($user, $argument),
             default => null,
         };
     }

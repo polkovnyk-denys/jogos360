@@ -654,7 +654,7 @@ final class BotTest extends TestCase
         $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 10]], $cbMenuMsg['entities'] ?? null);
         $this->assertSame([
             'cb_bots', 'cb_lang', 'cb_tz', 'cb_msgs:menu', 'cb_utm:0', 'cb_forms:0',
-            'broadcast:0', 'cb_ref', 'cb_protect', 'cb_sub', 'cb_gift', 'cb_donate', 'cb_promo:0', 'admin:0',
+            'broadcast:0', 'cb_ref', 'cb_protect', 'cb_sub', 'cb_gift', 'cb_donate', 'cb_promo:0', 'cb_display', 'admin:0',
         ], $lastKeyboard());
 
         $push($this->telegramCallback(17, 'cb_ref', 2));
@@ -2661,6 +2661,164 @@ final class BotTest extends TestCase
         $this->assertSame('Выбирайте подходящий продукт:', $lastBuyer(704)['text'] ?? '');
     }
 
+    public function test_display_style_vanishing_overwrites_screens_while_keeping_greeting_and_notifications(): void
+    {
+        config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
+        $nextMsgId = 1000;
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot992:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 992, 'username' => 'vanish_shop_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/cover.jpg', 'file_size' => 24],
+            ]),
+            'api.telegram.org/file/bot123:example_key/photos/cover.jpg' => Http::response('img-bytes', 200),
+            'api.telegram.org/bot992:*/sendPhoto' => function () use (&$nextMsgId) {
+                return Http::response([
+                    'ok' => true,
+                    'result' => [
+                        'message_id' => ++$nextMsgId,
+                        'photo' => [['file_id' => 'project_vanish_photo_id']],
+                    ],
+                ]);
+            },
+            'api.telegram.org/bot992:*/sendMessage' => function () use (&$nextMsgId) {
+                return Http::response([
+                    'ok' => true,
+                    'result' => ['message_id' => ++$nextMsgId],
+                ]);
+            },
+            'api.telegram.org/bot992:*/sendInvoice' => function () use (&$nextMsgId) {
+                return Http::response([
+                    'ok' => true,
+                    'result' => ['message_id' => ++$nextMsgId],
+                ]);
+            },
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+
+        // Seller sets up project with 1 product (with cover photo + Stars tariff) and configures "Исчезающий" display style
+        $push($this->message(17, '/add_author 520', 1));
+        $push($this->message(520, '/start', 2));
+        $push($this->telegramCallback(520, 'set_language:ru', 3));
+        $push($this->telegramCallback(520, 'connect_project', 4));
+        $push($this->message(520, 'Студия Йоги', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Студия Йоги')->value('id');
+        $push($this->telegramCallback(520, "p{$projectId}|connect_bot", 6));
+        $push($this->message(520, '992:vanish_secret_token_here', 7));
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+
+        $push($this->telegramCallback(520, "p{$projectId}|new_product", 8));
+        $push($this->message(520, 'Йога для спины', 9));
+        $push($this->telegramCallback(520, "p{$projectId}|prod_media_add:1", 10));
+        $push([
+            'update_id' => 11,
+            'message' => [
+                'message_id' => 11,
+                'photo' => [['file_id' => 'ctrl_yoga_photo']],
+                'chat' => ['id' => 520, 'type' => 'private'],
+                'date' => time(),
+            ],
+        ]);
+        $push($this->telegramCallback(520, "p{$projectId}|prod_tariff_new:1.0", 12));
+        $push($this->telegramCallback(520, "p{$projectId}|prod_tariff_kind:1.0.regular", 13));
+        $push($this->message(520, 'Базовый', 14));
+        $push($this->telegramCallback(520, "p{$projectId}|prod_tariff_cur:XTR", 15));
+        $push($this->message(520, '50', 16));
+        $push($this->telegramCallback(520, "p{$projectId}|prod_tariff_days:30", 17));
+        $push($this->telegramCallback(520, "p{$projectId}|prod_toggle:1", 18));
+        $push($this->telegramCallback(520, "p{$projectId}|cb_msg_edit:public_offer.ru", 28));
+        $push($this->message(520, 'Публичная оферта студии', 29));
+
+        // My Bot -> Message style defaults to Sequential, can be switched to Vanishing and back
+        $push($this->telegramCallback(520, "p{$projectId}|cb_menu", 19));
+        $this->assertContains("p{$projectId}|cb_display", array_column(array_merge(...$lastFor(520)['reply_markup']['inline_keyboard']), 'callback_data'));
+
+        $push($this->telegramCallback(520, "p{$projectId}|cb_display", 20));
+        $defaultStyle = $lastFor(520);
+        $this->assertStringContainsString('Текущий режим: 📜 Последовательный', $defaultStyle['text']);
+        $this->assertContains('● 📜 Последовательный', array_column(array_merge(...$defaultStyle['reply_markup']['inline_keyboard']), 'text'));
+
+        $push($this->telegramCallback(520, "p{$projectId}|cb_display_set:vanishing", 21));
+        $vanishStyle = $lastFor(520);
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => $projectId, 'name' => 'display_style', 'value' => 'vanishing']);
+        $this->assertStringContainsString('Текущий режим: ✨ Исчезающий', $vanishStyle['text']);
+        $this->assertContains('● ✨ Исчезающий', array_column(array_merge(...$vanishStyle['reply_markup']['inline_keyboard']), 'text'));
+
+        // Add scheduled start notification rule to verify push notifications stay sequential & never delete greeting/screen
+        $push($this->telegramCallback(520, "p{$projectId}|new_rule:0", 22));
+        $push($this->telegramCallback(520, "p{$projectId}|rule_event:start", 23));
+        $push($this->message(520, '0', 24));
+        $push($this->telegramCallback(520, "p{$projectId}|rule_step:message", 25));
+        $push($this->message(520, 'Напоминание после старта!', 26));
+        $push($this->telegramCallback(520, "p{$projectId}|rule_step:*", 27));
+
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $nextMsgId = 1000;
+
+        // Buyer /start -> language prompt (#1001), selects Russian -> #1001 deleted, greeting (#1002 anchored) + product cover (#1003 tracked) sent
+        $pushProject($this->message(801, '/start', 1));
+        $pushProject($this->telegramCallback(801, 'set_language:ru', 2, 1001));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1001);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendMessage')
+            && $r['chat_id'] === 801
+            && str_contains($r['text'], 'Добро пожаловать!')
+            && ($r['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗓️ Тарифные планы');
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendPhoto')
+            && ($r->data()['chat_id'] ?? null) === 801);
+
+        // Clicking tariff (#1003 photo -> #1004 text): sends tariff card (#1004) and deletes cover photo (#1003), leaving greeting (#1002) untouched!
+        $pushProject($this->telegramCallback(801, 'tariff:1', 3, 1003));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1003);
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1002);
+
+        // Clicking buy_tariff:1 (#1004 text -> text): edits #1004 in place via editMessageText without sending a new sendMessage
+        $sendMsgCountBeforeEdit = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendMessage') && $r['chat_id'] === 801)->count();
+        $pushProject($this->telegramCallback(801, 'buy_tariff:1', 4, 1004));
+        $this->assertSame($sendMsgCountBeforeEdit, Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendMessage') && $r['chat_id'] === 801)->count());
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/editMessageText')
+            && $r['chat_id'] === 801
+            && $r['message_id'] === 1004
+            && str_contains($r['text'], 'Оформление оплаты'));
+
+        // Clicking back to product:1 (#1004 text -> #1005 photo): sends new photo (#1005) and deletes #1004
+        $pushProject($this->telegramCallback(801, 'product:1', 5, 1004));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1004);
+
+        // Tapping reply keyboard "🗃️ Моя подписка" replaces #1005 cleanly below user's message with #1006
+        $pushProject($this->message(801, '🗃️ Моя подписка', 6));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1005);
+
+        // Issuing Telegram Stars invoice clears active buyer screen (#1006)
+        $pushProject($this->telegramCallback(801, 'tariff_terms:1', 7, 1006));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendInvoice') && $r['chat_id'] === 801);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1006);
+
+        // Running bot:tick delivers scheduled push notification normally without deleting greeting (#1002)
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendMessage')
+            && $r['chat_id'] === 801
+            && $r['text'] === 'Напоминание после старта!');
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1002);
+
+        // Switching back to "Последовательный" restores normal multi-message flow (no edits/deletes on navigation)
+        $push($this->telegramCallback(520, "p{$projectId}|cb_display_set:sequential", 30));
+        $editsBeforeSeq = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/editMessageText'))->count();
+        $deletesBeforeSeq = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage'))->count();
+        $pushProject($this->message(801, '👤 Мой аккаунт', 8));
+        $pushProject($this->telegramCallback(801, 'notifications', 9));
+        $this->assertSame($editsBeforeSeq, Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/editMessageText'))->count());
+        $this->assertSame($deletesBeforeSeq, Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage'))->count());
+    }
+
     private function enableServiceNotifications(): void
     {
         config(['bot.service_bot_token' => '777:service_token', 'bot.service_chat_id' => '-1001234567890']);
@@ -2679,9 +2837,14 @@ final class BotTest extends TestCase
             'chat' => ['id' => $user, 'type' => 'private'], 'date' => time()]];
     }
 
-    private function telegramCallback(int $user, string $action, int $update): array
+    private function telegramCallback(int $user, string $action, int $update, ?int $messageId = null): array
     {
+        $message = ['chat' => ['id' => $user, 'type' => 'private']];
+        if ($messageId !== null) {
+            $message['message_id'] = $messageId;
+        }
+
         return ['update_id' => $update, 'callback_query' => ['id' => 'query-'.$update, 'data' => $action, 'from' => ['id' => $user],
-            'message' => ['chat' => ['id' => $user, 'type' => 'private']]]];
+            'message' => $message]];
     }
 }

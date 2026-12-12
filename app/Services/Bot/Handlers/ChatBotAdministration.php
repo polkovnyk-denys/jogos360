@@ -52,6 +52,11 @@ trait ChatBotAdministration
         return $this->setting('required_sub_enabled', '0') === '1';
     }
 
+    private function vanishingModeEnabled(): bool
+    {
+        return $this->setting('display_style', 'sequential') === 'vanishing';
+    }
+
     private function chatBotMenu(int $user): void
     {
         $this->saveSession($user, null);
@@ -62,7 +67,7 @@ trait ChatBotAdministration
             [$this->button($this->adminUi($user, 'cb_broadcast'), 'broadcast:0'), $this->button($this->adminUi($user, 'cb_ref'), 'cb_ref')],
             [$this->button($this->adminUi($user, 'cb_protect'), 'cb_protect'), $this->button($this->adminUi($user, 'cb_sub'), 'cb_sub')],
             [$this->button($this->adminUi($user, 'cb_gift'), 'cb_gift'), $this->button($this->adminUi($user, 'cb_donate'), 'cb_donate')],
-            [$this->button($this->adminUi($user, 'cb_promo'), 'cb_promo:0')],
+            [$this->button($this->adminUi($user, 'cb_promo'), 'cb_promo:0'), $this->button($this->adminUi($user, 'cb_display'), 'cb_display')],
             [$this->button($this->adminUi($user, 'btn_back'), 'admin:0')],
         ]);
     }
@@ -241,6 +246,29 @@ trait ChatBotAdministration
         }
         $this->setSetting('required_sub_enabled', $argument === 'on' ? '1' : '0');
         $this->requiredSubscriptionMenu($user);
+    }
+
+    private function displayStyleMenu(int $user): void
+    {
+        $this->saveSession($user, null);
+        $vanishing = $this->vanishingModeEnabled();
+        $text = $this->adminUi($user, 'cb_display_text', [
+            'mode' => $this->adminUi($user, $vanishing ? 'display_mode_vanishing' : 'display_mode_sequential'),
+        ]);
+        $this->send($user, $text, [
+            [$this->button(($vanishing ? '' : '● ').$this->adminUi($user, 'display_mode_sequential'), 'cb_display_set:sequential')],
+            [$this->button(($vanishing ? '● ' : '').$this->adminUi($user, 'display_mode_vanishing'), 'cb_display_set:vanishing')],
+            [$this->button($this->adminUi($user, 'btn_back'), 'cb_menu')],
+        ]);
+    }
+
+    private function selectDisplayStyle(int $user, string $style): void
+    {
+        if (! in_array($style, ['sequential', 'vanishing'], true)) {
+            return;
+        }
+        $this->setSetting('display_style', $style);
+        $this->displayStyleMenu($user);
     }
 
     private function beginAddRequiredChat(int $user): void

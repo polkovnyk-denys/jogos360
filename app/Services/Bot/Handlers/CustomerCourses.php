@@ -152,7 +152,10 @@ trait CustomerCourses
         if ($isNew) {
             $customWelcome = $this->setting('welcome_'.$this->language($user));
             if ($customWelcome !== '' && $argument !== '') {
-                $this->send($user, $this->appendBotAttribution($user, $customWelcome), protected: true, boldHeading: false);
+                if ($this->shouldVanishFor($user)) {
+                    $this->clearBuyerScreen($user);
+                }
+                $this->withVanishingAnchor(fn () => $this->send($user, $this->appendBotAttribution($user, $customWelcome), protected: true, boldHeading: false));
             }
         }
         $this->syncSubscriberProfile($user);
@@ -202,12 +205,15 @@ trait CustomerCourses
             return;
         }
         if ($argument === '') {
+            if ($this->shouldVanishFor($user)) {
+                $this->clearBuyerScreen($user);
+            }
             $this->query('DELETE FROM bot_bot_settings WHERE {{store}} = store_id AND name = ?', ["preview_product_{$user}"]);
             $customWelcome = $this->setting('welcome_'.$this->language($user));
             $welcome = $this->appendBotAttribution($user, $customWelcome !== '' ? $customWelcome : $this->ui($user, 'welcome_default'));
             $this->sendLearnerKeyboard($user, $welcome);
             if (! $this->allowProjects) {
-                $this->sendCustomProjectIntro($user);
+                $this->withVanishingAnchor(fn () => $this->sendCustomProjectIntro($user));
                 $this->catalog($user, false, 0, checkSubscription: false);
 
                 return;
@@ -215,6 +221,9 @@ trait CustomerCourses
             $this->menu($user);
 
             return;
+        }
+        if ($this->shouldVanishFor($user)) {
+            $this->clearBuyerScreen($user);
         }
         $this->sendLearnerKeyboard($user);
         if (preg_match('/^preview_(prt_[A-Za-z0-9]{12,24})$/D', $argument, $previewProduct)) {
@@ -719,7 +728,7 @@ trait CustomerCourses
         if ($protected && $this->protectContentEnabled()) {
             $data['protect_content'] = true;
         }
-        ($this->api)('send'.str_replace('_', '', ucwords($kind, '_')), $data);
+        $this->sendOrReplace($user, 'send'.str_replace('_', '', ucwords($kind, '_')), $data, isMedia: true);
     }
 
     private function notifications(int $user, string $action): void

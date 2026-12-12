@@ -207,6 +207,9 @@ trait TelegramStars
                 'currency' => 'XTR',
                 'prices' => [['label' => $this->ui($user, 'course_access'), 'amount' => $order['stars']]],
             ]);
+            if ($this->shouldVanishFor($user)) {
+                $this->clearBuyerScreen($user);
+            }
         } catch (TelegramError $exception) {
             if ($exception->getCode() !== 400) {
                 throw $exception;
