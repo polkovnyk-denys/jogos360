@@ -257,4 +257,111 @@ final class WebAuthTest extends TestCase
             ->assertSee('GEL')
             ->assertSee('2 days ago FX run');
     }
+
+    public function test_admin_sidebar_users_directory_lists_and_filters_registered_users(): void
+    {
+        $admin = User::factory()->create([
+            'name' => 'Main Admin',
+            'email' => 'main-admin@example.com',
+            'password' => 'secret12345',
+        ]);
+        User::factory()->create([
+            'name' => 'Second Manager',
+            'email' => 'second@example.com',
+            'password' => 'secret12345',
+        ]);
+
+        // Guest cannot access /users
+        $this->get('/users')->assertRedirect('/login');
+
+        // Seed platform authors, projects, and bot subscribers with active accesses
+        $now = time();
+        config(['bot.admins' => '9001']);
+        DB::table('bot_stores')->insertOrIgnore([['id' => 0], ['id' => 1]]);
+        DB::table('bot_projects')->insert([
+            'id' => 1,
+            'name' => 'Stretch Academy',
+            'username' => 'stretch_bot',
+            'token' => 'sealed',
+            'route' => 'stretch',
+            'secret' => 'sec',
+            'enabled' => 1,
+            'bot_id' => 999,
+        ]);
+        DB::table('bot_project_owners')->insert([
+            'project_id' => 1,
+            'user_id' => 9002,
+        ]);
+        DB::table('bot_platform_authors')->insert([
+            ['user_id' => 9001, 'seen_at' => $now - 60, 'lang' => 'ru', 'timezone' => 'Europe/Kyiv', 'email' => 'owner@jogos.test'],
+            ['user_id' => 9002, 'seen_at' => null, 'lang' => 'en', 'timezone' => 'UTC', 'email' => null],
+        ]);
+        DB::table('bot_subscribers')->insert([
+            [
+                'store_id' => 0, 'user_id' => 9001, 'username' => 'platform_chief',
+                'first_name' => 'Denis', 'lang' => 'ru', 'started_at' => $now - 120, 'email' => 'chief@jogos.test',
+            ],
+            [
+                'store_id' => 1, 'user_id' => 7101, 'username' => 'AlexBuyer',
+                'first_name' => 'Alexey', 'lang' => 'ru', 'started_at' => $now - 30, 'email' => 'alex@buyer.test',
+            ],
+        ]);
+        DB::table('bot_products')->insert([
+            'store_id' => 1, 'id' => 1, 'public_id' => 'prt_test1', 'title' => 'Course', 'published' => 1, 'created_at' => $now,
+        ]);
+        DB::table('bot_product_subscriptions')->insert([
+            'store_id' => 1, 'id' => 1, 'user_id' => 7101, 'product_id' => 1, 'source' => 'stars', 'started_at' => $now, 'expires_at' => null, 'revoked' => 0,
+        ]);
+        DB::table('bot_courses')->insert([
+            'store_id' => 1, 'id' => 1, 'title' => 'Lesson Pack', 'description' => 'Desc', 'stars' => 0, 'days' => 0, 'published' => 1,
+        ]);
+        DB::table('bot_enrollments')->insert([
+            'store_id' => 1, 'user_id' => 7101, 'course_id' => 1, 'started_at' => $now,
+        ]);
+        DB::table('bot_access_grants')->insert([
+            'store_id' => 1, 'user_id' => 7101, 'course_id' => 1, 'source' => 'stars', 'expires_at' => null,
+        ]);
+
+        // Settings page shows sidebar with active link on Настройки and link to Пользователи
+        $settingsPage = $this->actingAs($admin)->get('/')->assertOk();
+        $settingsPage
+            ->assertSee('Меню панели администратора')
+            ->assertSee('Настройки и система')
+            ->assertSee('href="'.route('users.index').'"', false)
+            ->assertSee('href="'.route('home').'"', false)
+            ->assertSee('$13.00 / 1000 ⭐');
+
+        // Users page shows all registered groups and marks Пользователи active in sidebar
+        $usersPage = $this->actingAs($admin)->get('/users')->assertOk();
+        $usersPage
+            ->assertSee('Пользователи · Кабинет · Jogos')
+            ->assertSee('Зарегистрированные пользователи')
+            ->assertSee('9001')
+            ->assertSee('@platform_chief')
+            ->assertSee('Админ платформы')
+            ->assertSee('Ожидает /start')
+            ->assertSee('#1 · Stretch Academy (@stretch_bot)')
+            ->assertSee('Alexey')
+            ->assertSee('@AlexBuyer')
+            ->assertSee('Подписок: 1 · Курсов: 1')
+            ->assertSee('main-admin@example.com')
+            ->assertSee('second@example.com');
+
+        // Filter by category and case-insensitive search
+        $this->actingAs($admin)
+            ->get('/users?type=subscribers&store=1&q=alexbuyer')
+            ->assertOk()
+            ->assertSee('Alexey')
+            ->assertDontSee('@platform_chief')
+            ->assertDontSee('second@example.com');
+
+        $this->actingAs($admin)
+            ->get('/users?type=web&q=second')
+            ->assertOk()
+            ->assertSee('Зарегистрированные веб-пользователи (1)')
+            ->assertSee('Second Manager')
+            ->assertSee('second@example.com')
+            ->assertDontSee('Подписчики и покупатели ботов')
+            ->assertDontSee('Alexey');
+    }
 }

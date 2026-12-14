@@ -7,6 +7,7 @@ Route::get('/', [WebAuthController::class, 'home'])->name('home');
 Route::get('/login', static fn () => redirect()->route('home'))->name('login');
 Route::post('/login', [WebAuthController::class, 'login'])->name('login.attempt');
 Route::post('/logout', [WebAuthController::class, 'logout'])->middleware('auth')->name('logout');
+Route::get('/users', [WebAuthController::class, 'users'])->middleware('auth')->name('users.index');
 Route::get('/queues', [WebAuthController::class, 'queues'])->middleware('auth')->name('queues.index');
 Route::post('/queues/tick', [WebAuthController::class, 'runTick'])->middleware('auth')->name('queues.tick');
 Route::post('/currency-rates/sync', [WebAuthController::class, 'syncCurrencies'])->middleware('auth')->name('currency.sync');

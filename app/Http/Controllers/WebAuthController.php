@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Services\Bot\AdminUsersDirectory;
 use App\Services\Bot\CurrencyConverter;
 use App\Services\Bot\QueueMonitor;
 use Illuminate\Contracts\View\View;
@@ -19,9 +20,13 @@ final class WebAuthController extends Controller
     public function home(Request $request, QueueMonitor $monitor): View
     {
         $user = $request->user();
+        $starsRate = CurrencyConverter::starsUsdRateX1000();
 
         return view('bot.home', [
             'user' => $user,
+            'section' => 'settings',
+            'starsRateLabel' => CurrencyConverter::formatStarsRateUsd($starsRate).' / 1000 ⭐',
+            'starsPerUnitLabel' => CurrencyConverter::formatPerStarUsd($starsRate),
             'monitor' => $user !== null
                 ? $monitor->snapshot((string) $request->query('queue', ''), (string) $request->query('status', ''))
                 : null,
@@ -31,6 +36,22 @@ final class WebAuthController extends Controller
     public function queues(Request $request, QueueMonitor $monitor): View
     {
         return $this->home($request, $monitor);
+    }
+
+    public function users(Request $request, AdminUsersDirectory $directory): View
+    {
+        $user = $request->user();
+
+        return view('bot.users', [
+            'user' => $user,
+            'section' => 'users',
+            'directory' => $directory->snapshot(
+                (string) $request->query('type', 'all'),
+                (string) $request->query('q', ''),
+                (string) $request->query('store', ''),
+                $user?->id,
+            ),
+        ]);
     }
 
     public function runTick(Request $request): RedirectResponse

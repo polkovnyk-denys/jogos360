@@ -78,8 +78,8 @@ final class QueueMonitor
     {
         $now ??= time();
         $since = $now - self::WINDOW_SECONDS;
-        $tz = $this->resolveTimezone();
-        $projects = $this->projectLabels();
+        $tz = self::resolveTimezone();
+        $projects = self::projectLabels();
 
         $queueFilter = isset(self::QUEUES[$queueFilter]) ? $queueFilter : '';
         $statusFilter = isset(self::STATUSES[$statusFilter]) ? $statusFilter : '';
@@ -110,7 +110,7 @@ final class QueueMonitor
             'status' => (string) $lastTickRow->status,
             'summary' => (string) $lastTickRow->summary,
             'at' => (int) $lastTickRow->created_at,
-            'formatted' => $this->formatTime((int) $lastTickRow->created_at, $tz),
+            'formatted' => self::formatTimestamp((int) $lastTickRow->created_at, $tz),
             'ageSeconds' => max(0, $now - (int) $lastTickRow->created_at),
             'recent' => ((int) $lastTickRow->created_at) >= $since,
         ] : null;
@@ -157,7 +157,7 @@ final class QueueMonitor
                     'id' => (int) $job->id,
                     'ruleId' => (int) $job->rule_id,
                     'storeId' => $storeId,
-                    'storeLabel' => $this->storeLabel($storeId, $projects),
+                    'storeLabel' => self::storeLabel($storeId, $projects),
                     'userId' => (int) $job->user_id,
                     'eventKey' => (string) $job->event_key,
                     'ruleEvent' => $job->rule_event !== null ? (string) $job->rule_event : null,
@@ -166,7 +166,7 @@ final class QueueMonitor
                     'attempts' => (int) $job->attempts,
                     'ruleEnabled' => (int) ($job->rule_enabled ?? 0) === 1,
                     'dueAt' => $dueAt,
-                    'dueFormatted' => $this->formatTime($dueAt, $tz),
+                    'dueFormatted' => self::formatTimestamp($dueAt, $tz),
                     'overdue' => $dueAt <= $now,
                 ];
             })
@@ -176,8 +176,8 @@ final class QueueMonitor
 
         return [
             'now' => $now,
-            'nowFormatted' => $this->formatTime($now, $tz),
-            'sinceFormatted' => $this->formatTime($since, $tz),
+            'nowFormatted' => self::formatTimestamp($now, $tz),
+            'sinceFormatted' => self::formatTimestamp($since, $tz),
             'timezone' => $tz->getName(),
             'windowMinutes' => (int) (self::WINDOW_SECONDS / 60),
             'queueFilter' => $queueFilter,
@@ -216,13 +216,13 @@ final class QueueMonitor
             'status' => (string) $row->status,
             'statusLabel' => self::STATUSES[$row->status] ?? (string) $row->status,
             'storeId' => $storeId,
-            'storeLabel' => $this->storeLabel($storeId, $projects),
+            'storeLabel' => self::storeLabel($storeId, $projects),
             'userId' => $row->user_id !== null ? (int) $row->user_id : null,
             'reference' => $row->reference !== null ? (string) $row->reference : null,
             'summary' => (string) $row->summary,
             'createdAt' => (int) $row->created_at,
             'timeShort' => $this->formatClock((int) $row->created_at, $tz),
-            'timeFull' => $this->formatTime((int) $row->created_at, $tz),
+            'timeFull' => self::formatTimestamp((int) $row->created_at, $tz),
         ];
     }
 
@@ -255,7 +255,7 @@ final class QueueMonitor
             ->map(fn (object $row): array => [
                 'code' => (string) $row->code,
                 'rate' => rtrim(rtrim((string) $row->rate_per_usd, '0'), '.') ?: '0',
-                'updatedAt' => $this->formatTime((int) $row->updated_at, $tz),
+                'updatedAt' => self::formatTimestamp((int) $row->updated_at, $tz),
             ])
             ->sort(static function (array $a, array $b) use ($featuredOrder): int {
                 $pa = $featuredOrder[$a['code']] ?? 10_000;
@@ -270,7 +270,7 @@ final class QueueMonitor
             'configured' => trim((string) config('bot.currency_api_key', '')) !== '',
             'endpoint' => CurrencyConverter::ENDPOINT,
             'ratesCount' => $ratesCount,
-            'lastUpdatedFormatted' => $lastSyncTs !== null ? $this->formatTime($lastSyncTs, $tz) : null,
+            'lastUpdatedFormatted' => $lastSyncTs !== null ? self::formatTimestamp($lastSyncTs, $tz) : null,
             'lastLog' => $logs[0] ?? null,
             'logs' => $logs,
             'rates' => $sortedRates,
@@ -278,9 +278,11 @@ final class QueueMonitor
     }
 
     /**
+     * Collect project display labels keyed by store_id (0 for main bot).
+     *
      * @return array<int, string>
      */
-    private function projectLabels(): array
+    public static function projectLabels(): array
     {
         $labels = [0 => 'Основной бот (0)'];
         foreach (DB::table('bot_projects')->get(['id', 'name', 'username']) as $project) {
@@ -297,10 +299,7 @@ final class QueueMonitor
         return $labels;
     }
 
-    /**
-     * @param  array<int, string>  $projects
-     */
-    private function storeLabel(?int $storeId, array $projects): string
+    public static function storeLabel(?int $storeId, array $projects): string
     {
         if ($storeId === null) {
             return 'Платформа';
@@ -309,7 +308,7 @@ final class QueueMonitor
         return $projects[$storeId] ?? "Магазин #{$storeId}";
     }
 
-    private function resolveTimezone(): DateTimeZone
+    public static function resolveTimezone(): DateTimeZone
     {
         $configured = trim((string) config('bot.timezone', 'UTC')) ?: 'UTC';
         try {
@@ -317,6 +316,11 @@ final class QueueMonitor
         } catch (Exception) {
             return new DateTimeZone('UTC');
         }
+    }
+
+    public static function formatTimestamp(int $timestamp, DateTimeZone $tz): string
+    {
+        return (new DateTimeImmutable("@{$timestamp}"))->setTimezone($tz)->format('d.m.Y H:i:s');
     }
 
     private function formatClock(int $timestamp, DateTimeZone $tz): string
@@ -341,10 +345,5 @@ final class QueueMonitor
         }
 
         return 'php';
-    }
-
-    private function formatTime(int $timestamp, DateTimeZone $tz): string
-    {
-        return (new DateTimeImmutable("@{$timestamp}"))->setTimezone($tz)->format('d.m.Y H:i:s');
     }
 }

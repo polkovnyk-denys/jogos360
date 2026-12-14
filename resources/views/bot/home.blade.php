@@ -1,29 +1,40 @@
 @extends('bot.layout')
 
-@section('title', $user ? 'Кабинет · Jogos' : 'Вход · Jogos')
+@section('title', $user ? 'Настройки · Кабинет · Jogos' : 'Вход · Jogos')
 @section('main_class', $user ? 'wide' : '')
+
+@if ($user)
+@section('sidebar')
+    @include('bot.partials.sidebar', ['user' => $user, 'section' => $section ?? 'settings'])
+@endsection
+@endif
 
 @section('content')
     @if ($user)
-        <header class="dash-header">
+        <header class="page-header">
             <div>
-                <span class="brand">Jogos</span>
-                <h1 id="account-heading">Вы вошли в систему</h1>
-                <p class="subtext">{{ $user->name }} ({{ $user->email }}) · Авторизован</p>
+                <span class="brand">Настройки</span>
+                <h1 id="account-heading">Настройки и система</h1>
+                <p class="subtext">Вы вошли в систему · {{ $user->name }} ({{ $user->email }})</p>
             </div>
-            <nav class="dash-nav" aria-label="Действия кабинета">
+            <div class="dash-nav">
                 <ul>
-                    <li><a class="btn-outline" href="{{ route('queues.index') }}">Логи очередей</a></li>
                     <li><a class="btn-outline" href="#currency-rates-heading">Курсы валют</a></li>
-                    <li><a class="btn-outline" href="{{ url('/up') }}">Статус сервера</a></li>
                     <li>
-                        <form method="POST" action="{{ route('logout') }}">
+                        <a class="btn-outline" href="{{ route('queues.index', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
+                            <span aria-hidden="true">🔄</span> Обновить
+                        </a>
+                    </li>
+                    <li>
+                        <form method="POST" action="{{ route('queues.tick', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
                             @csrf
-                            <button type="submit" class="btn-outline">Выйти</button>
+                            <button type="submit" class="btn-secondary">
+                                <span aria-hidden="true">▶️</span> Запустить bot:tick сейчас
+                            </button>
                         </form>
                     </li>
                 </ul>
-            </nav>
+            </div>
         </header>
 
         @if (session('tick_status'))
@@ -49,23 +60,6 @@
                 <div>
                     <h2 id="queue-status-heading">Планировщик и очереди · последние {{ $monitor['windowMinutes'] }} минут</h2>
                     <p class="subtext">Окно наблюдения: {{ $monitor['sinceFormatted'] }} — {{ $monitor['nowFormatted'] }} ({{ $monitor['timezone'] }})</p>
-                </div>
-                <div class="dash-nav">
-                    <ul>
-                        <li>
-                            <a class="btn-outline" href="{{ route('queues.index', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
-                                <span aria-hidden="true">🔄</span> Обновить
-                            </a>
-                        </li>
-                        <li>
-                            <form method="POST" action="{{ route('queues.tick', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
-                                @csrf
-                                <button type="submit" class="btn-secondary">
-                                    <span aria-hidden="true">▶️</span> Запустить bot:tick сейчас
-                                </button>
-                            </form>
-                        </li>
-                    </ul>
                 </div>
             </div>
 
@@ -324,6 +318,11 @@
                 <div class="stat-card">
                     <span class="stat-label">Ключ CurrencyAPI</span>
                     <span class="stat-value">{{ $fx['configured'] ? 'Задан' : 'Не задан' }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Курс Telegram Stars</span>
+                    <span class="stat-value" style="font-size: 1.05rem">{{ $starsRateLabel }}</span>
+                    <span class="subtext">{{ $starsPerUnitLabel }} за 1 ⭐</span>
                 </div>
                 <div class="stat-card">
                     <span class="stat-label">Обновление БД</span>

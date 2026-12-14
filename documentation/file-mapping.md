@@ -11,11 +11,11 @@
 | Раздел «Мой бот» (настройки, сообщения, UTM, формы, промокоды, подарки, донаты) | `ChatBotAdministration.php`, `BotMessages.php`, `BotForms.php`, `PromoAdministration.php`, `GiftsAndDonations.php` в `app/Services/Bot/Handlers` |
 | Поддержка, цепочки, рассылки и сообщества | `SupportDesk.php`, `CourseAutomation.php`, `TelegramCommunities.php` в `app/Services/Bot/Handlers` |
 | Объявления платформы авторам | `app/Services/Bot/Platform/AnnouncesToAuthors.php` |
-| Сервисные уведомления об оплатах и журнал очередей | `app/Services/Bot/Notifications/ServiceNotifications.php`, `bot_service_notifications`, `app/Services/Bot/QueueMonitor.php`, `bot_queue_logs` |
+| Сервисные уведомления об оплатах, журнал очередей и каталог пользователей | `app/Services/Bot/Notifications/ServiceNotifications.php`, `bot_service_notifications`, `app/Services/Bot/QueueMonitor.php`, `bot_queue_logs`, `app/Services/Bot/AdminUsersDirectory.php` |
 | Провайдеры, заказы и проверка платежа | `app/Services/Bot/Payments` (`CheckoutService.php`, `PaymentGateways.php`) |
 | Адаптеры платёжных систем | `app/Services/Bot/Payments/Gateways` |
 | Хранилище, импорт и миграции | `app/Services/Bot/Persistence` (`StoreDatabase.php`, `LegacyImporter.php`), `database/migrations/*` |
 | Модели API чтения | `app/Models/Bot` |
-| Представления веб-входа, ошибок и веб-кассы | `resources/views/bot/home.blade.php`, `resources/views/bot/layout.blade.php`, `resources/views/errors/{403,404}.blade.php`, `resources/views/bot/checkout.blade.php` |
+| Представления веб-входа, админ-панели, ошибок и веб-кассы | `resources/views/bot/home.blade.php`, `resources/views/bot/users.blade.php`, `resources/views/bot/partials/sidebar.blade.php`, `resources/views/bot/layout.blade.php`, `resources/views/errors/{403,404}.blade.php`, `resources/views/bot/checkout.blade.php` |
 | Команды и планировщик | `app/Console/Commands/Bot*.php`, `routes/console.php` |
 | Тесты приложения | `tests/Feature/BotTest.php`, `tests/Feature/WebAuthTest.php` |

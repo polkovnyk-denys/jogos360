@@ -89,7 +89,8 @@
         }
         input[type="email"],
         input[type="password"],
-        input[type="text"] {
+        input[type="text"],
+        input[type="search"] {
             width: 100%;
             min-height: 48px;
             padding: .65rem .85rem;
@@ -483,15 +484,230 @@
                 --label-4: "Получатель";
                 --label-5: "Состояние";
             }
+            .authors-table {
+                --label-2: "Пользователь";
+                --label-3: "Роль и статус";
+                --label-4: "Проекты";
+                --label-5: "Язык / ЧП";
+                --label-6: "Последний вход";
+            }
+            .subscribers-table {
+                --label-2: "Подписчик";
+                --label-3: "Бот / проект";
+                --label-4: "Доступы";
+                --label-5: "Язык / ЧП";
+                --label-6: "Запуск (/start)";
+            }
+            .web-users-table {
+                --label-2: "Имя";
+                --label-3: "E-mail";
+                --label-4: "Регистрация";
+            }
             .logs-table td:nth-child(2)::before,
-            .pending-table td:nth-child(2)::before { content: var(--label-2) ": "; }
+            .pending-table td:nth-child(2)::before,
+            .authors-table td:nth-child(2)::before,
+            .subscribers-table td:nth-child(2)::before,
+            .web-users-table td:nth-child(2)::before { content: var(--label-2) ": "; }
             .logs-table td:nth-child(3)::before,
-            .pending-table td:nth-child(3)::before { content: var(--label-3) ": "; }
+            .pending-table td:nth-child(3)::before,
+            .authors-table td:nth-child(3)::before,
+            .subscribers-table td:nth-child(3)::before,
+            .web-users-table td:nth-child(3)::before { content: var(--label-3) ": "; }
             .logs-table td:nth-child(4)::before,
-            .pending-table td:nth-child(4)::before { content: var(--label-4) ": "; }
+            .pending-table td:nth-child(4)::before,
+            .authors-table td:nth-child(4)::before,
+            .subscribers-table td:nth-child(4)::before,
+            .web-users-table td:nth-child(4)::before { content: var(--label-4) ": "; }
             .logs-table td:nth-child(5)::before,
-            .pending-table td:nth-child(5)::before { content: var(--label-5) ": "; }
-            .logs-table td:nth-child(6)::before { content: var(--label-6) ": "; }
+            .pending-table td:nth-child(5)::before,
+            .authors-table td:nth-child(5)::before,
+            .subscribers-table td:nth-child(5)::before { content: var(--label-5) ": "; }
+            .logs-table td:nth-child(6)::before,
+            .authors-table td:nth-child(6)::before,
+            .subscribers-table td:nth-child(6)::before { content: var(--label-6) ": "; }
+        }
+        /* Manager workspace shell with sticky left sidebar */
+        body.has-shell {
+            display: block;
+            padding: clamp(.75rem, 2.2vw, 1.5rem);
+        }
+        .skip-link:focus {
+            position: fixed;
+            inset-block-start: .75rem;
+            inset-inline-start: .75rem;
+            z-index: 50;
+            padding: .6rem 1rem;
+            border-radius: .6rem;
+            background: var(--brand);
+            color: #fff;
+            font-weight: 650;
+            text-decoration: none;
+        }
+        .app-shell {
+            inline-size: 100%;
+            max-inline-size: 88rem;
+            margin-inline: auto;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 1.25rem;
+            align-items: start;
+        }
+        .admin-sidebar {
+            padding: 1.15rem;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 1.25rem;
+            box-shadow: 0 12px 32px rgb(23 39 42 / 6%);
+        }
+        main.admin-main {
+            max-inline-size: none;
+            min-inline-size: 0;
+        }
+        .sidebar-top {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: safe center;
+            justify-content: space-between;
+            gap: .75rem;
+        }
+        .sidebar-brand-group {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: .25rem;
+        }
+        .sidebar-brand-group .brand { margin-block-end: 0; }
+        .sidebar-subtitle {
+            color: var(--muted);
+            font-size: .85rem;
+            font-weight: 600;
+        }
+        .sidebar-toggle {
+            min-block-size: 44px;
+            padding: .45rem .85rem;
+        }
+        .sidebar-body {
+            margin-block-start: 1.1rem;
+            padding-block-start: 1rem;
+            border-block-start: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            gap: 1.25rem;
+        }
+        .sidebar-body[hidden] {
+            display: none;
+        }
+        .sidebar-menu {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: .35rem;
+        }
+        .sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: .65rem;
+            min-block-size: 44px;
+            padding: .6rem .85rem;
+            border-radius: .75rem;
+            border-inline-start: 4px solid transparent;
+            color: var(--text);
+            font-weight: 600;
+            text-decoration: none;
+            transition: background-color .15s ease, border-color .15s ease;
+        }
+        .sidebar-link:hover {
+            background: var(--surface-alt);
+        }
+        .sidebar-link[aria-current="page"] {
+            background: #e6f0ed;
+            color: var(--brand-hover);
+            border-inline-start-color: var(--brand);
+            font-weight: 700;
+        }
+        .sidebar-icon {
+            inline-size: 1.25rem;
+            text-align: center;
+            flex-shrink: 0;
+        }
+        .sidebar-badge {
+            margin-inline-start: auto;
+            padding: .1rem .5rem;
+            border-radius: 999px;
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            font-size: .78rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            color: var(--muted);
+        }
+        .sidebar-footer {
+            padding-block-start: 1rem;
+            border-block-start: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            gap: .75rem;
+        }
+        .sidebar-user {
+            display: flex;
+            flex-direction: column;
+            gap: .15rem;
+            font-size: .88rem;
+        }
+        .sidebar-user-name { font-weight: 700; overflow-wrap: anywhere; }
+        .sidebar-user-email { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+        .sidebar-logout { inline-size: 100%; }
+        .page-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: safe center;
+            gap: 1rem 1.5rem;
+            padding-block-end: 1.25rem;
+            border-block-end: 1px solid var(--border);
+            margin-block-end: 1.5rem;
+        }
+        .pill-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .35rem;
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+        .pill-item {
+            display: inline-block;
+            padding: .15rem .55rem;
+            border-radius: .5rem;
+            background: #eef4f2;
+            border: 1px solid var(--border);
+            font-size: .82rem;
+            font-weight: 600;
+        }
+        @media (min-width: 900px) {
+            .app-shell {
+                grid-template-columns: 16.5rem minmax(0, 1fr);
+            }
+            .admin-sidebar {
+                position: sticky;
+                inset-block-start: 1.25rem;
+                max-block-size: calc(100dvb - 2.5rem);
+                overflow-y: auto;
+                overscroll-behavior: contain;
+            }
+            .sidebar-toggle {
+                display: none !important;
+            }
+            .sidebar-body[hidden] {
+                display: flex !important;
+            }
+        }
+        @media (forced-colors: active) {
+            .sidebar-link[aria-current="page"] {
+                outline: 2px solid Highlight;
+            }
         }
         :focus-visible {
             outline: 3px solid var(--focus);
@@ -512,18 +728,65 @@
             input[type="email"],
             input[type="password"],
             input[type="text"],
+            input[type="search"],
             select,
             .toggle-btn,
             .btn-secondary,
             .btn-outline,
+            .sidebar-link,
             .primary { min-block-size: 52px; }
         }
     </style>
 </head>
-<body>
-    <main class="@yield('main_class')">
-        @yield('content')
-    </main>
+<body class="@hasSection('sidebar') has-shell @endif">
+    @hasSection('sidebar')
+        <a href="#main-content" class="skip-link visually-hidden">Перейти к содержимому</a>
+        <div class="app-shell">
+            @yield('sidebar')
+            <main id="main-content" tabindex="-1" class="admin-main @yield('main_class')">
+                @yield('content')
+            </main>
+        </div>
+    @else
+        <main class="@yield('main_class')">
+            @yield('content')
+        </main>
+    @endif
+    @hasSection('sidebar')
+        <script>
+            (() => {
+                const toggle = document.getElementById('sidebar-toggle');
+                const body = document.getElementById('admin-sidebar-body');
+                if (!toggle || !body) return;
+                const mq = window.matchMedia('(max-width: 899px)');
+                const sync = () => {
+                    if (mq.matches) {
+                        toggle.hidden = false;
+                        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+                        body.hidden = !expanded;
+                    } else {
+                        toggle.hidden = true;
+                        toggle.setAttribute('aria-expanded', 'false');
+                        body.hidden = false;
+                    }
+                };
+                toggle.addEventListener('click', () => {
+                    const next = toggle.getAttribute('aria-expanded') !== 'true';
+                    toggle.setAttribute('aria-expanded', String(next));
+                    body.hidden = !next;
+                });
+                document.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape' && mq.matches && toggle.getAttribute('aria-expanded') === 'true') {
+                        toggle.setAttribute('aria-expanded', 'false');
+                        body.hidden = true;
+                        toggle.focus();
+                    }
+                });
+                mq.addEventListener('change', sync);
+                sync();
+            })();
+        </script>
+    @endif
     @stack('scripts')
 </body>
 </html>
