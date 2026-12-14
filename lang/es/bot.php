@@ -234,4 +234,10 @@ return [
     'manual_payment_rejected' => "⚠️ Pago no confirmado\n\nEl pago del plan «:tariff» (:payment · :amount) fue rechazado por el administrador.\n\nSi fue un error, puedes reintentar el pago o escribir a soporte.",
     'manual_btn_cancel' => '🚫 Cancelar',
     'manual_btn_retry' => '🔄 Reintentar pago',
+    'crypto_buyer_invoice' => "💎 Pago mediante :payment\n\nProducto: :product\nPlan: :tariff\nImporte: :amount\n\nPulsa el botón inferior para pagar y luego espera la confirmación o pulsa «Verificar pago».",
+    'crypto_btn_pay' => '💎 Pagar :amount',
+    'crypto_btn_check' => '🔄 Verificar pago',
+    'crypto_payment_pending' => 'El pago aún no ha llegado. Completa el pago en CryptoBot y vuelve a comprobarlo en unos segundos.',
+    'crypto_invoice_failed' => '⚠️ No se pudo crear la factura en CryptoBot. Inténtalo más tarde o contacta con soporte.',
+    'crypto_order_expired' => '⏳ Esta factura ha caducado. Crea un nuevo pago en la página del plan.',
 ];

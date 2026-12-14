@@ -520,7 +520,7 @@ final class BotTest extends TestCase
 
         // Add Telegram Stars -> creates ps_... record and opens card matching reference layout
         $push($this->telegramCallback(17, 'ps_add', 11));
-        $this->assertSame(['ps_create:stars', 'ps_create:manual', 'ext_cfg'], $lastKeyboard());
+        $this->assertSame(['ps_create:stars', 'ps_create:manual', 'ps_cat:crypto', 'ext_cfg'], $lastKeyboard());
         $push($this->telegramCallback(17, 'ps_create:stars', 12));
         $ps = DB::table('bot_payment_systems')->where('store_id', 0)->first();
         $this->assertNotNull($ps);
@@ -3169,7 +3169,7 @@ final class BotTest extends TestCase
         // Open Add Payment System menu -> shows Полуавтоматический платёж button
         $push($this->telegramCallback(540, "p{$projectId}|ps_add", 8));
         $addMenu = $lastFor(540);
-        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
+        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ps_cat:crypto", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
         $this->assertSame('Полуавтоматический платёж', $addMenu['reply_markup']['inline_keyboard'][1][0]['text']);
 
         // Step 1: Enter display title shown to buyers
@@ -3539,6 +3539,287 @@ final class BotTest extends TestCase
             && ($r->data()['chat_id'] ?? null) === 802
             && str_contains((string) ($r->data()['text'] ?? ''), 'Оплата не подтверждена')
             && ($r->data()['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? '') === 'tariff:1');
+    }
+
+    public function test_cryptobot_payment_system_wizard_multi_currency_checkout_and_webhook_fulfillment(): void
+    {
+        $this->enableServiceNotifications();
+        config(['app.url' => 'https://bot.test', 'bot.webhook_url' => 'https://bot.test/api/bot/telegram', 'bot.checkout_url' => '']);
+        Http::swap(new Factory);
+        $invoicePaid = false;
+        Http::fake([
+            'api.telegram.org/bot998:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 998, 'is_bot' => true, 'username' => 'cryptoseller_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+            'pay.crypt.bot/api/createInvoice' => fn () => Http::response([
+                'ok' => true,
+                'result' => [
+                    'invoice_id' => 778899,
+                    'status' => 'active',
+                    'pay_url' => 'https://pay.crypt.bot/t/IVtest778899',
+                    'bot_invoice_url' => 'https://t.me/CryptoBot?start=IVtest778899',
+                    'web_app_invoice_url' => 'https://pay.crypt.bot/app/IVtest778899',
+                ],
+            ]),
+            'pay.crypt.bot/api/getInvoices' => function () use (&$invoicePaid) {
+                return Http::response([
+                    'ok' => true,
+                    'result' => [
+                        'items' => [[
+                            'invoice_id' => 778899,
+                            'status' => $invoicePaid ? 'paid' : 'active',
+                            'currency_type' => 'crypto',
+                            'asset' => 'USDT',
+                            'amount' => '15.00',
+                            'payload' => (string) DB::table('bot_crypto_orders')->orderByDesc('id')->value('reference'),
+                        ]],
+                    ],
+                ]);
+            },
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = static function (int $chatId): array {
+            $last = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last();
+
+            return $last ? $last[0]->data() : [];
+        };
+        $callbacks = static fn (array $payload): array => array_merge(...array_map(
+            static fn (array $row): array => array_values(array_filter(array_map(static fn (array $b): ?string => $b['callback_data'] ?? null, $row))),
+            $payload['reply_markup']['inline_keyboard'] ?? [],
+        ));
+
+        // Seller creates project & connects seller bot
+        $push($this->message(17, '/add_author 560', 1));
+        $push($this->message(560, '/start', 2));
+        $push($this->telegramCallback(560, 'set_language:ru', 3));
+        $push($this->telegramCallback(560, 'admin:0', 4));
+        $push($this->telegramCallback(560, 'connect_project', 5));
+        $push($this->message(560, 'Flex Power', 6));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(560, "p{$projectId}|connect_bot", 7));
+        $push($this->message(560, '998:crypto_project_bot_secret', 8));
+
+        // Payment Systems -> Add -> Crypto services -> CryptoBot instruction card
+        $push($this->telegramCallback(560, "p{$projectId}|ps_add", 101));
+        $addMenu = $lastFor(560);
+        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ps_cat:crypto", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
+        $this->assertSame('Crypto сервисы', $addMenu['reply_markup']['inline_keyboard'][2][0]['text']);
+
+        $push($this->telegramCallback(560, "p{$projectId}|ps_cat:crypto", 102));
+        $catMenu = $lastFor(560);
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: Crypto сервисы', $catMenu['text']);
+        $this->assertSame(["p{$projectId}|ps_create:crypto", "p{$projectId}|ps_add"], $callbacks($catMenu));
+
+        $push($this->telegramCallback(560, "p{$projectId}|ps_create:crypto", 103));
+        $guide = $lastFor(560);
+        $expectedWebhook = "https://bot.test/api/webhooks/cryptobot/{$projectId}";
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: CryptoBot', $guide['text']);
+        $this->assertStringContainsString("4. Установите Webhook URL равным {$expectedWebhook}", $guide['text']);
+        $this->assertStringContainsString('напишите в поддержку, мы Вам обязательно поможем.', $guide['text']);
+        $this->assertSame(["p{$projectId}|ps_cat:crypto"], $callbacks($guide));
+
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
+        $links = [];
+        $bolds = [];
+        foreach ($guide['entities'] as $entity) {
+            $piece = $entitySub($guide['text'], $entity);
+            if ($entity['type'] === 'text_link') {
+                $links[$piece] = $entity['url'];
+            } elseif ($entity['type'] === 'bold') {
+                $bolds[] = $piece;
+            }
+        }
+        $this->assertSame('https://t.me/CryptoBot', $links['CryptoBot'] ?? null);
+        $this->assertSame('https://t.me/support_contact', $links['поддержку'] ?? null);
+        $this->assertContains('Crypto Pay', $bolds);
+        $this->assertContains('Создать приложение', $bolds);
+        $this->assertContains('Вебхуки', $bolds);
+        $this->assertContains('Включить вебхуки', $bolds);
+        $this->assertContains('Webhook URL', $bolds);
+        $this->assertContains('Токен', $bolds);
+
+        // Invalid token shows validation error and deletes admin message; valid token stores sealed credentials
+        $push($this->message(560, 'bad-token', 104));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 104);
+        $this->assertStringContainsString('Некорректный формат токена', $lastFor(560)['text']);
+
+        $initialToken = '35523:BBpCq1jgQ2XTM0NJvuC52mVNkraj0lTLVNk';
+        $push($this->message(560, $initialToken, 105));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 105);
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'crypto')->first();
+        $this->assertNotNull($ps);
+        $this->assertSame('CryptoBot', $ps->title);
+        $this->assertSame('USD', $ps->default_currency);
+        $this->assertSame(['USD'], json_decode($ps->currencies, true));
+        $this->assertNotEmpty($ps->credentials);
+        $this->assertNotEquals($initialToken, $ps->credentials);
+
+        $card = $lastFor(560);
+        $this->assertStringContainsString("— Вебхук: {$expectedWebhook}", $card['text']);
+        $this->assertStringContainsString('— 🇺🇸 USD', $card['text']);
+        $this->assertSame([
+            "p{$projectId}|ps_rename:{$ps->id}",
+            "p{$projectId}|ps_token:{$ps->id}",
+            "p{$projectId}|ps_cur_add:{$ps->id}",
+            "p{$projectId}|ps_cur_del:{$ps->id}",
+            "p{$projectId}|ps_del:{$ps->id}",
+            "p{$projectId}|ext_cfg",
+        ], $callbacks($card));
+
+        // Update token via ps_token & add USDT currency
+        $updatedToken = '99111:UpdatedCryptoPayTokenValue12345678';
+        $push($this->telegramCallback(560, "p{$projectId}|ps_token:{$ps->id}", 13));
+        $this->assertStringContainsString('🔑 Обновление токена: CryptoBot', $lastFor(560)['text']);
+        $push($this->message(560, $updatedToken, 14));
+        $this->assertDatabaseHas('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id]);
+
+        $push($this->telegramCallback(560, "p{$projectId}|ps_cur_add:{$ps->id}", 15));
+        $curAddMenu = $lastFor(560);
+        $this->assertContains("p{$projectId}|ps_cur_add_pick:{$ps->id}.USDT", $callbacks($curAddMenu));
+        $this->assertContains("p{$projectId}|ps_cur_add_pick:{$ps->id}.TON", $callbacks($curAddMenu));
+        $push($this->telegramCallback(560, "p{$projectId}|ps_cur_add_pick:{$ps->id}.USDT", 16));
+        $this->assertSame(['USD', 'USDT'], json_decode((string) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('id', $ps->id)->value('currencies'), true));
+
+        // Create published product + resource + USDT tariff
+        $push($this->telegramCallback(560, "p{$projectId}|new_product", 17));
+        $push($this->message(560, 'Крипто Клуб', 18));
+        $push($this->telegramCallback(560, "p{$projectId}|prod_res_quick:1", 19));
+        $push($this->message(560, 'Урок 1', 20));
+        $push($this->message(560, '0', 21));
+        $push($this->message(560, 'Добро пожаловать в клуб.', 22));
+        $push($this->telegramCallback(560, "p{$projectId}|prod_tariff_new:1.0", 23));
+        $push($this->telegramCallback(560, "p{$projectId}|prod_tariff_kind:1.0.regular", 24));
+        $push($this->message(560, 'USDT Подписка', 25));
+        $push($this->telegramCallback(560, "p{$projectId}|prod_tariff_cur:USDT", 26));
+        $push($this->message(560, '15', 27));
+        $push($this->telegramCallback(560, "p{$projectId}|prod_tariff_days:30", 28));
+        $push($this->telegramCallback(560, "p{$projectId}|prod_toggle:1", 29));
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        // Buyer views tariff -> sees CryptoBot button (and no duplicate web go_to_payment button)
+        $buyerBot($this->message(810, '/start', 30));
+        $buyerBot($this->telegramCallback(810, 'set_language:ru', 31));
+        $buyerBot($this->telegramCallback(810, 'tariff:1', 32));
+        $tariffScreen = $lastFor(810);
+        $this->assertSame(["buy_crypto:1.{$ps->id}", 'product:1'], $callbacks($tariffScreen));
+        $this->assertSame('CryptoBot', $tariffScreen['reply_markup']['inline_keyboard'][0][0]['text']);
+
+        // Buyer initiates CryptoBot payment -> creates invoice & shows pay URL + Check payment
+        $buyerBot($this->telegramCallback(810, "buy_crypto:1.{$ps->id}", 33));
+        Http::assertSent(function ($r) use ($updatedToken) {
+            return str_ends_with($r->url(), 'pay.crypt.bot/api/createInvoice')
+                && ($r->header('Crypto-Pay-API-Token')[0] ?? '') === $updatedToken
+                && ($r['currency_type'] ?? '') === 'crypto'
+                && ($r['asset'] ?? '') === 'USDT'
+                && ($r['amount'] ?? '') === '15.00';
+        });
+
+        $order = DB::table('bot_crypto_orders')->where('store_id', $projectId)->where('user_id', 810)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('pending', $order->state);
+        $this->assertSame(1500, (int) $order->amount);
+        $this->assertSame('USDT', $order->currency);
+
+        $invoiceMsg = $lastFor(810);
+        $this->assertSame('https://t.me/CryptoBot?start=IVtest778899', $invoiceMsg['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame(["crypto_check:{$order->id}", 'tariff:1'], $callbacks($invoiceMsg));
+
+        // Checking unpaid invoice shows alert and keeps order pending
+        $buyerBot($this->telegramCallback(810, "crypto_check:{$order->id}", 34));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/answerCallbackQuery')
+            && ($r->data()['show_alert'] ?? false) === true
+            && str_contains((string) ($r->data()['text'] ?? ''), 'Платёж ещё не поступил'));
+        $this->assertDatabaseHas('bot_crypto_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'pending']);
+
+        // Webhook with bad signature fails cleanly (403); valid CryptoBot HMAC signature activates access
+        $webhookBody = json_encode([
+            'update_id' => 1,
+            'update_type' => 'invoice_paid',
+            'payload' => [
+                'invoice_id' => 778899,
+                'status' => 'paid',
+                'currency_type' => 'crypto',
+                'asset' => 'USDT',
+                'amount' => '15.00',
+                'payload' => $order->reference,
+            ],
+        ], JSON_THROW_ON_ERROR);
+        $this->call('POST', "/api/webhooks/cryptobot/{$projectId}", [], [], [], [
+            'HTTP_CRYPTO_PAY_API_SIGNATURE' => 'invalid-signature',
+            'CONTENT_TYPE' => 'application/json',
+        ], $webhookBody)->assertStatus(403);
+        $this->assertDatabaseHas('bot_crypto_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'pending']);
+
+        $validSig = hash_hmac('sha256', $webhookBody, hash('sha256', $updatedToken, true));
+        $this->call('POST', "/api/webhooks/cryptobot/{$projectId}", [], [], [], [
+            'HTTP_CRYPTO_PAY_API_SIGNATURE' => $validSig,
+            'CONTENT_TYPE' => 'application/json',
+        ], $webhookBody)->assertOk();
+
+        $this->assertDatabaseHas('bot_crypto_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid']);
+        $this->assertDatabaseHas('bot_product_subscriptions', [
+            'store_id' => $projectId,
+            'user_id' => 810,
+            'product_id' => 1,
+            'tariff_id' => 1,
+            'revoked' => 0,
+        ]);
+        $this->assertDatabaseHas('bot_access_grants', [
+            'store_id' => $projectId,
+            'user_id' => 810,
+            'course_id' => 1,
+            'source' => "crypto_order:{$order->id}",
+        ]);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot998:crypto_project_bot_secret/sendMessage')
+            && ($r->data()['chat_id'] ?? null) === 810
+            && str_contains((string) ($r->data()['text'] ?? ''), 'Вам открыт доступ'));
+
+        // Replaying webhook remains idempotent, and Check payment button also settles orders directly via getInvoices
+        $beforeCount = DB::table('bot_product_subscriptions')->where('store_id', $projectId)->where('user_id', 810)->count();
+        $this->call('POST', "/api/webhooks/cryptobot/{$projectId}", [], [], [], [
+            'HTTP_CRYPTO_PAY_API_SIGNATURE' => $validSig,
+            'CONTENT_TYPE' => 'application/json',
+        ], $webhookBody)->assertOk();
+        $this->assertSame($beforeCount, DB::table('bot_product_subscriptions')->where('store_id', $projectId)->where('user_id', 810)->count());
+
+        $buyerBot($this->telegramCallback(810, "crypto_check:{$order->id}", 35));
+        $this->assertSame($beforeCount, DB::table('bot_product_subscriptions')->where('store_id', $projectId)->where('user_id', 810)->count());
+
+        $buyerBot($this->message(811, '/start', 40));
+        $buyerBot($this->telegramCallback(811, 'set_language:ru', 41));
+        $buyerBot($this->telegramCallback(811, "buy_crypto:1.{$ps->id}", 42));
+        $order2 = DB::table('bot_crypto_orders')->where('store_id', $projectId)->where('user_id', 811)->first();
+        $this->assertNotNull($order2);
+        $this->assertSame('pending', $order2->state);
+        $invoicePaid = true;
+        $buyerBot($this->telegramCallback(811, "crypto_check:{$order2->id}", 43));
+        $this->assertDatabaseHas('bot_crypto_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'paid']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 811, 'product_id' => 1, 'revoked' => 0]);
+
+        // Admin views tariff orders & CryptoBot order card
+        $push($this->telegramCallback(560, "p{$projectId}|tariff_orders:1.0", 36));
+        $ordersList = $lastFor(560);
+        $this->assertSame(["p{$projectId}|crypto_order:{$order2->id}", "p{$projectId}|crypto_order:{$order->id}", "p{$projectId}|prod_tariff:1"], $callbacks($ordersList));
+        $push($this->telegramCallback(560, "p{$projectId}|crypto_order:{$order->id}", 37));
+        $orderCard = $lastFor(560);
+        $this->assertStringContainsString("#{$order->id}", $orderCard['text']);
+        $this->assertStringContainsString('CryptoBot · 15 USDT', $orderCard['text']);
+
+        // Deleting CryptoBot system cleans up payment system record and disables legacy checkout provider
+        $push($this->telegramCallback(560, "p{$projectId}|ps_del_yes:{$ps->id}", 38));
+        $this->assertDatabaseMissing('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id]);
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'crypto', 'enabled' => 0]);
     }
 
     private function enableStarsPaymentSystem(int $storeId = 0): void

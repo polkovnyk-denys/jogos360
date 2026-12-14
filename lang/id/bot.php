@@ -234,4 +234,10 @@ return [
     'manual_payment_rejected' => "⚠️ Pembayaran tidak dikonfirmasi\n\nPembayaran untuk paket “:tariff” (:payment · :amount) ditolak oleh admin.\n\nJika terjadi kesalahan, Anda dapat mencoba lagi atau menghubungi dukungan.",
     'manual_btn_cancel' => '🚫 Batalkan',
     'manual_btn_retry' => '🔄 Coba bayar lagi',
+    'crypto_buyer_invoice' => "💎 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nJumlah: :amount\n\nKetuk tombol di bawah untuk membayar, lalu tunggu konfirmasi atau tekan «Periksa pembayaran».",
+    'crypto_btn_pay' => '💎 Bayar :amount',
+    'crypto_btn_check' => '🔄 Periksa pembayaran',
+    'crypto_payment_pending' => 'Pembayaran belum diterima. Selesaikan pembayaran di CryptoBot lalu coba periksa lagi beberapa detik kemudian.',
+    'crypto_invoice_failed' => '⚠️ Gagal membuat faktur CryptoBot saat ini. Silakan coba lagi nanti atau hubungi dukungan.',
+    'crypto_order_expired' => '⏳ Masa berlaku faktur ini telah berakhir. Buat pembayaran baru dari halaman paket.',
 ];

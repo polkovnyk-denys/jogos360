@@ -234,4 +234,10 @@ return [
     'manual_payment_rejected' => "⚠️ Ödeme onaylanmadı\n\n“:tariff” planı için ödemeniz (:payment · :amount) yönetici tarafından onaylanmadı.\n\nBir hata olduğunu düşünüyorsanız tekrar deneyebilir veya destekle iletişime geçebilirsiniz.",
     'manual_btn_cancel' => '🚫 İptal',
     'manual_btn_retry' => '🔄 Ödemeyi tekrarla',
+    'crypto_buyer_invoice' => "💎 :payment ile ödeme\n\nÜrün: :product\nTarife: :tariff\nTutar: :amount\n\nÖdemeyi tamamlamak için aşağıdaki düğmeye dokunun, ardından onay bekleyin veya «Ödemeyi kontrol et» düğmesine basın.",
+    'crypto_btn_pay' => '💎 :amount öde',
+    'crypto_btn_check' => '🔄 Ödemeyi kontrol et',
+    'crypto_payment_pending' => 'Ödeme henüz ulaşmadı. CryptoBot üzerinden ödemeyi tamamlayıp birkaç saniye içinde yeniden kontrol edin.',
+    'crypto_invoice_failed' => '⚠️ Şu anda CryptoBot faturası oluşturulamadı. Daha sonra tekrar deneyin veya desteğe yazın.',
+    'crypto_order_expired' => '⏳ Bu faturanın süresi doldu. Tarife sayfasından yeni bir ödeme başlatın.',
 ];

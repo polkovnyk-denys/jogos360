@@ -234,4 +234,10 @@ return [
     'manual_payment_rejected' => "⚠️ Paiement refusé\n\nLe paiement pour « :tariff » (:payment · :amount) n’a pas été confirmé par l’administrateur.\n\nEn cas d’erreur, vous pouvez réessayer ou contacter le support.",
     'manual_btn_cancel' => '🚫 Annuler',
     'manual_btn_retry' => '🔄 Réessayer le paiement',
+    'crypto_buyer_invoice' => "💎 Paiement via :payment\n\nProduit : :product\nOffre : :tariff\nMontant : :amount\n\nAppuyez sur le bouton ci-dessous pour payer, puis attendez la confirmation ou appuyez sur « Vérifier le paiement ».",
+    'crypto_btn_pay' => '💎 Payer :amount',
+    'crypto_btn_check' => '🔄 Vérifier le paiement',
+    'crypto_payment_pending' => 'Le paiement n’a pas encore été reçu. Finalisez le règlement dans CryptoBot et réessayez dans quelques secondes.',
+    'crypto_invoice_failed' => '⚠️ Impossible de créer la facture CryptoBot pour le moment. Réessayez plus tard ou contactez le support.',
+    'crypto_order_expired' => '⏳ Cette facture a expiré. Lancez un nouveau paiement depuis la page de l’offre.',
 ];

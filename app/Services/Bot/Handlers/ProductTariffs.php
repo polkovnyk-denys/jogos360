@@ -1009,33 +1009,49 @@ trait ProductTariffs
                 $hasNext = count($manualOrders) === $limit;
             }
         } else {
-            $manualOrders = $this->query(
-                'SELECT * FROM {{read:manual_orders}} WHERE tariff_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
-                [$tariffId, $limit, $page * BotConfig::PAGE],
-            )->fetchAll();
-            if ($manualOrders !== []) {
-                foreach (array_slice($manualOrders, 0, BotConfig::PAGE) as $o) {
-                    $state = $o['state'] === 'pending'
-                        ? $this->adminUi($user, 'order_manual_review')
-                        : $this->externalState($user, $o['state']);
-                    $buttons[] = [$this->button("#{$o['id']} · {$o['payment_title']} · {$state}", "manual_order:{$o['id']}")];
-                }
-                $hasNext = count($manualOrders) === $limit;
-            } elseif ($this->checkout !== null) {
-                $orders = $this->checkout->tariffOrders($tariffId, $limit, $page * BotConfig::PAGE);
-                foreach (array_slice($orders, 0, BotConfig::PAGE) as $o) {
+            $items = [];
+            foreach ($this->query('SELECT * FROM {{read:manual_orders}} WHERE tariff_id = ?', [$tariffId])->fetchAll() as $o) {
+                $state = $o['state'] === 'pending'
+                    ? $this->adminUi($user, 'order_manual_review')
+                    : $this->externalState($user, (string) $o['state']);
+                $items[] = [
+                    'ts' => (int) ($o['created_at'] ?? 0),
+                    'sort_id' => (int) $o['id'],
+                    'label' => "#{$o['id']} · {$o['payment_title']} · {$state}",
+                    'action' => "manual_order:{$o['id']}",
+                ];
+            }
+            foreach ($this->query('SELECT * FROM {{read:crypto_orders}} WHERE tariff_id = ?', [$tariffId])->fetchAll() as $o) {
+                $state = $this->externalState($user, (string) $o['state']);
+                $items[] = [
+                    'ts' => (int) ($o['created_at'] ?? 0),
+                    'sort_id' => (int) $o['id'],
+                    'label' => "#{$o['id']} · {$o['payment_title']} · {$state}",
+                    'action' => "crypto_order:{$o['id']}",
+                ];
+            }
+            if ($this->checkout !== null) {
+                foreach ($this->checkout->tariffOrders($tariffId, 500, 0) as $o) {
                     $state = $o['state'] === 'pending' && $o['transfer_reference'] !== null
                         ? $this->adminUi($user, 'order_manual_review')
-                        : $this->externalState($user, $o['state']);
+                        : $this->externalState($user, (string) $o['state']);
                     $label = $o['provider'] === 'promo'
                         ? $this->adminUi($user, 'order_promo_provider')
                         : (CheckoutService::PROVIDERS[$o['provider']] ?? $o['provider']);
-                    $buttons[] = [$this->button("#{$o['id']} · {$label} · {$state}", "ext_order:{$o['id']}")];
+                    $items[] = [
+                        'ts' => (int) ($o['created_at'] ?? 0),
+                        'sort_id' => (int) $o['id'],
+                        'label' => "#{$o['id']} · {$label} · {$state}",
+                        'action' => "ext_order:{$o['id']}",
+                    ];
                 }
-                $hasNext = count($orders) === $limit;
-            } else {
-                $hasNext = false;
             }
+            usort($items, static fn (array $a, array $b): int => [$b['ts'], $b['sort_id']] <=> [$a['ts'], $a['sort_id']]);
+            $slice = array_slice($items, $page * BotConfig::PAGE, $limit);
+            foreach (array_slice($slice, 0, BotConfig::PAGE) as $item) {
+                $buttons[] = [$this->button($item['label'], $item['action'])];
+            }
+            $hasNext = count($slice) === $limit;
         }
 
         $text = $buttons === [] ? $this->adminUi($user, 'ext_orders_empty') : $this->adminUi($user, 'ext_orders_title');

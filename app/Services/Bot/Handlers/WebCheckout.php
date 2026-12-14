@@ -10,6 +10,7 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\PaymentGateways;
 use App\Services\Bot\Telegram\TelegramError;
 use Illuminate\Http\Request;
@@ -92,6 +93,55 @@ trait WebCheckout
         return CheckoutPage::render('Точка подключена', '<p>Вернитесь в веб-кассу проекта и установите цену курса в рублях.</p>');
     }
 
+    public function handleCryptoBotWebhook(Request $request): Response
+    {
+        $raw = $request->getContent();
+        $signature = (string) $request->header('Crypto-Pay-API-Signature', '');
+        if ($signature === '') {
+            return response('', 400);
+        }
+
+        $verifiedEvent = null;
+        foreach ($this->query('SELECT * FROM {{read:payment_systems}} WHERE provider = ?', ['crypto'])->fetchAll() as $system) {
+            $token = $this->unsealPaymentSystemToken($system);
+            if ($token === null) {
+                continue;
+            }
+            try {
+                $verifiedEvent = CryptoBotGateway::verify($raw, $signature, ['apiKey' => $token]);
+                break;
+            } catch (CheckoutError) {
+            }
+        }
+
+        if ($verifiedEvent === null) {
+            try {
+                $this->handleExternalWebhook('crypto', $raw, $signature);
+
+                return response('OK', 200);
+            } catch (CheckoutError $exception) {
+                $status = $exception->getCode();
+
+                return response($exception->getMessage(), $status >= 400 && $status < 600 ? $status : 400);
+            }
+        }
+
+        $signal = CryptoBotGateway::event($verifiedEvent);
+        if ($signal !== []) {
+            $result = $this->applyVerifiedCryptoSignal($signal);
+            if ($result['status'] === 'paid') {
+                $this->notifyBuyerCryptoPaymentReceived((int) $result['order']['user_id']);
+            } elseif ($result['status'] === 'missing' && $this->checkout !== null) {
+                try {
+                    $this->handleExternalWebhook('crypto', $raw, $signature);
+                } catch (CheckoutError) {
+                }
+            }
+        }
+
+        return response('OK', 200);
+    }
+
     public function handleExternalWebhook(string $provider, string $raw, string $signature, array $server = [], array $query = []): ?array
     {
         if (! $this->checkout) {
@@ -104,6 +154,18 @@ trait WebCheckout
             return ['ack' => $signal['ack'] ?? '', 'type' => $signal['type'] ?? 'text/plain'];
         }
         $event = $this->checkout->verifyWebhook($provider, $raw, $signature);
+        if ($provider === 'crypto') {
+            $signal = CryptoBotGateway::event($event);
+            $result = $signal !== [] ? $this->applyVerifiedCryptoSignal($signal) : ['status' => 'missing'];
+            if ($result['status'] === 'paid') {
+                $this->notifyBuyerCryptoPaymentReceived((int) $result['order']['user_id']);
+
+                return null;
+            }
+            if ($result['status'] !== 'missing') {
+                return null;
+            }
+        }
         $this->transaction(function () use ($provider, $event): void {
             $refund = $this->checkout->applyWebhook($provider, $event);
             if ($refund) {

@@ -46,16 +46,39 @@ final class TelegramApi
     /** Build a bold entity for the first occurrence of a single-line heading within text. */
     public static function boldLineEntity(string $text, string $line): ?array
     {
-        $pos = strpos($text, $line);
-        if ($pos === false || $line === '') {
+        return self::inlineEntity($text, $line);
+    }
+
+    /** Build an inline entity (bold, text_link, code) for the N-th occurrence of a substring within text. */
+    public static function inlineEntity(
+        string $text,
+        string $substring,
+        string $type = 'bold',
+        ?string $url = null,
+        int $occurrence = 1,
+    ): ?array {
+        if ($substring === '' || $occurrence < 1) {
             return null;
         }
-
-        return [
-            'type' => 'bold',
+        $offset = 0;
+        $pos = false;
+        for ($i = 0; $i < $occurrence; $i++) {
+            $pos = strpos($text, $substring, $offset);
+            if ($pos === false) {
+                return null;
+            }
+            $offset = $pos + strlen($substring);
+        }
+        $entity = [
+            'type' => $type,
             'offset' => self::utf16Length(substr($text, 0, $pos)),
-            'length' => self::utf16Length($line),
+            'length' => self::utf16Length($substring),
         ];
+        if ($type === 'text_link' && $url !== null && $url !== '') {
+            $entity['url'] = $url;
+        }
+
+        return $entity;
     }
 
     private static function utf16Length(string $text): int

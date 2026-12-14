@@ -8,8 +8,14 @@ use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
+use Closure;
+use Illuminate\Support\Facades\Http;
 use PDO;
+use RuntimeException;
+use Throwable;
 
 trait CheckoutAdministration
 {
@@ -27,6 +33,11 @@ trait CheckoutAdministration
         'SOL', 'BLKSWN', 'XTR',
     ];
 
+    private const CRYPTO_CURRENCIES = [
+        ...CryptoBotGateway::FIAT,
+        ...CryptoBotGateway::ASSETS,
+    ];
+
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
             'name' => 'Telegram Stars',
@@ -39,6 +50,12 @@ trait CheckoutAdministration
             'default_title' => 'Manual Pay',
             'default_currency' => 'USD',
             'currencies' => self::MANUAL_CURRENCIES,
+        ],
+        'crypto' => [
+            'name' => 'CryptoBot',
+            'default_title' => 'CryptoBot',
+            'default_currency' => 'USD',
+            'currencies' => self::CRYPTO_CURRENCIES,
         ],
     ];
 
@@ -199,6 +216,7 @@ trait CheckoutAdministration
         $buttons = [
             [$this->button(self::PAYMENT_SYSTEM_TYPES['stars']['default_title'], 'ps_create:stars')],
             [$this->button($this->adminUi($user, 'btn_ps_manual'), 'ps_create:manual')],
+            [$this->button($this->adminUi($user, 'btn_ps_cat_crypto'), 'ps_cat:crypto')],
             [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')],
         ];
 
@@ -209,10 +227,35 @@ trait CheckoutAdministration
         $this->send($user, $text, $buttons, entities: $this->boldEntitiesForLines($text, ['🗂', '📁', '💳', '🆕']) ?: null);
     }
 
+    private function paymentCategoryMenu(int $user, string $category): void
+    {
+        $this->saveSession($user, null);
+        if ($category !== 'crypto') {
+            $this->addPaymentSystemMenu($user);
+
+            return;
+        }
+        $buttons = [
+            [$this->button(self::PAYMENT_SYSTEM_TYPES['crypto']['default_title'], 'ps_create:crypto')],
+            [$this->button($this->adminUi($user, 'btn_back'), 'ps_add')],
+        ];
+
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'pay_ps_cat_crypto_title');
+        $this->send($user, $text, $buttons, entities: $this->boldEntitiesForLines($text, ['🗂', '📁', '💳', '🆕']) ?: null);
+    }
+
     private function createPaymentSystem(int $user, string $provider): void
     {
         if ($provider === 'manual') {
             $this->beginManualPaymentCreate($user);
+
+            return;
+        }
+        if ($provider === 'crypto') {
+            $this->beginCryptoBotCreate($user);
 
             return;
         }
@@ -290,13 +333,7 @@ trait CheckoutAdministration
                 $this->button($this->adminUi($user, 'btn_ps_details'), "ps_details:{$id}"),
             ];
             $buttons = [$row1];
-            $currencyRow = [];
-            if ($missing !== []) {
-                $currencyRow[] = $this->button($this->adminUi($user, 'btn_ps_add_currency'), "ps_cur_add:{$id}");
-            }
-            if ($active !== []) {
-                $currencyRow[] = $this->button($this->adminUi($user, 'btn_ps_del_currency'), "ps_cur_del:{$id}");
-            }
+            $currencyRow = $this->paymentSystemCurrencyRow($user, $id, $active, $missing);
             if ($currencyRow !== []) {
                 $buttons[] = $currencyRow;
             }
@@ -306,6 +343,38 @@ trait CheckoutAdministration
                     : $this->button($this->adminUi($user, 'btn_prod_media_add'), "ps_media_add:{$id}"),
                 $this->button($this->adminUi($user, 'btn_prod_preview'), "ps_preview:{$id}"),
             ];
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
+            $this->send($user, $text, $buttons, entities: $entities ?: null);
+
+            return;
+        }
+        if ($system['provider'] === 'crypto') {
+            $text = $header.$this->adminUi($user, 'pay_ps_crypto_card', [
+                'type' => $typeName,
+                'public_id' => $system['public_id'],
+                'title' => $system['title'],
+                'default_currency' => $defaultLabel,
+                'webhook_url' => $this->cryptoBotWebhookUrl(),
+                'currencies' => $currenciesBlock,
+            ]);
+            $entities = $this->boldEntitiesForLines($text, [
+                '🗂',
+                '📁',
+                '💳',
+                $this->adminUi($user, 'product_info_heading'),
+                $this->adminUi($user, 'pay_ps_currencies_hdr'),
+            ]);
+            $buttons = [
+                [
+                    $this->button($this->adminUi($user, 'btn_prod_rename'), "ps_rename:{$id}"),
+                    $this->button($this->adminUi($user, 'btn_ps_token'), "ps_token:{$id}"),
+                ],
+            ];
+            $currencyRow = $this->paymentSystemCurrencyRow($user, $id, $active, $missing);
+            if ($currencyRow !== []) {
+                $buttons[] = $currencyRow;
+            }
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
             $this->send($user, $text, $buttons, entities: $entities ?: null);
@@ -634,7 +703,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1 && $system['provider'] !== 'manual') {
+        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto'], true)) {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -677,7 +746,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1 && $system['provider'] !== 'manual') {
+        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto'], true)) {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -732,14 +801,40 @@ trait CheckoutAdministration
             return;
         }
         $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
+        if ($system['provider'] === 'crypto' && $this->checkout !== null && ! $this->hasAnyPaymentSystem('crypto')) {
+            $this->checkout->setProviderEnabled('crypto', false);
+        }
         $this->checkoutSettings($user);
     }
 
-    private function manualPaymentSystemsForCurrency(string $currency): array
+    /** Build the currency add/remove button row shared across multi-currency payment systems. */
+    private function paymentSystemCurrencyRow(int $user, int $id, array $active, array $missing): array
+    {
+        $row = [];
+        if ($missing !== []) {
+            $row[] = $this->button($this->adminUi($user, 'btn_ps_add_currency'), "ps_cur_add:{$id}");
+        }
+        if ($active !== []) {
+            $row[] = $this->button($this->adminUi($user, 'btn_ps_del_currency'), "ps_cur_del:{$id}");
+        }
+
+        return $row;
+    }
+
+    private function hasAnyPaymentSystem(string $provider): bool
+    {
+        return (bool) $this->row('SELECT 1 FROM {{read:payment_systems}} WHERE provider = ? LIMIT 1', [$provider]);
+    }
+
+    /** Resolve all configured payment systems for a provider that accept the given currency. */
+    private function paymentSystemsForCurrency(string $provider, string $currency): array
     {
         $matched = [];
         foreach ($this->paymentSystems() as $system) {
-            if ($system['provider'] !== 'manual') {
+            if ($system['provider'] !== $provider) {
+                continue;
+            }
+            if ($provider === 'crypto' && $this->unsealPaymentSystemToken($system) === null) {
                 continue;
             }
             if (in_array($currency, $this->paymentSystemCurrencies($system), true)) {
@@ -748,6 +843,233 @@ trait CheckoutAdministration
         }
 
         return $matched;
+    }
+
+    private function manualPaymentSystemsForCurrency(string $currency): array
+    {
+        return $this->paymentSystemsForCurrency('manual', $currency);
+    }
+
+    private function cryptoProjectKey(): ?string
+    {
+        $raw = (string) config('bot.project_key', '');
+        if ($raw === '' || ! function_exists('sodium_crypto_secretbox') || ! preg_match('/^[a-f0-9]{64}$/iD', $raw)) {
+            return null;
+        }
+        $key = hex2bin($raw);
+
+        return is_string($key) && strlen($key) === SODIUM_CRYPTO_SECRETBOX_KEYBYTES ? $key : null;
+    }
+
+    private function sealPaymentSystemToken(string $token): string
+    {
+        $key = $this->cryptoProjectKey();
+        if ($key === null) {
+            throw new RuntimeException('Настройте PROJECT_KEY для хранения токена CryptoBot.');
+        }
+        $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+
+        return base64_encode($nonce.sodium_crypto_secretbox($token, $nonce, $key));
+    }
+
+    private function unsealPaymentSystemToken(array $system): ?string
+    {
+        $encoded = (string) ($system['credentials'] ?? '');
+        if ($encoded === '' || ! function_exists('sodium_crypto_secretbox_open')) {
+            return null;
+        }
+        $key = $this->cryptoProjectKey();
+        if ($key === null) {
+            return null;
+        }
+        $packed = base64_decode($encoded, true);
+        if ($packed === false || strlen($packed) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES + SODIUM_CRYPTO_SECRETBOX_MACBYTES) {
+            return null;
+        }
+        $nonce = substr($packed, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+        $plain = sodium_crypto_secretbox_open(substr($packed, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), $nonce, $key);
+
+        return is_string($plain) && $plain !== '' ? $plain : null;
+    }
+
+    private function cryptoBotWebhookUrl(): string
+    {
+        $base = BotConfig::webhookUrl() ?: (string) config('app.url', '');
+        $parts = $base !== '' ? parse_url($base) : false;
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return '';
+        }
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        $store = $this->project !== null ? (string) $this->project : 'main';
+
+        return "{$parts['scheme']}://{$parts['host']}{$port}/api/webhooks/cryptobot/{$store}";
+    }
+
+    private function cryptoSupportUrl(): string
+    {
+        $handle = ltrim($this->support !== '' ? $this->support : (string) config('bot.support', 'jogos360bot'), '@');
+
+        return $handle !== '' ? "https://t.me/{$handle}" : 'https://t.me/jogos360bot';
+    }
+
+    private function cryptoHttpRequest(): Closure
+    {
+        return static function (string $url, array $headers, string $data = '', string $method = 'POST'): array {
+            $headerMap = [];
+            foreach ($headers as $line) {
+                if (str_contains($line, ':')) {
+                    [$name, $value] = explode(':', $line, 2);
+                    $headerMap[trim($name)] = trim($value);
+                }
+            }
+            try {
+                $response = Http::connectTimeout(4)->timeout(12)->withoutRedirecting()
+                    ->withHeaders($headerMap)
+                    ->send($method, $url, strtoupper($method) === 'GET' ? [] : ['body' => $data]);
+            } catch (Throwable) {
+                return [];
+            }
+
+            if (! $response->successful()) {
+                return [];
+            }
+            $json = $response->json();
+
+            return is_array($json) ? $json : [];
+        };
+    }
+
+    private function beginCryptoBotCreate(int $user): void
+    {
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'), [
+                [$this->button($this->adminUi($user, 'btn_back'), 'ps_cat:crypto')],
+            ]);
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_crypto_token', 'mode' => 'create']);
+        $this->sendCryptoBotInstructionPrompt($user, 0, 'ps_cat:crypto');
+    }
+
+    private function beginCryptoBotTokenEdit(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'crypto') {
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'), [
+                [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")],
+            ]);
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_crypto_token', 'mode' => 'edit', 'id' => $id]);
+        $this->sendCryptoBotInstructionPrompt($user, $id, "ps_view:{$id}");
+    }
+
+    /** Send the step-by-step CryptoBot API token connection guide with clickable links and bold labels. */
+    private function sendCryptoBotInstructionPrompt(int $user, int $id, string $cancelAction): void
+    {
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $bodyKey = $id > 0 ? 'pay_crypto_step_token_edit' : 'pay_crypto_step_token';
+        $supportWord = $this->adminUi($user, 'pay_crypto_support_word');
+        $text = $header.$this->adminUi($user, $bodyKey, [
+            'webhook_url' => $this->cryptoBotWebhookUrl(),
+            'support_word' => $supportWord,
+        ]);
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📁', '💳', '🆕', '🔑']);
+        foreach (explode('|', $this->adminUi($user, 'pay_crypto_bold_terms')) as $term) {
+            $entity = TelegramApi::inlineEntity($text, trim($term));
+            if ($entity !== null) {
+                $entities[] = $entity;
+            }
+        }
+        $cryptoLink = TelegramApi::inlineEntity($text, 'CryptoBot', 'text_link', 'https://t.me/CryptoBot', 2)
+            ?? TelegramApi::inlineEntity($text, 'CryptoBot', 'text_link', 'https://t.me/CryptoBot');
+        if ($cryptoLink !== null) {
+            $entities[] = $cryptoLink;
+        }
+        $supportLink = TelegramApi::inlineEntity($text, $supportWord, 'text_link', $this->cryptoSupportUrl());
+        if ($supportLink !== null) {
+            $entities[] = $supportLink;
+        }
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+        ], entities: $entities ?: null);
+    }
+
+    private function saveCryptoBotToken(int $user, array $session, array $message, string $text): void
+    {
+        if (is_int($message['message_id'] ?? null) && $text !== '') {
+            try {
+                ($this->control ?? $this->api)('deleteMessage', [
+                    'chat_id' => $user,
+                    'message_id' => $message['message_id'],
+                ]);
+            } catch (TelegramError) {
+            }
+        }
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'));
+
+            return;
+        }
+        $token = trim($text);
+        if (! preg_match('/^[0-9]{1,18}:[A-Za-z0-9_-]{20,128}$/D', $token)) {
+            $cancelAction = ($session['mode'] ?? 'create') === 'edit' && ! empty($session['id'])
+                ? 'ps_view:'.(int) $session['id']
+                : 'ps_cat:crypto';
+            $this->send($user, $this->adminUi($user, 'pay_crypto_token_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+        $sealed = $this->sealPaymentSystemToken($token);
+        if (($session['mode'] ?? 'create') === 'edit') {
+            $id = (int) ($session['id'] ?? 0);
+            $system = $this->paymentSystemById($id);
+            if (! $system || $system['provider'] !== 'crypto') {
+                $this->saveSession($user, null);
+                $this->checkoutSettings($user);
+
+                return;
+            }
+            $this->query('UPDATE bot_payment_systems SET credentials = ? WHERE {{store}} = store_id AND id = ?', [$sealed, $id]);
+        } else {
+            $meta = self::PAYMENT_SYSTEM_TYPES['crypto'];
+            $id = $this->transaction(function () use ($meta, $sealed): int {
+                $publicId = $this->generatePublicId('ps_', 'payment_systems');
+                $this->query(
+                    'INSERT INTO bot_payment_systems (store_id, id, public_id, provider, title, default_currency, currencies, credentials, created_at)
+                     VALUES ({{store}}, {{next:payment_systems}}, ?, ?, ?, ?, ?, ?, ?)',
+                    [
+                        $publicId,
+                        'crypto',
+                        $meta['default_title'],
+                        $meta['default_currency'],
+                        json_encode(['USD'], JSON_THROW_ON_ERROR),
+                        $sealed,
+                        time(),
+                    ],
+                );
+
+                return (int) $this->database->lastInsertId();
+            });
+        }
+        if ($this->checkout !== null) {
+            $this->checkout->saveProvider('crypto', $token, '');
+        }
+        $this->paymentSystemCard($user, $id);
     }
 
     private function manualOpenChatButton(int $adminUser, int $buyerId, ?string $username): array
@@ -953,6 +1275,30 @@ trait CheckoutAdministration
             ];
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_to_orders'), "tariff_orders:{$order['tariff_id']}.0")];
+        $this->send($user, $text, $buttons);
+    }
+
+    private function cryptoOrderCard(int $user, int $orderId): void
+    {
+        $order = $this->row('SELECT * FROM {{read:crypto_orders}} WHERE id = ?', [$orderId]);
+        if (! $order) {
+            return;
+        }
+        $product = $this->getProduct((int) $order['product_id']);
+        $tariff = $this->getTariff((int) $order['tariff_id']);
+        $subscriber = $this->row('SELECT username FROM {{read:subscribers}} WHERE user_id = ?', [(int) $order['user_id']]);
+        $paymentText = $order['payment_title'].' · '.$this->formatMoneyAmount((string) $order['currency'], (int) $order['amount']);
+        $title = trim(($product['title'] ?? ('#'.$order['product_id'])).' — '.($tariff['title'] ?? ('#'.$order['tariff_id'])));
+        $text = $this->adminUi($user, 'ext_order_card', [
+            'id' => $orderId,
+            'title' => $title,
+            'payment' => $paymentText,
+            'state' => $this->externalState($user, (string) $order['state']),
+        ]).$this->adminUi($user, 'ext_claimed_by', ['user' => $order['user_id']]);
+        $buttons = [
+            [$this->manualOpenChatButton($user, (int) $order['user_id'], $subscriber['username'] ?? null)],
+            [$this->button($this->adminUi($user, 'btn_to_orders'), "tariff_orders:{$order['tariff_id']}.0")],
+        ];
         $this->send($user, $text, $buttons);
     }
 

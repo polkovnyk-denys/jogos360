@@ -234,4 +234,10 @@ return [
     'manual_payment_rejected' => "⚠️ Payment not confirmed\n\nYour payment for “:tariff” (:payment · :amount) was declined by the administrator.\n\nIf this was a mistake, you can try again or contact support.",
     'manual_btn_cancel' => '🚫 Cancel',
     'manual_btn_retry' => '🔄 Try paying again',
+    'crypto_buyer_invoice' => "💎 Payment via :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nTap the button below to complete payment, then wait for confirmation or tap “Check payment”.",
+    'crypto_btn_pay' => '💎 Pay :amount',
+    'crypto_btn_check' => '🔄 Check payment',
+    'crypto_payment_pending' => 'Payment has not arrived yet. Finish paying in CryptoBot and tap Check payment again in a few seconds.',
+    'crypto_invoice_failed' => '⚠️ Could not create a CryptoBot invoice right now. Please try again later or contact support.',
+    'crypto_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
 ];

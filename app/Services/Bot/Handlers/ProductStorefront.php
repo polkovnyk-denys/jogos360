@@ -6,7 +6,9 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
+use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Telegram\TelegramError;
 
 trait ProductStorefront
@@ -252,9 +254,16 @@ trait ProductStorefront
             foreach ($this->manualPaymentSystemsForCurrency($tariff['currency']) as $manualPs) {
                 $buttons[] = [$this->button($manualPs['title'], "buy_manual:{$tariffId}.{$manualPs['id']}{$suffix}")];
             }
+            $cryptoSystems = $this->paymentSystemsForCurrency('crypto', $tariff['currency']);
+            foreach ($cryptoSystems as $cryptoPs) {
+                $buttons[] = [$this->button($cryptoPs['title'], "buy_crypto:{$tariffId}.{$cryptoPs['id']}{$suffix}")];
+            }
             if ($this->checkout !== null) {
                 $available = $this->checkout->availableForTariff($tariffId, $tariff['currency'], (int) ($tariff['kind'] === 'trial' ? $tariff['trial_amount'] : $tariff['amount']));
                 unset($available['test']);
+                if ($cryptoSystems !== []) {
+                    unset($available['crypto']);
+                }
                 if ($available !== []) {
                     $urlParams = ['product' => $product['id'], 'tariff' => $tariffId, 'lang' => $locale];
                     if ($promo !== null) {
@@ -627,6 +636,271 @@ trait ProductStorefront
         }
 
         return true;
+    }
+
+    /** Create a CryptoBot invoice for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginCryptoTariffCheckout(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})(?:\.([A-Z0-9_-]{1,32}))?$/iD', $argument, $match)) {
+            return;
+        }
+        $tariffId = (int) $match[1];
+        $psId = (int) $match[2];
+        $promoCode = $match[3] ?? '';
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
+        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
+                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
+            ]);
+
+            return;
+        }
+        $system = $this->paymentSystemById($psId);
+        $token = $system ? $this->unsealPaymentSystemToken($system) : null;
+        if (! $system
+            || $system['provider'] !== 'crypto'
+            || $token === null
+            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)) {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
+            ]);
+
+            return;
+        }
+
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $amount = $this->tariffFinalAmount($tariff, $promo);
+        if ($amount <= 0 || $tariff['currency'] === 'FREE') {
+            $this->tariffPurchaseTerms($user, $tariffId.($promo !== null ? ".{$promo['code']}" : ''));
+
+            return;
+        }
+        $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
+        $suffix = $promo !== null ? ".{$promo['code']}" : '';
+        $reference = 'crp_'.bin2hex(random_bytes(8));
+        $botUser = $this->botUsername();
+        $gateway = CryptoBotGateway::create(
+            'crypto',
+            ['apiKey' => $token],
+            [
+                'cents' => $amount,
+                'currency' => (string) $tariff['currency'],
+                'title' => mb_substr("{$product['title']} — {$tariff['title']}", 0, 128),
+                'reference' => $reference,
+            ],
+            $this->cryptoHttpRequest(),
+            ['status' => $botUser !== '' ? "https://t.me/{$botUser}" : ''],
+            [],
+        );
+        $gatewayId = (string) ($gateway['id'] ?? '');
+        $payUrl = (string) (($gateway['bot_url'] ?? '') !== '' ? $gateway['bot_url'] : ($gateway['url'] ?? ''));
+        if ($gatewayId === '' || $payUrl === '') {
+            $this->send($user, $this->ui($user, 'crypto_invoice_failed'), [
+                [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
+            ]);
+
+            return;
+        }
+
+        $subscriber = $this->row('SELECT username, first_name FROM {{read:subscribers}} WHERE user_id = ?', [$user]);
+        $username = $this->actorProfile['username'] ?? ($subscriber['username'] ?? null);
+        $firstName = $this->actorProfile['first_name'] ?? ($subscriber['first_name'] ?? null);
+
+        $orderId = $this->transaction(function () use (
+            $user, $username, $firstName, $reference, $product, $tariff, $system,
+            $amount, $days, $promo, $gatewayId, $payUrl,
+        ): int {
+            $now = time();
+            $this->query(
+                'INSERT INTO bot_subscribers (store_id, user_id, username, first_name) VALUES ({{store}}, ?, ?, ?)
+                 ON CONFLICT(store_id, user_id) DO UPDATE SET username = COALESCE(excluded.username, username), first_name = COALESCE(excluded.first_name, first_name)',
+                [$user, $username, $firstName],
+            );
+            $this->query(
+                "INSERT INTO bot_crypto_orders (
+                    store_id, id, reference, user_id, product_id, tariff_id, payment_system_id,
+                    payment_title, currency, amount, days, promo_id, promo_code, gateway_id, pay_url, state, created_at
+                ) VALUES ({{store}}, {{next:crypto_orders}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                [
+                    $reference,
+                    $user,
+                    (int) $product['id'],
+                    (int) $tariff['id'],
+                    (int) $system['id'],
+                    (string) $system['title'],
+                    (string) $tariff['currency'],
+                    $amount,
+                    $days,
+                    $promo ? (int) $promo['id'] : null,
+                    $promo['code'] ?? null,
+                    $gatewayId,
+                    $payUrl,
+                    $now,
+                ],
+            );
+
+            return (int) $this->database->lastInsertId();
+        });
+
+        $priceText = $this->formatMoneyAmount((string) $tariff['currency'], $amount);
+        $text = $this->ui($user, 'crypto_buyer_invoice', [
+            'payment' => (string) $system['title'],
+            'product' => (string) $product['title'],
+            'tariff' => (string) $tariff['title'],
+            'amount' => $priceText,
+        ]);
+        $this->send($user, $text, [
+            [['text' => $this->ui($user, 'crypto_btn_pay', ['amount' => $priceText]), 'url' => $payUrl]],
+            [$this->button($this->ui($user, 'crypto_btn_check'), "crypto_check:{$orderId}")],
+            [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
+        ]);
+    }
+
+    private function checkCryptoOrder(int $user, int $orderId): void
+    {
+        $order = $this->row('SELECT * FROM {{read:crypto_orders}} WHERE id = ? AND user_id = ?', [$orderId, $user]);
+        if (! $order) {
+            return;
+        }
+        if ($order['state'] === 'paid') {
+            $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), $this->afterProductAccessButtons($user));
+
+            return;
+        }
+        if ($order['state'] === 'expired') {
+            $this->answerCallbackAlert($this->ui($user, 'crypto_order_expired'), true);
+
+            return;
+        }
+        $system = ! empty($order['payment_system_id']) ? $this->paymentSystemById((int) $order['payment_system_id']) : null;
+        $token = $system ? $this->unsealPaymentSystemToken($system) : null;
+        if ($token === null || ($order['gateway_id'] ?? '') === '') {
+            $this->answerCallbackAlert($this->ui($user, 'crypto_payment_pending'), true);
+
+            return;
+        }
+        $signal = CryptoBotGateway::status($token, (string) $order['gateway_id'], $this->cryptoHttpRequest());
+        if ($signal !== null) {
+            $result = $this->applyVerifiedCryptoSignal($signal);
+            if ($result['status'] === 'paid') {
+                $this->sendSlot($user, 'payment_received', $this->ui($user, 'payment_received'), $this->afterProductAccessButtons($user));
+
+                return;
+            }
+            if ($result['status'] === 'expired') {
+                $this->answerCallbackAlert($this->ui($user, 'crypto_order_expired'), true);
+
+                return;
+            }
+        }
+
+        $this->answerCallbackAlert($this->ui($user, 'crypto_payment_pending'), true);
+    }
+
+    /** Atomically settle a verified CryptoBot payment or expiration signal for an in-bot order. */
+    private function applyVerifiedCryptoSignal(array $signal): array
+    {
+        $kind = (string) ($signal['kind'] ?? '');
+        $ref = (string) ($signal['ref'] ?? '');
+        if ($ref === '' || ! in_array($kind, ['paid', 'expired'], true)) {
+            return ['status' => 'ignored'];
+        }
+
+        return $this->transaction(function () use ($signal, $kind, $ref): array {
+            $order = $this->row('SELECT * FROM {{read:crypto_orders}} WHERE reference = ?', [$ref]);
+            if (! $order) {
+                return ['status' => 'missing'];
+            }
+            if ($order['state'] === 'paid') {
+                return ['status' => 'already_paid', 'order' => $order];
+            }
+            if ($kind === 'expired') {
+                if ($order['state'] === 'pending') {
+                    $this->query(
+                        "UPDATE bot_crypto_orders SET state = 'expired' WHERE {{store}} = store_id AND id = ? AND state = 'pending'",
+                        [(int) $order['id']],
+                    );
+                }
+
+                return ['status' => 'expired', 'order' => $order];
+            }
+            if ((int) ($signal['cents'] ?? -1) !== (int) $order['amount']) {
+                return ['status' => 'mismatch', 'order' => $order];
+            }
+            if (($signal['currency'] ?? '') !== '' && strtoupper((string) $signal['currency']) !== strtoupper((string) $order['currency'])) {
+                return ['status' => 'mismatch', 'order' => $order];
+            }
+            if ($order['state'] !== 'pending') {
+                return ['status' => 'ignored', 'order' => $order];
+            }
+
+            $now = time();
+            $updated = $this->query(
+                "UPDATE bot_crypto_orders SET state = 'paid', paid_at = ? WHERE {{store}} = store_id AND id = ? AND state = 'pending'",
+                [$now, (int) $order['id']],
+            );
+            if ($updated->rowCount() === 0) {
+                return ['status' => 'already_paid', 'order' => $order];
+            }
+            $order['state'] = 'paid';
+            $order['paid_at'] = $now;
+
+            if (! empty($order['promo_id'])) {
+                $this->query(
+                    'UPDATE bot_promo_codes SET uses = uses + 1 WHERE {{store}} = store_id AND id = ?',
+                    [(int) $order['promo_id']],
+                );
+            }
+            $product = $this->getProduct((int) $order['product_id']);
+            $tariff = $this->getTariff((int) $order['tariff_id']);
+            $orderId = (int) $order['id'];
+            if ($product !== null) {
+                $this->grantProductAccess(
+                    (int) $order['user_id'],
+                    $product,
+                    $tariff,
+                    "crypto_order:{$orderId}",
+                    $now,
+                    (int) $order['days'],
+                    'purchase',
+                    "crypto_purchase:{$orderId}",
+                );
+            }
+            $courseId = $product !== null
+                ? ($this->tariffEffectiveCourseIds((int) $product['id'], (int) $order['tariff_id'])[0] ?? 0)
+                : 0;
+            $buyerRow = $this->row('SELECT email FROM {{read:subscribers}} WHERE user_id = ?', [(int) $order['user_id']]);
+            ServiceNotifications::coursePaid(
+                $this->database->storeId ?? 0,
+                $orderId,
+                $courseId,
+                'crypto',
+                $buyerRow['email'] ?? null,
+                (int) $order['amount'],
+                (string) $order['currency'],
+                'crypto_bot',
+            );
+
+            return ['status' => 'paid', 'order' => $order];
+        });
+    }
+
+    private function notifyBuyerCryptoPaymentReceived(int $buyerId): void
+    {
+        if (! $this->hasBot()) {
+            return;
+        }
+        try {
+            $this->asBuyerBot(function () use ($buyerId): void {
+                $this->sendSlot($buyerId, 'payment_received', $this->ui($buyerId, 'payment_received'), $this->afterProductAccessButtons($buyerId));
+            });
+        } catch (TelegramError $exception) {
+            if (! in_array($exception->getCode(), [400, 403], true)) {
+                throw $exception;
+            }
+        }
     }
 
     private function formatCourseListSection(int $user, array $courseIds): string

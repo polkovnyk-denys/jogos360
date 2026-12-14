@@ -234,4 +234,10 @@ return [
     'manual_payment_rejected' => "⚠️ Płatność nie została potwierdzona\n\nPłatność za plan „:tariff” (:payment · :amount) została odrzucona przez administratora.\n\nJeśli to pomyłka, spróbuj ponownie lub napisz do wsparcia.",
     'manual_btn_cancel' => '🚫 Anuluj',
     'manual_btn_retry' => '🔄 Ponów płatność',
+    'crypto_buyer_invoice' => "💎 Płatność przez :payment\n\nProdukt: :product\nPlan: :tariff\nKwota: :amount\n\nKliknij przycisk poniżej, aby zapłacić, a następnie poczekaj na potwierdzenie lub kliknij „Sprawdź płatność”.",
+    'crypto_btn_pay' => '💎 Zapłać :amount',
+    'crypto_btn_check' => '🔄 Sprawdź płatność',
+    'crypto_payment_pending' => 'Płatność jeszcze nie dotarła. Dokończ płatność w CryptoBot i sprawdź ponownie za kilka sekund.',
+    'crypto_invoice_failed' => '⚠️ Nie udało się utworzyć faktury w CryptoBot. Spróbuj później lub napisz do wsparcia.',
+    'crypto_order_expired' => '⏳ Ta faktura wygasła. Rozpocznij nową płatność na stronie planu.',
 ];
