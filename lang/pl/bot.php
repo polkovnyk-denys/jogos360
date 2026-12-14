@@ -228,4 +228,10 @@ return [
     'account_notifications_on' => 'Włączone',
     'account_notifications_off' => 'Wyłączone',
     'tariff_plans' => "🗓️ Plany taryfowe\n\nTutaj możesz wybrać jeden z dostępnych planów taryfowych i uzyskać dostęp.",
+    'manual_buyer_instructions' => "💳 :payment\n\nProdukt: :product\nPlan: :tariff\nDo zapłaty: :amount\n\nDane do płatności:\n:details\n\nPo dokonaniu wpłaty wyślij w odpowiedzi potwierdzenie przelewu, zrzut ekranu lub numer transakcji — administrator zweryfikuje płatność i od razu otworzy dostęp.",
+    'manual_receipt_invalid' => "⚠️ Nie udało się rozpoznać potwierdzenia\n\nWyślij zdjęcie, dokument, wideo lub wiadomość tekstową z danymi płatności.",
+    'manual_receipt_sent' => "✅ Potwierdzenie wysłane do weryfikacji\n\nZgłoszenie #:id (:payment · :amount) zostało przekazane administratorowi.\n\nGdy płatność zostanie zatwierdzona, bot automatycznie odblokuje dostęp.",
+    'manual_payment_rejected' => "⚠️ Płatność nie została potwierdzona\n\nPłatność za plan „:tariff” (:payment · :amount) została odrzucona przez administratora.\n\nJeśli to pomyłka, spróbuj ponownie lub napisz do wsparcia.",
+    'manual_btn_cancel' => '🚫 Anuluj',
+    'manual_btn_retry' => '🔄 Ponów płatność',
 ];

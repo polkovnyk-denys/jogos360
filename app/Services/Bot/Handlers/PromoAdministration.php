@@ -25,6 +25,16 @@ trait PromoAdministration
         ) !== null;
     }
 
+    private function hasActiveProductPromos(int $productId): bool
+    {
+        return $this->row(
+            'SELECT 1 FROM {{read:promo_codes}}
+             WHERE enabled = 1 AND product_id IN (0, ?) AND course_id = 0
+               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
+            [$productId, time()],
+        ) !== null;
+    }
+
     private function findValidPromo(string $code, int $courseId): ?array
     {
         $normalized = mb_strtoupper(trim($code));
@@ -231,13 +241,23 @@ trait PromoAdministration
 
     private function findValidProductPromo(string $code, int $productId): ?array
     {
-        return $this->checkout?->findPromo($code, 0, $productId);
+        $normalized = mb_strtoupper(trim($code));
+        if ($normalized === '' || ! preg_match('/^[A-Z0-9_-]{2,32}$/D', $normalized)) {
+            return null;
+        }
+
+        return $this->row(
+            'SELECT * FROM {{read:promo_codes}}
+             WHERE code = ? AND enabled = 1 AND product_id IN (0, ?) AND course_id = 0
+               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
+            [$normalized, $productId, time()],
+        );
     }
 
     private function beginEnterProductPromo(int $user, int $productId): void
     {
         $product = $this->getProduct($productId);
-        if (! $product || ! $product['published'] || ! ($this->checkout?->hasActiveProductPromos($productId) ?? false)) {
+        if (! $product || ! $product['published'] || ! $this->hasActiveProductPromos($productId)) {
             $this->product($user, $productId);
 
             return;

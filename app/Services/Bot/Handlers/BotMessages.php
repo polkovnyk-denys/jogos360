@@ -152,7 +152,7 @@ trait BotMessages
         if (! $this->isSlotEnabled($slot)) {
             return;
         }
-        $locale = $this->control === null ? $this->language($user) : $this->sellingLocale();
+        $locale = ($this->control === null || $this->targetBuyerBot) ? $this->language($user) : $this->sellingLocale();
         $custom = $this->botMessageSlot($locale, $slot);
         $text = ($custom['body'] ?? '') !== '' ? $this->replacePlaceholders($custom['body'], $replace) : $defaultText;
         if (($custom['url'] ?? '') !== '') {
@@ -184,7 +184,7 @@ trait BotMessages
 
     private function legalDocumentButtons(int $user): array
     {
-        $locale = $this->control === null ? $this->language($user) : $this->sellingLocale();
+        $locale = ($this->control === null || $this->targetBuyerBot) ? $this->language($user) : $this->sellingLocale();
         $termsUrl = $this->setting('terms', $this->terms);
         $legal = $this->configuredLegalSlots($locale);
         $buttons = [];
@@ -208,7 +208,7 @@ trait BotMessages
         if (! in_array($slot, self::LEGAL_SLOTS, true) || ! $this->isSlotEnabled($slot)) {
             return;
         }
-        $locale = $this->control === null ? $this->language($user) : $this->sellingLocale();
+        $locale = ($this->control === null || $this->targetBuyerBot) ? $this->language($user) : $this->sellingLocale();
         $row = $this->botMessageSlot($locale, $slot) ?? $this->botMessageSlot($this->sellingLocale(), $slot);
         if (! $row) {
             $this->send($user, $this->ui($user, 'terms_unpublished'));

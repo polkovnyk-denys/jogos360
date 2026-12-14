@@ -83,6 +83,37 @@ trait ManagesProjects
             supportOwners: $owner === false ? $this->admins : [(int) $owner],
             checkoutConfig: BotConfig::checkout((string) $project['id'], (bool) $project['enabled'] && $hasBot),
             previewTransfer: $managed && $api !== null ? fn (int $user, string $kind, string $file, string $body, array $buttons) => $api->deliverCopy($this->controller, $user, $kind, $file, $body, $buttons) : null,
+            adminNotifier: $api !== null ? function (
+                int $recipient,
+                string $kind,
+                ?string $file,
+                string $body,
+                array $buttons,
+                ?array $entities = null,
+                ?string $fileName = null,
+            ) use ($api): void {
+                if ($kind !== 'text' && $file !== null && $file !== '') {
+                    try {
+                        if ($kind !== 'video_note' && mb_strlen($body) <= 1024) {
+                            $api->deliverCopy($this->controller, $recipient, $kind, $file, $body, $buttons, $fileName, $entities);
+
+                            return;
+                        }
+                        $api->deliverCopy($this->controller, $recipient, $kind, $file, '', [], $fileName);
+                    } catch (TelegramError $exception) {
+                        if ($exception->getCode() === 403 || str_contains($exception->getMessage(), 'chat not found') || str_contains($exception->getMessage(), 'blocked')) {
+                            throw $exception;
+                        }
+                    }
+                }
+                ($this->controller)('sendMessage', array_filter([
+                    'chat_id' => $recipient,
+                    'text' => $body,
+                    'entities' => $entities !== null && $entities !== [] ? $entities : null,
+                    'link_preview_options' => ['is_disabled' => true],
+                    'reply_markup' => $buttons !== [] ? ['inline_keyboard' => $buttons] : null,
+                ], static fn (mixed $value): bool => $value !== null));
+            } : null,
             projectMeta: [
                 'id' => (int) $project['id'],
                 'name' => $project['name'] ?? null,

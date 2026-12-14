@@ -39,7 +39,11 @@ final class CourseBot
 
     private ?string $callbackQueryId = null;
 
+    private ?array $callbackMessage = null;
+
     private bool $callbackAnswered = false;
+
+    private bool $targetBuyerBot = false;
 
     private ?int $vanishingUser = null;
 
@@ -69,6 +73,7 @@ final class CourseBot
         private readonly ?Closure $sellerOnboarding = null,
         private readonly ?array $projectMeta = null,
         private readonly ?Closure $previewTransfer = null,
+        private readonly ?Closure $adminNotifier = null,
     ) {
         $this->checkout = $checkoutConfig ? new CheckoutService($this->database, ...$checkoutConfig) : null;
     }
@@ -128,6 +133,61 @@ final class CourseBot
             }
         }
         $this->sendMaterial($user, $kind, $file, $body, $buttons, protected: false);
+    }
+
+    private function asBuyerBot(Closure $work): void
+    {
+        $previous = $this->targetBuyerBot;
+        $this->targetBuyerBot = true;
+        try {
+            $work();
+        } finally {
+            $this->targetBuyerBot = $previous;
+        }
+    }
+
+    private function manualPaymentRecipients(): array
+    {
+        return array_values(array_unique($this->supportOwners ?? $this->admins));
+    }
+
+    private function notifySellerChat(
+        int $recipient,
+        string $kind,
+        ?string $file,
+        string $body,
+        array $buttons,
+        ?array $entities = null,
+        ?string $fileName = null,
+    ): void {
+        if ($this->adminNotifier !== null) {
+            ($this->adminNotifier)($recipient, $kind, $file, $body, $buttons, $entities, $fileName);
+
+            return;
+        }
+        $target = $this->control ?? $this->api;
+        if ($kind !== 'text' && $file !== null && $file !== '' && $kind !== 'video_note' && mb_strlen($body) <= 1024) {
+            $params = ['chat_id' => $recipient, $kind => $file, 'caption' => $body];
+            if ($entities !== null && $entities !== []) {
+                $params['caption_entities'] = $entities;
+            }
+            if ($buttons !== []) {
+                $params['reply_markup'] = ['inline_keyboard' => $buttons];
+            }
+            $target('send'.str_replace('_', '', ucwords($kind, '_')), $params);
+
+            return;
+        }
+        if ($kind !== 'text' && $file !== null && $file !== '') {
+            $target('send'.str_replace('_', '', ucwords($kind, '_')), ['chat_id' => $recipient, $kind => $file]);
+        }
+        $target('sendMessage', array_filter([
+            'chat_id' => $recipient,
+            'text' => $body,
+            'entities' => $entities !== null && $entities !== [] ? $entities : null,
+            'link_preview_options' => ['is_disabled' => true],
+            'reply_markup' => $buttons !== [] ? ['inline_keyboard' => $buttons] : null,
+        ], static fn (mixed $value): bool => $value !== null));
     }
 
     private function query(string $sql, array $params = []): PDOStatement
@@ -232,8 +292,9 @@ final class CourseBot
                 'settings', 'welcome_setting', 'automation', 'new_rule', 'rule_info', 'rule_on', 'rule_off', 'rule_del', 'rule_del_yes', 'rule_event', 'rule_step',
                 'broadcast', 'broadcast_scope', 'broadcast_send', 'broadcast_info', 'broadcast_stop',
                 'support_team', 'support_add', 'support_remove',
-                'ext_cfg', 'ps_list', 'ps_add', 'ps_create', 'ps_view', 'ps_rename',
+                'ext_cfg', 'ps_list', 'ps_add', 'ps_create', 'ps_view', 'ps_rename', 'ps_details', 'ps_cur_new',
                 'ps_cur_del', 'ps_cur_del_pick', 'ps_cur_add', 'ps_cur_add_pick', 'ps_del', 'ps_del_yes',
+                'manual_order', 'manual_ok', 'manual_no',
                 'ext_orders', 'ext_order', 'ext_revoke', 'ext_confirm', 'ext_manual_ok', 'ext_manual_no', 'ext_manual_paid', 'ext_manual_reject',
                 'cb_menu', 'cb_bots', 'cb_lang', 'cb_lang_set', 'cb_lang_ask', 'cb_tz', 'cb_tz_set', 'cb_tz_input',
                 'cb_msgs', 'cb_msg_slot', 'cb_msg_edit', 'cb_msg_reset', 'cb_msg_del_media', 'cb_msg_preview', 'cb_msg_toggle',
@@ -296,7 +357,7 @@ final class CourseBot
 
     private function shouldVanishFor(int $user): bool
     {
-        return $this->control === null && $this->vanishingUser === $user && ! $this->vanishingAnchor;
+        return $this->control === null && ! $this->targetBuyerBot && $this->vanishingUser === $user && ! $this->vanishingAnchor;
     }
 
     private function withVanishingAnchor(Closure $work): void
@@ -312,8 +373,9 @@ final class CourseBot
 
     private function sendOrReplace(int $user, string $method, array $data, bool $isMedia): void
     {
+        $api = ($this->targetBuyerBot || $this->control === null) ? $this->api : $this->control;
         if (! $this->shouldVanishFor($user)) {
-            ($this->control ?? $this->api)($method, $data);
+            $api($method, $data);
 
             return;
         }
@@ -381,7 +443,7 @@ final class CourseBot
 
     private function button(string $text, string $action): array
     {
-        if ($this->project !== null) {
+        if ($this->project !== null && ! $this->targetBuyerBot) {
             $action = $action === 'menu' ? 'projects' : "p{$this->project}|{$action}";
         }
 
@@ -530,6 +592,9 @@ final class CourseBot
 
             return;
         }
+        if ($direct && $this->submitManualReceipt($user, $message, $updateId)) {
+            return;
+        }
         if ($direct && $this->submitStarsEmail($user, $text)) {
             return;
         }
@@ -548,6 +613,7 @@ final class CourseBot
     private function callback(array $callback): void
     {
         $this->callbackQueryId = $callback['id'] ?? null;
+        $this->callbackMessage = is_array($callback['message'] ?? null) ? $callback['message'] : null;
         $this->callbackAnswered = false;
         try {
             $chat = $callback['message']['chat'] ?? [];
@@ -579,6 +645,8 @@ final class CourseBot
                 'prod_folder' => $this->productFolder($user, $argument),
                 'tariff' => $this->customerTariff($user, $argument),
                 'buy_tariff' => $this->tariffPurchaseTerms($user, $argument),
+                'buy_manual' => $this->beginManualTariffCheckout($user, $argument),
+                'buy_manual_cancel' => $this->customerTariff($user, $argument),
                 'tariff_terms' => $this->tariffPurchaseTerms($user, $argument, accepted: true),
                 'tariff_skip_email' => $this->submitTariffStarsEmail($user, $id, ''),
                 'test_buy_tariff' => $this->testTariffPurchase($user, $id),
@@ -641,6 +709,7 @@ final class CourseBot
                 }
             }
             $this->callbackQueryId = null;
+            $this->callbackMessage = null;
             $this->callbackAnswered = false;
         }
     }

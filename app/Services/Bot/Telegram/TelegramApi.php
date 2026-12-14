@@ -112,12 +112,16 @@ final class TelegramApi
         string $body = '',
         array $buttons = [],
         ?string $fileName = null,
+        ?array $entities = null,
     ): void {
         [$bytes, $uploadName, $mime] = $this->downloadMedia($id, $fileName);
         $method = 'send'.str_replace('_', '', ucwords($kind, '_'));
         $params = ['chat_id' => $user];
         if ($body !== '' && $kind !== 'video_note') {
             $params['caption'] = $body;
+            if ($entities !== null && $entities !== []) {
+                $params['caption_entities'] = json_encode($entities, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            }
         }
         if ($buttons !== []) {
             $params['reply_markup'] = json_encode(['inline_keyboard' => $buttons], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);

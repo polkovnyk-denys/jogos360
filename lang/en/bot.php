@@ -228,4 +228,10 @@ return [
     'account_notifications_on' => 'Enabled',
     'account_notifications_off' => 'Disabled',
     'tariff_plans' => "🗓️ Tariff plans\n\nHere you can choose one of the available tariff plans and get access.",
+    'manual_buyer_instructions' => "💳 :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nPayment details:\n:details\n\nAfter paying, reply here with a receipt, screenshot, PDF, or transaction ID — the administrator will verify it and unlock your access.",
+    'manual_receipt_invalid' => "⚠️ Could not read payment proof\n\nPlease send a photo, document, video, or text message with payment confirmation.",
+    'manual_receipt_sent' => "✅ Receipt sent for review\n\nRequest #:id (:payment · :amount) has been forwarded to the administrator.\n\nOnce confirmed, your access will be unlocked automatically.",
+    'manual_payment_rejected' => "⚠️ Payment not confirmed\n\nYour payment for “:tariff” (:payment · :amount) was declined by the administrator.\n\nIf this was a mistake, you can try again or contact support.",
+    'manual_btn_cancel' => '🚫 Cancel',
+    'manual_btn_retry' => '🔄 Try paying again',
 ];

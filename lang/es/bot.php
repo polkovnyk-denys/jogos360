@@ -228,4 +228,10 @@ return [
     'account_notifications_on' => 'Activadas',
     'account_notifications_off' => 'Desactivadas',
     'tariff_plans' => "🗓️ Planes tarifarios\n\nAquí puedes elegir uno de los planes disponibles y obtener acceso.",
+    'manual_buyer_instructions' => "💳 :payment\n\nProducto: :product\nPlan: :tariff\nImporte: :amount\n\nDatos para el pago:\n:details\n\nDespués de pagar, envía aquí tu comprobante, captura o número de transacción — el administrador verificará el pago y activará tu acceso.",
+    'manual_receipt_invalid' => "⚠️ No se pudo procesar el comprobante\n\nPor favor, envía una foto, documento, video o mensaje de texto con los datos del pago.",
+    'manual_receipt_sent' => "✅ Comprobante enviado a revisión\n\nLa solicitud #:id (:payment · :amount) fue enviada al administrador.\n\nEn cuanto se confirme, se abrirá tu acceso automáticamente.",
+    'manual_payment_rejected' => "⚠️ Pago no confirmado\n\nEl pago del plan «:tariff» (:payment · :amount) fue rechazado por el administrador.\n\nSi fue un error, puedes reintentar el pago o escribir a soporte.",
+    'manual_btn_cancel' => '🚫 Cancelar',
+    'manual_btn_retry' => '🔄 Reintentar pago',
 ];

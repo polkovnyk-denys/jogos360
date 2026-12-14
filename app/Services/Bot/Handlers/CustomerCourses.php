@@ -25,8 +25,8 @@ trait CustomerCourses
 
     private function ui(int $user, string $key, array $replace = []): string
     {
-        $locale = $this->control === null ? $this->language($user) : $this->sellingLocale();
-        if ($this->control === null) {
+        $locale = ($this->control === null || $this->targetBuyerBot) ? $this->language($user) : $this->sellingLocale();
+        if ($this->control === null || $this->targetBuyerBot) {
             $custom = $this->botMessageSlot($locale, $key);
             if ($custom && ($custom['body'] ?? '') !== '') {
                 return $this->replacePlaceholders($custom['body'], $replace);

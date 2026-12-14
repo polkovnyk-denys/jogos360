@@ -228,4 +228,10 @@ return [
     'account_notifications_on' => 'Activées',
     'account_notifications_off' => 'Désactivées',
     'tariff_plans' => "🗓️ Offres tarifaires\n\nVous pouvez ici choisir l’une des formules disponibles et obtenir l’accès.",
+    'manual_buyer_instructions' => "💳 :payment\n\nProduit : :product\nOffre : :tariff\nMontant : :amount\n\nCoordonnées de paiement :\n:details\n\nAprès le paiement, envoyez ici votre justificatif, capture d’écran ou référence de transaction — l’administrateur vérifiera et activera votre accès.",
+    'manual_receipt_invalid' => "⚠️ Justificatif non reconnu\n\nVeuillez envoyer une photo, un document, une vidéo ou un message texte contenant les informations de paiement.",
+    'manual_receipt_sent' => "✅ Justificatif envoyé pour vérification\n\nLa demande #:id (:payment · :amount) a été transmise à l’administrateur.\n\nDès confirmation, votre accès sera ouvert automatiquement.",
+    'manual_payment_rejected' => "⚠️ Paiement refusé\n\nLe paiement pour « :tariff » (:payment · :amount) n’a pas été confirmé par l’administrateur.\n\nEn cas d’erreur, vous pouvez réessayer ou contacter le support.",
+    'manual_btn_cancel' => '🚫 Annuler',
+    'manual_btn_retry' => '🔄 Réessayer le paiement',
 ];

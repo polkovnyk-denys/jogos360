@@ -34,9 +34,10 @@ final class ServiceNotifications
         ?string $email,
         int $amount,
         string $currency,
+        ?string $channel = null,
     ): void {
         $project = $storeId === 0 ? 'основной бот' : (string) $storeId;
-        $channel = $method === 'stars' ? 'stars' : 'web';
+        $channel ??= $method === 'stars' ? 'stars' : 'web';
         $methodName = match ($method) {
             'stars' => 'Telegram Stars',
             'promo' => 'Промокод (100%)',

@@ -7,6 +7,7 @@ namespace App\Services\Bot\Handlers;
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Telegram\TelegramError;
 
 trait ProductStorefront
 {
@@ -127,7 +128,7 @@ trait ProductStorefront
         }
 
         if (! $preview) {
-            if ($this->checkout !== null && $this->checkout->hasActiveProductPromos($id)) {
+            if ($this->hasActiveProductPromos($id)) {
                 $buttons[] = [$this->button($this->ui($user, 'enter_promo'), "promo_prod:{$id}")];
             }
             if ($this->giftsEnabled()) {
@@ -242,15 +243,20 @@ trait ProductStorefront
             if ($this->paymentsEnabled()) {
                 $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $amount]), "buy_tariff:{$tariffId}{$suffix}")];
             }
-        } elseif ($this->checkout !== null) {
-            $available = $this->checkout->availableForTariff($tariffId, $tariff['currency'], (int) ($tariff['kind'] === 'trial' ? $tariff['trial_amount'] : $tariff['amount']));
-            unset($available['test']);
-            if ($available !== []) {
-                $urlParams = ['product' => $product['id'], 'tariff' => $tariffId, 'lang' => $locale];
-                if ($promo !== null) {
-                    $urlParams['promo'] = $promo['code'];
+        } else {
+            foreach ($this->manualPaymentSystemsForCurrency($tariff['currency']) as $manualPs) {
+                $buttons[] = [$this->button($manualPs['title'], "buy_manual:{$tariffId}.{$manualPs['id']}{$suffix}")];
+            }
+            if ($this->checkout !== null) {
+                $available = $this->checkout->availableForTariff($tariffId, $tariff['currency'], (int) ($tariff['kind'] === 'trial' ? $tariff['trial_amount'] : $tariff['amount']));
+                unset($available['test']);
+                if ($available !== []) {
+                    $urlParams = ['product' => $product['id'], 'tariff' => $tariffId, 'lang' => $locale];
+                    if ($promo !== null) {
+                        $urlParams['promo'] = $promo['code'];
+                    }
+                    $buttons[] = [['text' => $this->ui($user, 'go_to_payment'), 'url' => $this->checkout->link('product', $urlParams)]];
                 }
-                $buttons[] = [['text' => $this->ui($user, 'go_to_payment'), 'url' => $this->checkout->link('product', $urlParams)]];
             }
         }
         if ($this->isTestPaymentEnabled()) {
@@ -390,6 +396,226 @@ trait ProductStorefront
                 $this->enqueue($event, "{$eventKey}:c{$courseId}", $user, $courseId, $startTimestamp);
             }
         }
+    }
+
+    private function beginManualTariffCheckout(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})(?:\.([A-Z0-9_-]{1,32}))?$/iD', $argument, $match)) {
+            return;
+        }
+        $tariffId = (int) $match[1];
+        $psId = (int) $match[2];
+        $promoCode = $match[3] ?? '';
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
+        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
+                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
+            ]);
+
+            return;
+        }
+        $system = $this->paymentSystemById($psId);
+        $details = trim((string) ($system['details'] ?? ''));
+        if (! $system
+            || $system['provider'] !== 'manual'
+            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
+            || $details === '') {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
+            ]);
+
+            return;
+        }
+
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+        $amount = ($promo !== null && $baseAmount > 0 && $tariff['currency'] !== 'FREE')
+            ? CheckoutService::discountedProviderPrice($tariff['currency'], $baseAmount, (int) $promo['percent'])
+            : $baseAmount;
+        if ($amount <= 0 || $tariff['currency'] === 'FREE') {
+            $this->tariffPurchaseTerms($user, $tariffId.($promo !== null ? ".{$promo['code']}" : ''));
+
+            return;
+        }
+
+        $this->saveSubscriberState($user, [
+            'type' => 'manual_receipt',
+            'tariff_id' => $tariffId,
+            'ps_id' => $psId,
+            'promo_id' => $promo ? (int) $promo['id'] : null,
+            'promo_code' => $promo['code'] ?? null,
+        ]);
+
+        $cancelAction = "buy_manual_cancel:{$tariffId}".($promo !== null ? ".{$promo['code']}" : '');
+        $priceText = $this->formatMoneyAmount($tariff['currency'], $amount);
+        $this->send($user, $this->ui($user, 'manual_buyer_instructions', [
+            'payment' => $system['title'],
+            'product' => $product['title'],
+            'tariff' => $tariff['title'],
+            'amount' => $priceText,
+            'details' => $details,
+        ]), [
+            [$this->button($this->ui($user, 'manual_btn_cancel'), $cancelAction)],
+        ]);
+    }
+
+    private function submitManualReceipt(int $user, array $message, int $updateId): bool
+    {
+        $state = $this->subscriberState($user);
+        if (! is_array($state) || ($state['type'] ?? '') !== 'manual_receipt') {
+            return false;
+        }
+
+        $tariffId = (int) ($state['tariff_id'] ?? 0);
+        $psId = (int) ($state['ps_id'] ?? 0);
+        $promoCode = (string) ($state['promo_code'] ?? '');
+        $content = $this->lessonContent($message);
+        if ($content === null) {
+            $cancelAction = "buy_manual_cancel:{$tariffId}".($promoCode !== '' ? ".{$promoCode}" : '');
+            $this->send($user, $this->ui($user, 'manual_receipt_invalid'), [
+                [$this->button($this->ui($user, 'manual_btn_cancel'), $cancelAction)],
+            ]);
+
+            return true;
+        }
+
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
+        $system = $this->paymentSystemById($psId);
+        if (! $product
+            || (! $allowUnpublished && ! $product['published'])
+            || ! $tariff['enabled']
+            || ! $system
+            || $system['provider'] !== 'manual'
+            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)) {
+            $this->clearSubscriberState($user);
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
+                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
+            ]);
+
+            return true;
+        }
+
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+        $amount = ($promo !== null && $baseAmount > 0 && $tariff['currency'] !== 'FREE')
+            ? CheckoutService::discountedProviderPrice($tariff['currency'], $baseAmount, (int) $promo['percent'])
+            : $baseAmount;
+        $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
+
+        if ($amount <= 0 || $tariff['currency'] === 'FREE') {
+            $this->clearSubscriberState($user);
+            $this->tariffPurchaseTerms($user, $tariffId.($promo !== null ? ".{$promo['code']}" : ''));
+
+            return true;
+        }
+
+        [$kind, $fileId, $body] = $content;
+        $fileName = ($kind !== 'text' && is_string($message[$kind]['file_name'] ?? null))
+            ? basename($message[$kind]['file_name'])
+            : null;
+        $receiptText = trim((string) $body);
+
+        $subscriber = $this->row('SELECT username, first_name FROM {{read:subscribers}} WHERE user_id = ?', [$user]);
+        $username = $this->actorProfile['username'] ?? ($subscriber['username'] ?? null);
+        $firstName = $this->actorProfile['first_name'] ?? ($subscriber['first_name'] ?? null);
+
+        $orderId = $this->transaction(function () use (
+            $user, $username, $firstName, $product, $tariff, $system, $amount, $days,
+            $promo, $kind, $fileId, $receiptText, $updateId,
+        ): int {
+            $now = time();
+            $this->query(
+                'INSERT INTO bot_subscribers (store_id, user_id, username, first_name) VALUES ({{store}}, ?, ?, ?)
+                 ON CONFLICT(store_id, user_id) DO UPDATE SET username = COALESCE(excluded.username, username), first_name = COALESCE(excluded.first_name, first_name)',
+                [$user, $username, $firstName],
+            );
+            $this->query(
+                "INSERT INTO bot_manual_orders (
+                    store_id, id, user_id, username, first_name, product_id, tariff_id,
+                    payment_system_id, payment_title, currency, amount, days, promo_id, promo_code,
+                    receipt_kind, receipt_file_id, receipt_text, state, created_at
+                ) VALUES ({{store}}, {{next:manual_orders}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+                [
+                    $user,
+                    $username,
+                    $firstName,
+                    (int) $product['id'],
+                    (int) $tariff['id'],
+                    (int) $system['id'],
+                    (string) $system['title'],
+                    (string) $tariff['currency'],
+                    $amount,
+                    $days,
+                    $promo ? (int) $promo['id'] : null,
+                    $promo['code'] ?? null,
+                    $kind,
+                    $fileId,
+                    $receiptText !== '' ? $receiptText : null,
+                    $now,
+                ],
+            );
+            $id = (int) $this->database->lastInsertId();
+            $this->clearSubscriberState($user);
+            $this->query('INSERT OR IGNORE INTO bot_processed_updates (store_id, id, received_at) VALUES ({{store}}, ?, ?)', [$updateId, $now]);
+
+            return $id;
+        });
+
+        $priceText = $this->formatMoneyAmount((string) $tariff['currency'], $amount);
+        $this->send($user, $this->ui($user, 'manual_receipt_sent', [
+            'id' => $orderId,
+            'payment' => $system['title'],
+            'amount' => $priceText,
+        ]), [
+            [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
+        ]);
+
+        $customerLabel = trim((string) $username, '@ ') !== ''
+            ? '@'.ltrim((string) $username, '@')
+            : (trim((string) $firstName) !== '' ? trim((string) $firstName) : (string) $user);
+        $prefix = $this->projectMeta !== null ? 'p'.$this->projectMeta['id'].'|' : '';
+        $projectName = $this->projectMeta !== null ? $this->projectTitle() : ('@'.($this->botUsername() ?: 'Bot'));
+
+        foreach ($this->manualPaymentRecipients() as $recipient) {
+            $commentLine = $receiptText !== ''
+                ? "\n".$this->adminUi($recipient, 'manual_admin_receipt_note', ['note' => mb_substr($receiptText, 0, 250)])
+                : '';
+            $cardText = $this->adminUi($recipient, 'manual_admin_confirm_card', [
+                'user_id' => $user,
+                'customer' => $customerLabel,
+                'project' => $projectName,
+                'product' => $product['title'],
+                'tariff' => $tariff['title'],
+                'payment' => $system['title'],
+                'amount' => $priceText,
+                'comment_line' => $commentLine,
+            ]);
+            $entities = $this->boldEntitiesForLines($cardText, [
+                $this->adminUi($recipient, 'manual_admin_card_hdr'),
+                $this->adminUi($recipient, 'manual_admin_client_hdr'),
+                $this->adminUi($recipient, 'manual_admin_project_hdr'),
+            ]);
+            $buttons = [
+                [$this->manualOpenChatButton($recipient, $user, $username)],
+                [
+                    ['text' => $this->adminUi($recipient, 'btn_manual_confirm_pay'), 'callback_data' => "{$prefix}manual_ok:{$orderId}"],
+                    ['text' => $this->adminUi($recipient, 'btn_manual_decline_pay'), 'callback_data' => "{$prefix}manual_no:{$orderId}"],
+                ],
+            ];
+            try {
+                $this->notifySellerChat($recipient, $kind, $fileId, $cardText, $buttons, $entities ?: null, $fileName);
+            } catch (TelegramError $exception) {
+                if (! in_array($exception->getCode(), [400, 403], true)) {
+                    throw $exception;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function formatCourseListSection(int $user, array $courseIds): string

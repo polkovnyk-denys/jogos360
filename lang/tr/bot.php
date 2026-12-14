@@ -228,4 +228,10 @@ return [
     'account_notifications_on' => 'Açık',
     'account_notifications_off' => 'Kapalı',
     'tariff_plans' => "🗓️ Tarife planları\n\nBuradan mevcut tarife planlarından birini seçip erişim sağlayabilirsiniz.",
+    'manual_buyer_instructions' => "💳 :payment\n\nÜrün: :product\nPlan: :tariff\nÖdenecek tutar: :amount\n\nÖdeme bilgileri:\n:details\n\nÖdemeden sonra dekontu, ekran görüntüsünü veya işlem numarasını yanıt olarak gönderin — yönetici ödemeyi onaylayıp erişiminizi hemen açacaktır.",
+    'manual_receipt_invalid' => "⚠️ Ödeme kanıtı algılanamadı\n\nLütfen ödeme bilgilerini içeren bir fotoğraf, belge, video veya metin mesajı gönderin.",
+    'manual_receipt_sent' => "✅ Dekont incelemeye gönderildi\n\n#:id numaralı talep (:payment · :amount) yöneticiye iletildi.\n\nÖdeme onaylanır onaylanmaz erişiminiz otomatik olarak açılacaktır.",
+    'manual_payment_rejected' => "⚠️ Ödeme onaylanmadı\n\n“:tariff” planı için ödemeniz (:payment · :amount) yönetici tarafından onaylanmadı.\n\nBir hata olduğunu düşünüyorsanız tekrar deneyebilir veya destekle iletişime geçebilirsiniz.",
+    'manual_btn_cancel' => '🚫 İptal',
+    'manual_btn_retry' => '🔄 Ödemeyi tekrarla',
 ];

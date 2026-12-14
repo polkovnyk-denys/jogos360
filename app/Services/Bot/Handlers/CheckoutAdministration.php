@@ -5,17 +5,27 @@ declare(strict_types=1);
 namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
+use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Telegram\TelegramError;
 use PDO;
 
 trait CheckoutAdministration
 {
+    private const MANUAL_CURRENCIES = ['UAH', 'USD', 'RUB', 'EUR', 'PLN', 'KZT', 'TRY', 'BYN', 'UZS', 'KGS'];
+
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
             'name' => 'Telegram Stars',
             'default_title' => 'Telegram Stars ⭐',
             'default_currency' => 'XTR',
             'currencies' => ['XTR'],
+        ],
+        'manual' => [
+            'name' => 'Manual Pay',
+            'default_title' => 'Manual Pay',
+            'default_currency' => 'UAH',
+            'currencies' => self::MANUAL_CURRENCIES,
         ],
     ];
 
@@ -148,11 +158,11 @@ trait CheckoutAdministration
     private function addPaymentSystemMenu(int $user): void
     {
         $this->saveSession($user, null);
-        $buttons = [];
-        foreach (self::PAYMENT_SYSTEM_TYPES as $provider => $meta) {
-            $buttons[] = [$this->button($meta['default_title'], "ps_create:{$provider}")];
-        }
-        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
+        $buttons = [
+            [$this->button(self::PAYMENT_SYSTEM_TYPES['stars']['default_title'], 'ps_create:stars')],
+            [$this->button($this->adminUi($user, 'btn_ps_manual'), 'ps_create:manual')],
+            [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')],
+        ];
 
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
@@ -163,6 +173,11 @@ trait CheckoutAdministration
 
     private function createPaymentSystem(int $user, string $provider): void
     {
+        if ($provider === 'manual') {
+            $this->beginManualPaymentCreate($user);
+
+            return;
+        }
         $meta = self::PAYMENT_SYSTEM_TYPES[$provider] ?? null;
         if ($meta === null) {
             return;
@@ -212,6 +227,45 @@ trait CheckoutAdministration
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
             : '';
+        if ($system['provider'] === 'manual') {
+            $details = trim((string) ($system['details'] ?? ''));
+            $text = $header.$this->adminUi($user, 'pay_ps_manual_card', [
+                'type' => $typeName,
+                'public_id' => $system['public_id'],
+                'title' => $system['title'],
+                'default_currency' => $defaultLabel,
+                'details' => $details !== '' ? $details : $this->adminUi($user, 'pay_ps_none'),
+                'currencies' => $currenciesBlock,
+            ]);
+            $entities = $this->boldEntitiesForLines($text, [
+                '🗂',
+                '📁',
+                '💳',
+                $this->adminUi($user, 'product_info_heading'),
+                $this->adminUi($user, 'pay_ps_details_hdr'),
+                $this->adminUi($user, 'pay_ps_currencies_hdr'),
+            ]);
+            $row1 = [
+                $this->button($this->adminUi($user, 'btn_prod_rename'), "ps_rename:{$id}"),
+                $this->button($this->adminUi($user, 'btn_ps_details'), "ps_details:{$id}"),
+            ];
+            $buttons = [$row1];
+            $currencyRow = [];
+            if ($missing !== []) {
+                $currencyRow[] = $this->button($this->adminUi($user, 'btn_ps_add_currency'), "ps_cur_add:{$id}");
+            }
+            if ($active !== []) {
+                $currencyRow[] = $this->button($this->adminUi($user, 'btn_ps_del_currency'), "ps_cur_del:{$id}");
+            }
+            if ($currencyRow !== []) {
+                $buttons[] = $currencyRow;
+            }
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
+            $this->send($user, $text, $buttons, entities: $entities ?: null);
+
+            return;
+        }
         $text = $header.$this->adminUi($user, 'pay_ps_card', [
             'type' => $typeName,
             'public_id' => $system['public_id'],
@@ -277,6 +331,143 @@ trait CheckoutAdministration
         $this->paymentSystemCard($user, $id);
     }
 
+    private function beginManualPaymentCreate(int $user): void
+    {
+        $this->saveSession($user, ['type' => 'ps_manual_create', 'step' => 'details']);
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'pay_manual_step_details');
+        $entities = $this->boldEntitiesForLines($text, [
+            '🗂',
+            '🆕',
+            $this->adminUi($user, 'pay_manual_ex_card_hdr'),
+            $this->adminUi($user, 'pay_manual_ex_crypto_hdr'),
+        ]);
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')],
+        ], entities: $entities ?: null);
+    }
+
+    private function manualPaymentCreateInput(int $user, array $session, string $text): void
+    {
+        $step = (string) ($session['step'] ?? 'details');
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        if ($step === 'details') {
+            if ($text === '' || mb_strlen($text) > 3500) {
+                $this->send($user, $this->adminUi($user, 'pay_manual_details_invalid'));
+
+                return;
+            }
+            $this->saveSession($user, ['type' => 'ps_manual_create', 'step' => 'title', 'details' => $text]);
+            $body = $header.$this->adminUi($user, 'pay_manual_step_title');
+            $entities = $this->boldEntitiesForLines($body, ['🗂', '🆕']);
+            $this->send($user, $body, [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')],
+            ], entities: $entities ?: null);
+
+            return;
+        }
+        if ($step === 'title') {
+            if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
+                $this->send($user, $this->adminUi($user, 'pay_ps_rename_invalid'));
+
+                return;
+            }
+            $this->saveSession($user, [
+                'type' => 'ps_manual_create',
+                'step' => 'currency',
+                'details' => (string) ($session['details'] ?? ''),
+                'title' => $text,
+            ]);
+            $buttons = array_chunk(array_map(
+                fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_new:{$code}"),
+                self::MANUAL_CURRENCIES,
+            ), 2);
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')];
+            $body = $header.$this->adminUi($user, 'pay_manual_step_currency');
+            $entities = $this->boldEntitiesForLines($body, ['🗂', '🆕']);
+            $this->send($user, $body, $buttons, entities: $entities ?: null);
+        }
+    }
+
+    private function pickManualPaymentCurrency(int $user, string $currency): void
+    {
+        if (! in_array($currency, self::MANUAL_CURRENCIES, true)) {
+            return;
+        }
+        $row = $this->row('SELECT data FROM {{read:admin_sessions}} WHERE user_id = ?', [$user]);
+        if (! $row) {
+            return;
+        }
+        $session = json_decode($row['data'], true);
+        if (! is_array($session) || ($session['type'] ?? '') !== 'ps_manual_create' || ($session['step'] ?? '') !== 'currency') {
+            return;
+        }
+        $title = trim((string) ($session['title'] ?? ''));
+        $details = trim((string) ($session['details'] ?? ''));
+        if ($title === '' || $details === '') {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        $id = $this->transaction(function () use ($title, $details, $currency): int {
+            $publicId = $this->generatePublicId('ps_', 'payment_systems');
+            $this->query(
+                'INSERT INTO bot_payment_systems (store_id, id, public_id, provider, title, default_currency, currencies, details, created_at)
+                 VALUES ({{store}}, {{next:payment_systems}}, ?, ?, ?, ?, ?, ?, ?)',
+                [
+                    $publicId,
+                    'manual',
+                    $title,
+                    $currency,
+                    json_encode([$currency], JSON_THROW_ON_ERROR),
+                    $details,
+                    time(),
+                ],
+            );
+
+            return (int) $this->database->lastInsertId();
+        });
+
+        $this->paymentSystemCard($user, $id);
+    }
+
+    private function beginPaymentSystemDetails(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'manual') {
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_details', 'id' => $id]);
+        $this->send($user, $this->adminUi($user, 'pay_manual_details_prompt'), [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "ps_view:{$id}")],
+        ]);
+    }
+
+    private function savePaymentSystemDetails(int $user, array $session, string $text): void
+    {
+        $id = (int) ($session['id'] ?? 0);
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'manual') {
+            $this->saveSession($user, null);
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        if ($text === '' || mb_strlen($text) > 3500) {
+            $this->send($user, $this->adminUi($user, 'pay_manual_details_invalid'));
+
+            return;
+        }
+        $this->query('UPDATE bot_payment_systems SET details = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
+        $this->paymentSystemCard($user, $id);
+    }
+
     private function deletePaymentSystemCurrency(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
@@ -284,7 +475,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1) {
+        if (count($active) <= 1 && $system['provider'] !== 'manual') {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -292,10 +483,15 @@ trait CheckoutAdministration
 
             return;
         }
-        $buttons = array_map(
-            fn (string $code): array => [$this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_del_pick:{$id}.{$code}")],
+        if ($active === []) {
+            $this->paymentSystemCard($user, $id);
+
+            return;
+        }
+        $buttons = array_chunk(array_map(
+            fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_del_pick:{$id}.{$code}"),
             $active,
-        );
+        ), 2);
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")];
         $this->send($user, $this->adminUi($user, 'pay_ps_cur_del_title'), $buttons);
     }
@@ -322,7 +518,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1) {
+        if (count($missing) <= 1 && $system['provider'] !== 'manual') {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -330,10 +526,15 @@ trait CheckoutAdministration
 
             return;
         }
-        $buttons = array_map(
-            fn (string $code): array => [$this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_add_pick:{$id}.{$code}")],
+        if ($missing === []) {
+            $this->paymentSystemCard($user, $id);
+
+            return;
+        }
+        $buttons = array_chunk(array_map(
+            fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_add_pick:{$id}.{$code}"),
             $missing,
-        );
+        ), 2);
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")];
         $this->send($user, $this->adminUi($user, 'pay_ps_cur_add_title'), $buttons);
     }
@@ -373,6 +574,227 @@ trait CheckoutAdministration
         }
         $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
         $this->checkoutSettings($user);
+    }
+
+    private function manualPaymentSystemsForCurrency(string $currency): array
+    {
+        $matched = [];
+        foreach ($this->paymentSystems() as $system) {
+            if ($system['provider'] !== 'manual') {
+                continue;
+            }
+            if (in_array($currency, $this->paymentSystemCurrencies($system), true)) {
+                $matched[] = $system;
+            }
+        }
+
+        return $matched;
+    }
+
+    private function manualOpenChatButton(int $adminUser, int $buyerId, ?string $username): array
+    {
+        $clean = trim((string) $username, "@ \t\n\r");
+        $url = $clean !== '' ? "https://t.me/{$clean}" : "tg://user?id={$buyerId}";
+
+        return ['text' => $this->adminUi($adminUser, 'btn_manual_open_chat'), 'url' => $url];
+    }
+
+    private function updateManualReviewMessage(int $user, string $statusLine, array $openChatRow): void
+    {
+        $msg = $this->callbackMessage;
+        $msgId = is_array($msg) && is_int($msg['message_id'] ?? null) ? $msg['message_id'] : null;
+        if ($msgId === null) {
+            $this->send($user, $statusLine, $openChatRow);
+
+            return;
+        }
+        $isCaption = array_key_exists('caption', $msg)
+            || isset($msg['photo'])
+            || isset($msg['document'])
+            || isset($msg['video'])
+            || isset($msg['animation'])
+            || isset($msg['audio'])
+            || isset($msg['voice']);
+        $baseText = (string) ($isCaption ? ($msg['caption'] ?? '') : ($msg['text'] ?? ''));
+        $updatedText = $baseText !== '' ? "{$baseText}\n\n{$statusLine}" : $statusLine;
+        $limit = $isCaption ? 1024 : 4096;
+        if (mb_strlen($updatedText) > $limit) {
+            $updatedText = mb_substr($updatedText, 0, $limit);
+        }
+        $params = [
+            'chat_id' => $user,
+            'message_id' => $msgId,
+            ($isCaption ? 'caption' : 'text') => $updatedText,
+            'reply_markup' => ['inline_keyboard' => $openChatRow],
+        ];
+        $entitiesKey = $isCaption ? 'caption_entities' : 'entities';
+        if (is_array($msg[$entitiesKey] ?? null) && $msg[$entitiesKey] !== []) {
+            $params[$entitiesKey] = $msg[$entitiesKey];
+        }
+        try {
+            ($this->control ?? $this->api)($isCaption ? 'editMessageCaption' : 'editMessageText', $params);
+        } catch (TelegramError $exception) {
+            if (! in_array($exception->getCode(), [400, 403], true)) {
+                throw $exception;
+            }
+        }
+    }
+
+    private function reviewManualOrder(int $user, int $orderId, bool $approve): void
+    {
+        $result = $this->transaction(function () use ($user, $orderId, $approve): array {
+            $order = $this->row('SELECT * FROM {{read:manual_orders}} WHERE id = ?', [$orderId]);
+            if (! $order) {
+                return ['status' => 'missing'];
+            }
+            if ($order['state'] !== 'pending') {
+                return ['status' => 'already', 'order' => $order];
+            }
+            $now = time();
+            $newState = $approve ? 'paid' : 'rejected';
+            $this->query(
+                "UPDATE bot_manual_orders SET state = ?, reviewed_at = ?, reviewed_by = ?
+                 WHERE {{store}} = store_id AND id = ? AND state = 'pending'",
+                [$newState, $now, $user, $orderId],
+            );
+            $order['state'] = $newState;
+            if ($approve) {
+                if (! empty($order['promo_id'])) {
+                    $this->query(
+                        'UPDATE bot_promo_codes SET uses = uses + 1 WHERE {{store}} = store_id AND id = ?',
+                        [(int) $order['promo_id']],
+                    );
+                }
+                $product = $this->getProduct((int) $order['product_id']);
+                $tariff = $this->getTariff((int) $order['tariff_id']);
+                if ($product !== null) {
+                    $this->grantProductAccess(
+                        (int) $order['user_id'],
+                        $product,
+                        $tariff,
+                        "manual_order:{$orderId}",
+                        $now,
+                        (int) $order['days'],
+                        'purchase',
+                        "manual_purchase:{$orderId}",
+                    );
+                }
+                $courseId = $product !== null
+                    ? ($this->tariffEffectiveCourseIds((int) $product['id'], (int) $order['tariff_id'])[0] ?? 0)
+                    : 0;
+                $buyerRow = $this->row('SELECT email FROM {{read:subscribers}} WHERE user_id = ?', [(int) $order['user_id']]);
+                ServiceNotifications::coursePaid(
+                    $this->database->storeId ?? 0,
+                    $orderId,
+                    $courseId,
+                    'manual',
+                    $buyerRow['email'] ?? null,
+                    (int) $order['amount'],
+                    (string) $order['currency'],
+                    'manual_bot',
+                );
+            }
+
+            return ['status' => $newState, 'order' => $order];
+        });
+
+        if ($result['status'] === 'missing') {
+            $this->answerCallbackAlert($this->adminUi($user, 'manual_order_not_found'), true);
+
+            return;
+        }
+        $order = $result['order'];
+        $buyerId = (int) $order['user_id'];
+        $openChatRow = [[$this->manualOpenChatButton($user, $buyerId, $order['username'] ?? null)]];
+
+        if ($result['status'] === 'already') {
+            $statusKey = $order['state'] === 'paid' ? 'manual_order_already_paid' : 'manual_order_already_rejected';
+            $statusLine = $this->adminUi($user, $statusKey, ['id' => $orderId]);
+            $this->answerCallbackAlert($statusLine, true);
+            $this->updateManualReviewMessage($user, $statusLine, $openChatRow);
+
+            return;
+        }
+
+        if ($result['status'] === 'paid') {
+            $statusLine = $this->adminUi($user, 'manual_order_approved_alert', ['id' => $orderId]);
+            $this->answerCallbackAlert($statusLine);
+            $this->updateManualReviewMessage($user, $statusLine, $openChatRow);
+            if ($this->hasBot()) {
+                try {
+                    $this->asBuyerBot(function () use ($buyerId): void {
+                        $this->sendSlot($buyerId, 'payment_received', $this->ui($buyerId, 'payment_received'), $this->afterProductAccessButtons($buyerId));
+                    });
+                } catch (TelegramError $exception) {
+                    if (! in_array($exception->getCode(), [400, 403], true)) {
+                        throw $exception;
+                    }
+                }
+            }
+
+            return;
+        }
+
+        $statusLine = $this->adminUi($user, 'manual_order_rejected_alert', ['id' => $orderId]);
+        $this->answerCallbackAlert($statusLine);
+        $this->updateManualReviewMessage($user, $statusLine, $openChatRow);
+        if ($this->hasBot()) {
+            $product = $this->getProduct((int) $order['product_id']);
+            $tariff = $this->getTariff((int) $order['tariff_id']);
+            $amountText = $this->formatMoneyAmount((string) $order['currency'], (int) $order['amount']);
+            try {
+                $this->asBuyerBot(function () use ($buyerId, $order, $product, $tariff, $amountText): void {
+                    $buttons = [];
+                    if ($tariff && $product && $product['published'] && $tariff['enabled']) {
+                        $buttons[] = [$this->button($this->ui($buyerId, 'manual_btn_retry'), "tariff:{$order['tariff_id']}")];
+                    }
+                    $buttons[] = [$this->button($this->ui($buyerId, 'support'), 'support')];
+                    $this->send($buyerId, $this->ui($buyerId, 'manual_payment_rejected', [
+                        'product' => $product['title'] ?? ('#'.$order['product_id']),
+                        'tariff' => $tariff['title'] ?? ('#'.$order['tariff_id']),
+                        'payment' => (string) $order['payment_title'],
+                        'amount' => $amountText,
+                    ]), $buttons);
+                });
+            } catch (TelegramError $exception) {
+                if (! in_array($exception->getCode(), [400, 403], true)) {
+                    throw $exception;
+                }
+            }
+        }
+    }
+
+    private function manualOrderCard(int $user, int $orderId): void
+    {
+        $order = $this->row('SELECT * FROM {{read:manual_orders}} WHERE id = ?', [$orderId]);
+        if (! $order) {
+            return;
+        }
+        $product = $this->getProduct((int) $order['product_id']);
+        $tariff = $this->getTariff((int) $order['tariff_id']);
+        $stateLabel = $order['state'] === 'pending'
+            ? $this->adminUi($user, 'order_manual_review')
+            : $this->externalState($user, $order['state']);
+        $paymentText = $order['payment_title'].' · '.$this->formatMoneyAmount((string) $order['currency'], (int) $order['amount']);
+        $title = trim(($product['title'] ?? ('#'.$order['product_id'])).' — '.($tariff['title'] ?? ('#'.$order['tariff_id'])));
+        $text = $this->adminUi($user, 'ext_order_card', [
+            'id' => $orderId,
+            'title' => $title,
+            'payment' => $paymentText,
+            'state' => $stateLabel,
+        ]).$this->adminUi($user, 'ext_claimed_by', ['user' => $order['user_id']]);
+        if (($order['receipt_text'] ?? '') !== '') {
+            $text .= "\n".$this->adminUi($user, 'manual_admin_receipt_note', ['note' => $order['receipt_text']]);
+        }
+        $buttons = [[$this->manualOpenChatButton($user, (int) $order['user_id'], $order['username'] ?? null)]];
+        if ($order['state'] === 'pending') {
+            $buttons[] = [
+                $this->button($this->adminUi($user, 'btn_manual_confirm_pay'), "manual_ok:{$orderId}"),
+                $this->button($this->adminUi($user, 'btn_manual_decline_pay'), "manual_no:{$orderId}"),
+            ];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_to_orders'), "tariff_orders:{$order['tariff_id']}.0")];
+        $this->send($user, $text, $buttons);
     }
 
     private function externalState(int $user, string $state): string

@@ -520,7 +520,7 @@ final class BotTest extends TestCase
 
         // Add Telegram Stars -> creates ps_... record and opens card matching reference layout
         $push($this->telegramCallback(17, 'ps_add', 11));
-        $this->assertSame(['ps_create:stars', 'ext_cfg'], $lastKeyboard());
+        $this->assertSame(['ps_create:stars', 'ps_create:manual', 'ext_cfg'], $lastKeyboard());
         $push($this->telegramCallback(17, 'ps_create:stars', 12));
         $ps = DB::table('bot_payment_systems')->where('store_id', 0)->first();
         $this->assertNotNull($ps);
@@ -3126,6 +3126,312 @@ final class BotTest extends TestCase
             && ($r->data()['chat_id'] ?? null) === 903);
         $this->assertNull(DB::table('bot_subscribers')->where('store_id', $projectId)->where('user_id', 903)->value('tariff_plans_due_at'));
         $this->assertDatabaseHas('bot_queue_logs', ['store_id' => $projectId, 'queue' => 'tariff_plans', 'status' => 'skipped', 'user_id' => 903]);
+    }
+
+    public function test_payment_systems_constructor_manages_manual_pay_and_multiple_currencies(): void
+    {
+        config(['app.url' => 'http://localhost', 'bot.webhook_url' => 'https://bot.test/api/bot/telegram', 'bot.checkout_url' => '']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot996:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 996, 'username' => 'manual_wizard_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+        $callbacks = fn ($msg): array => array_values(array_filter(
+            array_column(array_merge(...($msg['reply_markup']['inline_keyboard'] ?? [[]])), 'callback_data'),
+        ));
+
+        $push($this->message(17, '/add_author 540', 1));
+        $push($this->message(540, '/start', 2));
+        $push($this->telegramCallback(540, 'set_language:ru', 3));
+        $push($this->telegramCallback(540, 'connect_project', 4));
+        $push($this->message(540, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(540, "p{$projectId}|connect_bot", 6));
+        $push($this->message(540, '996:manual_wizard_token', 7));
+
+        // Open Add Payment System menu -> shows Полуавтоматический платёж button
+        $push($this->telegramCallback(540, "p{$projectId}|ps_add", 8));
+        $addMenu = $lastFor(540);
+        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
+        $this->assertSame('Полуавтоматический платёж', $addMenu['reply_markup']['inline_keyboard'][1][0]['text']);
+
+        // Step 1: Enter payment details (validates non-empty text, shows card & crypto examples)
+        $push($this->telegramCallback(540, "p{$projectId}|ps_create:manual", 9));
+        $step1 = $lastFor(540);
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: Manual Pay', $step1['text']);
+        $this->assertStringContainsString('Пример (карта):', $step1['text']);
+        $this->assertStringContainsString('Сеть: TRC20', $step1['text']);
+        $this->assertStringContainsString('Введите данные для совершения платежа:', $step1['text']);
+        $this->assertSame(["p{$projectId}|ps_add"], $callbacks($step1));
+
+        $push($this->message(540, "Банк: ПриватБанк\nКарта: 4149 0000 1111 2222", 10));
+
+        // Step 2: Enter display title shown to buyers
+        $step2 = $lastFor(540);
+        $this->assertStringContainsString('Введите название способа оплаты, которое будет отображаться для клиентов:', $step2['text']);
+        $this->assertSame(["p{$projectId}|ps_add"], $callbacks($step2));
+        $push($this->message(540, "Первая\nВторая строка", 11));
+        $this->assertStringContainsString('от 1 до 60 символов', $lastFor(540)['text']);
+        $push($this->message(540, 'Оплатить Укр. картой', 12));
+
+        // Step 3: Select primary currency -> creates bot_payment_systems row and opens card
+        $step3 = $lastFor(540);
+        $this->assertContains("p{$projectId}|ps_cur_new:UAH", $callbacks($step3));
+        $this->assertContains("p{$projectId}|ps_cur_new:USD", $callbacks($step3));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_new:UAH", 13));
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->first();
+        $this->assertNotNull($ps);
+        $this->assertSame('manual', $ps->provider);
+        $this->assertSame('Оплатить Укр. картой', $ps->title);
+        $this->assertSame('UAH', $ps->default_currency);
+        $this->assertSame(['UAH'], json_decode($ps->currencies, true));
+        $this->assertStringContainsString('4149 0000 1111 2222', (string) $ps->details);
+
+        $card = $lastFor(540);
+        $this->assertStringContainsString('💳 Платёжная система: Manual Pay', $card['text']);
+        $this->assertStringContainsString('— Название: Оплатить Укр. картой', $card['text']);
+        $this->assertStringContainsString("Реквизиты:\nБанк: ПриватБанк\nКарта: 4149 0000 1111 2222", $card['text']);
+        $this->assertSame([
+            "p{$projectId}|ps_rename:{$ps->id}",
+            "p{$projectId}|ps_details:{$ps->id}",
+            "p{$projectId}|ps_cur_add:{$ps->id}",
+            "p{$projectId}|ps_cur_del:{$ps->id}",
+            "p{$projectId}|ps_del:{$ps->id}",
+            "p{$projectId}|ext_cfg",
+        ], $callbacks($card));
+
+        // Edit details -> updates stored details
+        $push($this->telegramCallback(540, "p{$projectId}|ps_details:{$ps->id}", 14));
+        $push($this->message(540, "Monobank\n5375 4111 2222 3333", 15));
+        $this->assertDatabaseHas('bot_payment_systems', [
+            'store_id' => $projectId, 'id' => $ps->id, 'details' => "Monobank\n5375 4111 2222 3333",
+        ]);
+
+        // Add USD currency -> now supports UAH & USD, remove UAH -> promotes USD as default
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add:{$ps->id}", 16));
+        $this->assertContains("p{$projectId}|ps_cur_add_pick:{$ps->id}.USD", $callbacks($lastFor(540)));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add_pick:{$ps->id}.USD", 17));
+        $this->assertSame(['UAH', 'USD'], json_decode((string) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('id', $ps->id)->value('currencies'), true));
+
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_del:{$ps->id}", 18));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_del_pick:{$ps->id}.UAH", 19));
+        $this->assertDatabaseHas('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id, 'default_currency' => 'USD', 'currencies' => '["USD"]']);
+    }
+
+    public function test_connected_project_manual_pay_checkout_receipt_approval_and_rejection(): void
+    {
+        $this->enableServiceNotifications();
+        config(['app.url' => 'http://localhost', 'bot.webhook_url' => 'https://bot.test/api/bot/telegram', 'bot.checkout_url' => '']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot997:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 997, 'username' => 'flexpower_sales_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot997:manual_pay_secret_token/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/receipt.jpg', 'file_size' => 32],
+            ]),
+            'api.telegram.org/file/bot997:manual_pay_secret_token/photos/receipt.jpg' => Http::response('receipt-img-bytes', 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(
+            fn ($request) => str_ends_with($request->url(), '/sendMessage') && $request['chat_id'] === $chatId,
+        )->last()[0];
+        $callbacks = fn ($msg): array => array_values(array_filter(
+            array_column(array_merge(...($msg['reply_markup']['inline_keyboard'] ?? [[]])), 'callback_data'),
+        ));
+
+        // Seller creates project "Flex Power" + connected bot
+        $push($this->message(17, '/add_author 550', 1));
+        $push($this->message(550, '/start', 2));
+        $push($this->telegramCallback(550, 'set_language:ru', 3));
+        $push($this->telegramCallback(550, 'connect_project', 4));
+        $push($this->message(550, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(550, "p{$projectId}|connect_bot", 6));
+        $push($this->message(550, '997:manual_pay_secret_token', 7));
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+
+        // Add Manual Pay #1 (USD): "Оплатить Укр. картой" & Manual Pay #2 (UAH only): "Крипта TRC20"
+        $push($this->telegramCallback(550, "p{$projectId}|ps_create:manual", 8));
+        $push($this->message(550, "Получатель: Иванов И.И.\nКарта: 4441 1111 2222 3333", 9));
+        $push($this->message(550, 'Оплатить Укр. картой', 10));
+        $push($this->telegramCallback(550, "p{$projectId}|ps_cur_new:USD", 11));
+        $usdPsId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('title', 'Оплатить Укр. картой')->value('id');
+
+        $push($this->telegramCallback(550, "p{$projectId}|ps_create:manual", 12));
+        $push($this->message(550, 'USDT TRC20: TWallet123', 13));
+        $push($this->message(550, 'Крипта TRC20', 14));
+        $push($this->telegramCallback(550, "p{$projectId}|ps_cur_new:UAH", 15));
+
+        // Create published product with resource, USD tariff (10 USD), and 20% promo code SAVE20
+        $push($this->telegramCallback(550, "p{$projectId}|new_product", 16));
+        $push($this->message(550, 'Онлайн-курс по растяжке для начинающих', 17));
+        $push($this->telegramCallback(550, "p{$projectId}|prod_res_quick:1", 18));
+        $push($this->message(550, 'Урок 1', 19));
+        $push($this->message(550, '0', 20));
+        $push($this->message(550, 'Первый урок по растяжке', 21));
+
+        $push($this->telegramCallback(550, "p{$projectId}|prod_tariff_new:1.0", 22));
+        $push($this->telegramCallback(550, "p{$projectId}|prod_tariff_kind:1.0.regular", 23));
+        $push($this->message(550, 'Доступ к курсу по растяжке', 24));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:USD", $callbacks($lastFor(550)));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:UAH", $callbacks($lastFor(550)));
+        $push($this->telegramCallback(550, "p{$projectId}|prod_tariff_cur:USD", 25));
+        $push($this->message(550, '10', 26));
+        $push($this->telegramCallback(550, "p{$projectId}|prod_tariff_days:30", 27));
+        $push($this->telegramCallback(550, "p{$projectId}|prod_toggle:1", 28));
+
+        $push($this->telegramCallback(550, "p{$projectId}|cb_promo_new", 29));
+        $push($this->message(550, 'SAVE20', 30));
+        $push($this->message(550, '20', 31));
+        $push($this->telegramCallback(550, "p{$projectId}|cb_promo_target:0", 32));
+        $push($this->message(550, '0', 33));
+        $push($this->message(550, '0', 34));
+
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        // Buyer #801 (@polkovnyk_denys) sees seller's custom button title for USD (not UAH crypto), applies SAVE20 -> 8 USD
+        $pushProject($this->message(801, '/start', 1));
+        $pushProject($this->telegramCallback(801, 'set_language:ru', 2));
+        $pushProject($this->telegramCallback(801, 'tariff:1', 3));
+        $tariffMsg = $lastFor(801);
+        $this->assertSame(["buy_manual:1.{$usdPsId}", 'product:1'], $callbacks($tariffMsg));
+        $this->assertSame('Оплатить Укр. картой', $tariffMsg['reply_markup']['inline_keyboard'][0][0]['text']);
+
+        $pushProject($this->telegramCallback(801, 'promo_prod:1', 4));
+        $pushProject($this->message(801, 'SAVE20', 5));
+        $pushProject($this->telegramCallback(801, 'tariff:1.SAVE20', 6));
+        $promoTariffMsg = $lastFor(801);
+        $this->assertStringContainsString('8 USD', $promoTariffMsg['text']);
+        $this->assertSame(["buy_manual:1.{$usdPsId}.SAVE20", 'product:1'], $callbacks($promoTariffMsg));
+
+        // Cancel flow clears state without creating an order, then re-open instructions
+        $pushProject($this->telegramCallback(801, "buy_manual:1.{$usdPsId}.SAVE20", 7));
+        $instrMsg = $lastFor(801);
+        $this->assertStringContainsString('Оплатить Укр. картой', $instrMsg['text']);
+        $this->assertStringContainsString('4441 1111 2222 3333', $instrMsg['text']);
+        $this->assertStringContainsString('8 USD', $instrMsg['text']);
+        $this->assertSame(['buy_manual_cancel:1.SAVE20'], $callbacks($instrMsg));
+        $pushProject($this->telegramCallback(801, 'buy_manual_cancel:1.SAVE20', 8));
+        $this->assertSame(["buy_manual:1.{$usdPsId}.SAVE20", 'product:1'], $callbacks($lastFor(801)));
+
+        $pushProject($this->telegramCallback(801, "buy_manual:1.{$usdPsId}.SAVE20", 9));
+
+        // Buyer uploads photo receipt -> stored as pending & forwarded with confirmation card to seller in control bot
+        $pushProject([
+            'update_id' => 10,
+            'message' => [
+                'message_id' => 10,
+                'from' => ['id' => 801, 'username' => 'polkovnyk_denys', 'first_name' => 'Denys'],
+                'chat' => ['id' => 801, 'type' => 'private'],
+                'photo' => [['file_id' => 'receipt_photo_file_1']],
+                'caption' => 'Оплатил на карту только что',
+                'date' => time(),
+            ],
+        ]);
+        $order = DB::table('bot_manual_orders')->where('store_id', $projectId)->where('user_id', 801)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('pending', $order->state);
+        $this->assertSame('photo', $order->receipt_kind);
+        $this->assertSame(800, $order->amount);
+        $this->assertSame('USD', $order->currency);
+        $this->assertSame('SAVE20', $order->promo_code);
+
+        $this->assertStringContainsString('Чек отправлен на проверку', $lastFor(801)['text']);
+
+        // Verify control bot received multipart sendPhoto with exact confirmation layout & buttons
+        $adminPhotos = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot123:example_key/sendPhoto') && $r->isMultipart());
+        $this->assertCount(1, $adminPhotos);
+        $parts = collect($adminPhotos->first()[0]->data())->keyBy('name');
+        $this->assertSame('550', (string) $parts['chat_id']['contents']);
+        $caption = (string) $parts['caption']['contents'];
+        $this->assertStringContainsString('❗️ Подтверждение оплаты ❗️', $caption);
+        $this->assertStringContainsString('— Telegram ID: 801', $caption);
+        $this->assertStringContainsString('— Имя: @polkovnyk_denys', $caption);
+        $this->assertStringContainsString('— Проект: Flex Power', $caption);
+        $this->assertStringContainsString('— Продукт: Онлайн-курс по растяжке для начинающих', $caption);
+        $this->assertStringContainsString('— Тарифный план: Доступ к курсу по растяжке', $caption);
+        $this->assertStringContainsString('— Способ оплаты: Оплатить Укр. картой', $caption);
+        $this->assertStringContainsString('— Сумма: 8 USD', $caption);
+        $this->assertStringContainsString('— Комментарий: Оплатил на карту только что', $caption);
+        $replyMarkup = json_decode((string) $parts['reply_markup']['contents'], true);
+        $this->assertSame('https://t.me/polkovnyk_denys', $replyMarkup['inline_keyboard'][0][0]['url']);
+        $this->assertSame("p{$projectId}|manual_ok:{$order->id}", $replyMarkup['inline_keyboard'][1][0]['callback_data']);
+        $this->assertSame("p{$projectId}|manual_no:{$order->id}", $replyMarkup['inline_keyboard'][1][1]['callback_data']);
+
+        // Seller can also view order in Admin -> Tariffs -> Заказы
+        $push($this->telegramCallback(550, "p{$projectId}|tariff_orders:1.0", 35));
+        $this->assertContains("p{$projectId}|manual_order:{$order->id}", $callbacks($lastFor(550)));
+        $push($this->telegramCallback(550, "p{$projectId}|manual_order:{$order->id}", 36));
+        $this->assertContains("p{$projectId}|manual_ok:{$order->id}", $callbacks($lastFor(550)));
+
+        // Seller approves from control bot (with callback message_id) -> updates control msg, grants access & notifies buyer via PROJECT bot
+        $approveUpdate = $this->telegramCallback(550, "p{$projectId}|manual_ok:{$order->id}", 37, 777);
+        $approveUpdate['callback_query']['message']['caption'] = $caption;
+        $push($approveUpdate);
+
+        $this->assertDatabaseHas('bot_manual_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'reviewed_by' => 550]);
+        $this->assertDatabaseHas('bot_promo_codes', ['store_id' => $projectId, 'code' => 'SAVE20', 'uses' => 1]);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 801, 'product_id' => 1, 'tariff_id' => 1, 'source' => "manual_order:{$order->id}", 'revoked' => 0]);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 801, 'course_id' => 1, 'source' => "manual_order:{$order->id}"]);
+        $this->assertDatabaseHas('bot_service_notifications', ['event_key' => "payment:manual_bot:{$projectId}:{$order->id}"]);
+
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot123:example_key/editMessageCaption')
+            && ($r->data()['chat_id'] ?? null) === 550
+            && ($r->data()['message_id'] ?? null) === 777
+            && str_contains((string) ($r->data()['caption'] ?? ''), 'подтверждена')
+            && count($r->data()['reply_markup']['inline_keyboard']) === 1);
+
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot997:manual_pay_secret_token/sendMessage')
+            && ($r->data()['chat_id'] ?? null) === 801
+            && str_contains((string) ($r->data()['text'] ?? ''), 'Вам открыт доступ')
+            && ($r->data()['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? '') === 'my_subs:0');
+
+        // Re-clicking approve or reject on an already-paid order is idempotent
+        $push($this->telegramCallback(550, "p{$projectId}|manual_no:{$order->id}", 38, 777));
+        $this->assertDatabaseHas('bot_manual_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid']);
+        $this->assertDatabaseHas('bot_promo_codes', ['store_id' => $projectId, 'code' => 'SAVE20', 'uses' => 1]);
+
+        // Buyer #802 (without @username) sends text receipt -> seller declines -> buyer notified in project bot, no access granted
+        $pushProject($this->message(802, '/start', 20));
+        $pushProject($this->telegramCallback(802, 'set_language:ru', 21));
+        $pushProject($this->telegramCallback(802, "buy_manual:1.{$usdPsId}", 22));
+        $pushProject([
+            'update_id' => 23,
+            'message' => [
+                'message_id' => 23,
+                'from' => ['id' => 802, 'first_name' => 'Алексей'],
+                'chat' => ['id' => 802, 'type' => 'private'],
+                'text' => 'TXN-998877',
+                'date' => time(),
+            ],
+        ]);
+        $rejectedOrder = DB::table('bot_manual_orders')->where('store_id', $projectId)->where('user_id', 802)->first();
+        $this->assertNotNull($rejectedOrder);
+        $adminNotify = $lastFor(550);
+        $this->assertSame('tg://user?id=802', $adminNotify['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertStringContainsString('— Имя: Алексей', $adminNotify['text']);
+        $this->assertStringContainsString('— Комментарий: TXN-998877', $adminNotify['text']);
+
+        $push($this->telegramCallback(550, "p{$projectId}|manual_no:{$rejectedOrder->id}", 39, 778));
+        $this->assertDatabaseHas('bot_manual_orders', ['store_id' => $projectId, 'id' => $rejectedOrder->id, 'state' => 'rejected']);
+        $this->assertDatabaseMissing('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 802]);
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => $projectId, 'user_id' => 802]);
+
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot997:manual_pay_secret_token/sendMessage')
+            && ($r->data()['chat_id'] ?? null) === 802
+            && str_contains((string) ($r->data()['text'] ?? ''), 'Оплата не подтверждена')
+            && ($r->data()['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? '') === 'tariff:1');
     }
 
     private function enableStarsPaymentSystem(int $storeId = 0): void

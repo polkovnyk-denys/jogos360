@@ -228,4 +228,10 @@ return [
     'account_notifications_on' => 'Aktif',
     'account_notifications_off' => 'Nonaktif',
     'tariff_plans' => "🗓️ Paket tarif\n\nDi sini Anda dapat memilih salah satu paket tarif yang tersedia dan mendapatkan akses.",
+    'manual_buyer_instructions' => "💳 :payment\n\nProduk: :product\nTarif: :tariff\nTotal bayar: :amount\n\nDetail pembayaran:\n:details\n\nSetelah membayar, balas pesan ini dengan bukti transfer, tangkapan layar, atau nomor transaksi — admin akan memverifikasi dan segera membuka akses Anda.",
+    'manual_receipt_invalid' => "⚠️ Bukti pembayaran tidak terbaca\n\nSilakan kirim foto, dokumen, video, atau pesan teks berisi detail pembayaran.",
+    'manual_receipt_sent' => "✅ Bukti dikirim untuk ditinjau\n\nPermintaan #:id (:payment · :amount) telah diteruskan ke admin.\n\nBegitu pembayaran dikonfirmasi, akses Anda akan langsung terbuka.",
+    'manual_payment_rejected' => "⚠️ Pembayaran tidak dikonfirmasi\n\nPembayaran untuk paket “:tariff” (:payment · :amount) ditolak oleh admin.\n\nJika terjadi kesalahan, Anda dapat mencoba lagi atau menghubungi dukungan.",
+    'manual_btn_cancel' => '🚫 Batalkan',
+    'manual_btn_retry' => '🔄 Coba bayar lagi',
 ];

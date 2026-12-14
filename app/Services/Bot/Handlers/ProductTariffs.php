@@ -980,20 +980,34 @@ trait ProductTariffs
                 $buttons[] = [$this->button("#{$p['id']} · {$p['user_id']} · {$status}", "refund_info:{$p['id']}")];
             }
             $hasNext = count($payments) === $limit;
-        } elseif ($this->checkout !== null) {
-            $orders = $this->checkout->tariffOrders($tariffId, $limit, $page * BotConfig::PAGE);
-            foreach (array_slice($orders, 0, BotConfig::PAGE) as $o) {
-                $state = $o['state'] === 'pending' && $o['transfer_reference'] !== null
-                    ? $this->adminUi($user, 'order_manual_review')
-                    : $this->externalState($user, $o['state']);
-                $label = $o['provider'] === 'promo'
-                    ? $this->adminUi($user, 'order_promo_provider')
-                    : (CheckoutService::PROVIDERS[$o['provider']] ?? $o['provider']);
-                $buttons[] = [$this->button("#{$o['id']} · {$label} · {$state}", "ext_order:{$o['id']}")];
-            }
-            $hasNext = count($orders) === $limit;
         } else {
-            $hasNext = false;
+            $manualOrders = $this->query(
+                'SELECT * FROM {{read:manual_orders}} WHERE tariff_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+                [$tariffId, $limit, $page * BotConfig::PAGE],
+            )->fetchAll();
+            if ($manualOrders !== []) {
+                foreach (array_slice($manualOrders, 0, BotConfig::PAGE) as $o) {
+                    $state = $o['state'] === 'pending'
+                        ? $this->adminUi($user, 'order_manual_review')
+                        : $this->externalState($user, $o['state']);
+                    $buttons[] = [$this->button("#{$o['id']} · {$o['payment_title']} · {$state}", "manual_order:{$o['id']}")];
+                }
+                $hasNext = count($manualOrders) === $limit;
+            } elseif ($this->checkout !== null) {
+                $orders = $this->checkout->tariffOrders($tariffId, $limit, $page * BotConfig::PAGE);
+                foreach (array_slice($orders, 0, BotConfig::PAGE) as $o) {
+                    $state = $o['state'] === 'pending' && $o['transfer_reference'] !== null
+                        ? $this->adminUi($user, 'order_manual_review')
+                        : $this->externalState($user, $o['state']);
+                    $label = $o['provider'] === 'promo'
+                        ? $this->adminUi($user, 'order_promo_provider')
+                        : (CheckoutService::PROVIDERS[$o['provider']] ?? $o['provider']);
+                    $buttons[] = [$this->button("#{$o['id']} · {$label} · {$state}", "ext_order:{$o['id']}")];
+                }
+                $hasNext = count($orders) === $limit;
+            } else {
+                $hasNext = false;
+            }
         }
 
         $text = $buttons === [] ? $this->adminUi($user, 'ext_orders_empty') : $this->adminUi($user, 'ext_orders_title');
