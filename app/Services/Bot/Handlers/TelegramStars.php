@@ -27,18 +27,17 @@ trait TelegramStars
 
     private function starsEnabledSetting(): bool
     {
-        return $this->setting('stars_enabled', '1') === '1';
+        return $this->hasActivePaymentSystem('stars', 'XTR');
     }
 
     private function starsConfigured(): bool
     {
-        return $this->hasOfferConfigured()
-            && ($this->setting('support', $this->support) !== '' || $this->supportRecipients() !== []);
+        return $this->hasActivePaymentSystem('stars', 'XTR');
     }
 
     private function paymentsEnabled(): bool
     {
-        return $this->starsEnabledSetting() && $this->starsConfigured();
+        return $this->hasActivePaymentSystem('stars', 'XTR');
     }
 
     private function purchaseTerms(int $user, int $id, ?array $promo = null): void

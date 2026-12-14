@@ -90,6 +90,11 @@ trait ProductAdministration
 
     private function generateProductPublicId(): string
     {
+        return $this->generatePublicId('prt_', 'products');
+    }
+
+    private function generatePublicId(string $prefix, string $table): string
+    {
         $alphabet = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
         $max = strlen($alphabet) - 1;
         do {
@@ -97,8 +102,8 @@ trait ProductAdministration
             for ($i = 0; $i < 16; $i++) {
                 $suffix .= $alphabet[random_int(0, $max)];
             }
-            $publicId = 'prt_'.$suffix;
-        } while ($this->row('SELECT 1 FROM {{read:products}} WHERE public_id = ?', [$publicId]) !== null);
+            $publicId = $prefix.$suffix;
+        } while ($this->row("SELECT 1 FROM {{read:{$table}}} WHERE public_id = ?", [$publicId]) !== null);
 
         return $publicId;
     }

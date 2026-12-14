@@ -203,17 +203,6 @@ trait BotMessages
         return $buttons;
     }
 
-    private function hasOfferConfigured(): bool
-    {
-        if ($this->setting('terms', $this->terms) !== '') {
-            return true;
-        }
-        $selling = $this->sellingLocale();
-        $offer = $this->botMessageSlot($selling, 'public_offer') ?? $this->botMessageSlot(BotLocale::DEFAULT, 'public_offer');
-
-        return $offer !== null && (($offer['body'] ?? '') !== '' || ($offer['media_kind'] ?? '') !== '' || ($offer['url'] ?? '') !== '');
-    }
-
     private function sendLegalSlot(int $user, string $slot): void
     {
         if (! in_array($slot, self::LEGAL_SLOTS, true) || ! $this->isSlotEnabled($slot)) {

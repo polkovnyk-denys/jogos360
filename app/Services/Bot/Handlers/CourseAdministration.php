@@ -109,17 +109,17 @@ trait CourseAdministration
             'support_add' => $this->beginSupportAgent($user),
             'support_remove' => $this->removeSupportAgent($user, $id),
             'ext_cfg' => $this->checkoutSettings($user),
-            'ext_cat' => $this->checkoutCategory($user, $argument),
-            'ext_stars' => $this->checkoutStars($user),
-            'ext_stars_toggle' => $this->toggleStars($user, $argument),
-            'ext_test_reset' => $this->resetTestAccess($user),
-            'ext_detail' => $this->checkoutProvider($user, $argument),
-            'ext_connect' => $this->beginCheckoutCredentials($user, $argument),
-            'ext_toggle' => $this->toggleCheckoutProvider($user, $argument),
-            'ext_course' => $this->externalCourse($user, $id),
-            'ext_price' => $this->beginExternalPrice($user, $id),
-            'ext_currency' => $this->chooseExternalCurrency($user, $argument),
-            'ext_product' => $this->beginExternalProduct($user, $argument),
+            'ps_list' => $this->checkoutSettings($user, min($id, 1_000_000)),
+            'ps_add' => $this->addPaymentSystemMenu($user),
+            'ps_create' => $this->createPaymentSystem($user, $argument),
+            'ps_view' => $this->paymentSystemCard($user, $id),
+            'ps_rename' => $this->beginPaymentSystemRename($user, $id),
+            'ps_cur_del' => $this->deletePaymentSystemCurrency($user, $id),
+            'ps_cur_del_pick' => $this->pickDeletePaymentSystemCurrency($user, $argument),
+            'ps_cur_add' => $this->addPaymentSystemCurrency($user, $id),
+            'ps_cur_add_pick' => $this->pickAddPaymentSystemCurrency($user, $argument),
+            'ps_del' => $this->deletePaymentSystem($user, $id, false),
+            'ps_del_yes' => $this->deletePaymentSystem($user, $id, true),
             'ext_order', 'ext_revoke', 'ext_confirm', 'ext_manual_ok', 'ext_manual_no', 'ext_manual_paid', 'ext_manual_reject' => $this->externalOrder($user, $id, $action),
             'cb_menu' => $this->chatBotMenu($user),
             'cb_bots' => $this->chatBotsMenu($user),
@@ -334,17 +334,10 @@ trait CourseAdministration
                 return;
             }
             if ($course['stars'] && ! $this->paymentsEnabled()) {
-                if (! $this->starsEnabledSetting()) {
-                    $this->send($user, $this->adminUi($user, 'publish_stars_disabled'), [
-                        [$this->button('Telegram Stars ⭐', 'ext_stars')],
-                        [$this->button($this->adminUi($user, 'btn_to_course'), "admin_course:{$id}")],
-                    ]);
-                } else {
-                    $this->send($user, $this->adminUi($user, 'publish_need_terms'), [
-                        [$this->button($this->adminUi($user, 'cb_msgs'), 'cb_msgs:menu'), $this->button($this->adminUi($user, 'btn_support_team'), 'support_team:0')],
-                        [$this->button($this->adminUi($user, 'btn_to_course'), "admin_course:{$id}")],
-                    ]);
-                }
+                $this->send($user, $this->adminUi($user, 'publish_stars_disabled'), [
+                    [$this->button($this->adminUi($user, 'btn_payment_systems'), 'ext_cfg')],
+                    [$this->button($this->adminUi($user, 'btn_to_course'), "admin_course:{$id}")],
+                ]);
 
                 return;
             }
@@ -596,9 +589,7 @@ trait CourseAdministration
             'prod_notify_create' => fn () => $this->notificationCreateInput($user, $session, $text),
             'course_field' => fn () => $this->saveCourseFieldEdit($user, $session, $text),
             'support_agent' => fn () => $this->saveSupportAgent($user, $text),
-            'checkout_credentials' => fn () => $this->saveCheckoutCredentials($user, $session, $text, $message['message_id'] ?? null),
-            'checkout_price' => fn () => $this->saveExternalPrice($user, $session['course'], $text, $session['currency'] ?? 'USD'),
-            'checkout_product' => fn () => $this->saveExternalProduct($user, $session, $text),
+            'ps_rename' => fn () => $this->savePaymentSystemTitle($user, $session, $text),
             'setting' => fn () => $this->settingInput($user, $session['name'], $text),
             'rule' => fn () => $this->ruleInput($user, $session, $text),
             'broadcast' => fn () => $this->broadcastInput($user, $session, $text),

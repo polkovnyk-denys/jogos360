@@ -5,318 +5,63 @@ declare(strict_types=1);
 namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
-use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
-use App\Services\Bot\Payments\PaymentGateways;
-use App\Services\Bot\Telegram\TelegramError;
 use PDO;
 
 trait CheckoutAdministration
 {
+    private const PAYMENT_SYSTEM_TYPES = [
+        'stars' => [
+            'name' => 'Telegram Stars',
+            'default_title' => 'Telegram Stars ⭐',
+            'default_currency' => 'XTR',
+            'currencies' => ['XTR'],
+        ],
+    ];
+
     private function isTestPaymentEnabled(): bool
     {
-        if ($this->checkout !== null) {
-            return (bool) ($this->checkout->providers()['test'] ?? false);
-        }
-
-        return $this->setting('test_payment_enabled', '0') === '1';
+        return $this->checkout !== null && (bool) ($this->checkout->providers()['test'] ?? false);
     }
 
-    private function paymentServiceProviders(): array
+    private function paymentSystemCurrencyLabel(string $currency): string
     {
-        return array_values(array_diff(
-            array_keys(CheckoutService::PROVIDERS),
-            ['manual', 'test', ...PaymentGateways::CRYPTO],
-        ));
-    }
-
-    private function checkoutSettings(int $user): void
-    {
-        $this->saveSession($user, null);
-        $providers = $this->checkout?->providers() ?? [];
-
-        $cryptoActive = count(array_filter(
-            PaymentGateways::CRYPTO,
-            static fn (string $name): bool => (bool) ($providers[$name] ?? false),
-        ));
-        $cryptoLabel = $this->adminUi($user, 'pay_cat_crypto').($cryptoActive ? ' · '.$this->adminUi($user, 'pay_connected_n', ['count' => $cryptoActive]) : '');
-
-        $manualState = ! isset($providers['manual']) ? '' : ' · '.$this->adminUi($user, $providers['manual'] ? 'pay_connected' : 'pay_disabled');
-
-        $starsState = ! $this->starsEnabledSetting()
-            ? ' · '.$this->adminUi($user, 'pay_disabled')
-            : ' · '.$this->adminUi($user, $this->starsConfigured() ? 'pay_connected' : 'pay_not_configured');
-
-        $servicesActive = count(array_filter(
-            $this->paymentServiceProviders(),
-            static fn (string $name): bool => (bool) ($providers[$name] ?? false),
-        ));
-        $servicesLabel = $this->adminUi($user, 'pay_cat_services').($servicesActive ? ' · '.$this->adminUi($user, 'pay_connected_n', ['count' => $servicesActive]) : '');
-
-        $testState = $this->isTestPaymentEnabled()
-            ? ' · '.$this->adminUi($user, 'pay_enabled')
-            : ($this->setting('test_payment_enabled', '') !== '' || isset($providers['test']) ? ' · '.$this->adminUi($user, 'pay_disabled') : '');
-
-        $text = $this->adminUi($user, 'pay_intro');
-        if (! $this->checkout) {
-            $text .= $this->adminUi($user, 'pay_need_checkout');
-        }
-
-        $this->send($user, $text, [
-            [$this->button($cryptoLabel, 'ext_cat:crypto')],
-            [$this->button($this->adminUi($user, 'pay_cat_manual').$manualState, 'ext_detail:manual')],
-            [$this->button('Telegram Stars ⭐'.$starsState, 'ext_stars')],
-            [$this->button($servicesLabel, 'ext_cat:services')],
-            [$this->button($this->adminUi($user, 'pay_cat_test').$testState, 'ext_detail:test')],
-            [$this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')],
-        ]);
-    }
-
-    private function checkoutCategory(int $user, string $category): void
-    {
-        if (! in_array($category, ['crypto', 'services'], true)) {
-            return;
-        }
-        $this->saveSession($user, null);
-        $back = [$this->button($this->adminUi($user, 'btn_to_payment_systems'), 'ext_cfg')];
-        if (! $this->checkout) {
-            $this->send($user, $this->adminUi($user, 'pay_need_checkout_short'), [$back]);
-
-            return;
-        }
-
-        $providers = $this->checkout->providers();
-        $names = $category === 'crypto' ? PaymentGateways::CRYPTO : $this->paymentServiceProviders();
-        $buttons = [];
-        foreach ($names as $name) {
-            $label = CheckoutService::PROVIDERS[$name];
-            $state = ! isset($providers[$name]) ? '' : ' · '.$this->adminUi($user, $providers[$name] ? 'pay_connected' : 'pay_disabled');
-            $buttons[] = [$this->button($label.$state, "ext_detail:{$name}")];
-        }
-        $title = $this->adminUi($user, $category === 'crypto' ? 'pay_crypto_title' : 'pay_services_title');
-        $this->send($user, $title, [...$buttons, $back]);
-    }
-
-    private function checkoutStars(int $user): void
-    {
-        $this->saveSession($user, null);
-        $enabled = $this->starsEnabledSetting();
-        $configured = $this->starsConfigured();
-        $status = ! $enabled
-            ? $this->adminUi($user, 'pay_disabled')
-            : $this->adminUi($user, $configured ? 'pay_connected' : 'pay_not_configured');
-        $text = $this->adminUi($user, 'pay_stars_text', ['status' => $status]);
-        if (! $configured) {
-            $text .= $this->adminUi($user, 'pay_stars_need_terms');
-        }
-        $toggle = $enabled ? 'off' : 'on';
-        $this->send($user, $text, [
-            [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "ext_stars_toggle:{$toggle}")],
-            [$this->button($this->adminUi($user, 'cb_msgs'), 'cb_msgs:menu'), $this->button($this->adminUi($user, 'btn_support_team'), 'support_team:0')],
-            [$this->button($this->adminUi($user, 'btn_to_payment_systems'), 'ext_cfg')],
-        ]);
-    }
-
-    private function toggleStars(int $user, string $argument): void
-    {
-        if (! in_array($argument, ['on', 'off'], true)) {
-            return;
-        }
-        $this->setSetting('stars_enabled', $argument === 'on' ? '1' : '0');
-        $this->checkoutStars($user);
-    }
-
-    private function testPaymentSettings(int $user, ?string $notice = null): void
-    {
-        $this->saveSession($user, null);
-        $enabled = $this->isTestPaymentEnabled();
-        $text = $this->adminUi($user, 'pay_test_text')
-            .$this->adminUi($user, $this->checkout !== null ? 'pay_test_with_web' : 'pay_test_bot_only')
-            .$this->adminUi($user, $enabled ? 'pay_test_on_warn' : 'pay_test_off_note');
-        if ($notice !== null) {
-            $text .= "\n\n".$notice;
-        }
-        $toggle = $enabled ? 'off' : 'on';
-        $buttons = [[$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "ext_toggle:test.{$toggle}")]];
-        if ($this->hasTestAccess($user)) {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_reset_test_access'), 'ext_test_reset')];
-        }
-        $buttons[] = [$this->button($this->adminUi($user, 'btn_to_payment_systems'), 'ext_cfg')];
-        $this->send($user, $text, $buttons);
-    }
-
-    private function checkoutProvider(int $user, string $provider): void
-    {
-        if ($provider === 'test') {
-            $this->testPaymentSettings($user);
-
-            return;
-        }
-        if (! $this->checkout || ! isset(CheckoutService::PROVIDERS[$provider])) {
-            return;
-        }
-        $this->saveSession($user, null);
-        $providers = $this->checkout->providers();
-        $name = $provider === 'manual'
-            ? (string) preg_replace('/^\S+\s+/u', '', $this->adminUi($user, 'pay_cat_manual'))
-            : CheckoutService::PROVIDERS[$provider];
-        $currency = CheckoutService::currency($provider);
-        $text = "{$name} · {$currency}";
-        if ($provider !== 'manual') {
-            $text .= $provider === 'tochka'
-                ? "\n\nRedirect URI: ".$this->checkout->tochkaRedirect()
-                : "\n\n".$this->adminUi($user, 'pay_webhook_line', ['url' => $this->checkout->link('webhook', ['provider' => $provider])]);
-        }
-        $guideKey = match ($provider) {
-            'robokassa_ru', 'robokassa_kz' => 'pay_guide_robokassa',
-            'stripe', 'crypto', 'yoomoney', 'yookassa', 'paypal', 'wayforpay', 'lemon', 'polar',
-            'dodo', 'paddle', 'revenuecat', 'superwall', 'cloudpayments', 'paykeeper',
-            'prodamus', 'tochka', 'cryptocom', 'manual' => 'pay_guide_'.$provider,
-            default => 'pay_guide_default',
+        return match ($currency) {
+            'XTR' => '⭐ XTR',
+            'FREE' => '🎁 FREE',
+            default => $currency,
         };
-        $details = $this->adminUi($user, $guideKey);
-        $buttons = [[$this->button($this->adminUi($user, $provider === 'manual' ? 'btn_manual_details' : 'btn_provider_keys'), "ext_connect:{$provider}")]];
-        if (isset($providers[$provider])) {
-            $toggle = $providers[$provider] ? 'off' : 'on';
-            $buttons[] = [$this->button($this->adminUi($user, $providers[$provider] ? 'btn_disable' : 'btn_enable'), "ext_toggle:{$provider}.{$toggle}")];
-        }
-        $backAction = match (true) {
-            $provider === 'manual' => 'ext_cfg',
-            in_array($provider, PaymentGateways::CRYPTO, true) => 'ext_cat:crypto',
-            default => 'ext_cat:services',
-        };
-        $backLabel = $this->adminUi($user, $backAction === 'ext_cfg' ? 'btn_to_payment_systems' : 'btn_back_list');
-        $buttons[] = [$this->button($backLabel, $backAction)];
-        $this->send($user, $text."\n\n".$details, $buttons);
     }
 
-    private function beginCheckoutCredentials(int $user, string $provider): void
+    private function paymentSystems(): array
     {
-        if (! $this->checkout || $provider === 'test' || ! isset(CheckoutService::PROVIDERS[$provider])) {
-            return;
-        }
-        $this->saveSession($user, ['type' => 'checkout_credentials', 'provider' => $provider]);
-        $prompt = match ($provider) {
-            'stripe' => $this->adminUi($user, 'pay_cred_stripe'),
-            'crypto' => $this->adminUi($user, 'pay_cred_crypto'),
-            default => $this->adminUi($user, 'pay_cred_default', ['fields' => implode("\n", PaymentGateways::CREDENTIALS[$provider])]),
-        };
-        if ($provider !== 'manual' && $provider !== 'tochka') {
-            $prompt .= $this->adminUi($user, 'pay_cred_autodelete');
-        }
-        $this->send($user, $prompt, [[$this->button($this->adminUi($user, 'btn_cancel'), "ext_detail:{$provider}")]]);
+        return $this->query('SELECT * FROM {{read:payment_systems}} ORDER BY id')->fetchAll();
     }
 
-    private function saveCheckoutCredentials(int $user, array $session, string $text, ?int $messageId): void
+    private function paymentSystemById(int $id): ?array
     {
-        if (! $this->checkout || $session['provider'] === 'test') {
-            return;
-        }
-        $provider = $session['provider'];
-        $parts = array_map('trim', preg_split('/\R/u', $text));
-        [$key, $secret, $extra, $extra2] = array_pad($parts, 4, '');
-        $valid = match ($provider) {
-            'stripe' => count($parts) === 2 && preg_match('/^(?:sk|rk)_live_[A-Za-z0-9]{12,}$/D', $key)
-                && preg_match('/^whsec_[A-Za-z0-9]{12,}$/D', $secret),
-            'crypto' => count($parts) === 1 && preg_match('/^[0-9]+:[A-Za-z0-9_-]{20,}$/D', $key),
-            default => (count($parts) === count(PaymentGateways::CREDENTIALS[$provider]) || ($provider === 'p24' && count($parts) === 3))
-                && ! in_array('', $parts, true) && ! preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $text)
-                && match ($provider) {
-                    'paykeeper' => preg_match('~^https://[a-z0-9.-]+\.server\.paykeeper\.ru/create/?$~iD', $key) === 1,
-                    'prodamus' => preg_match('~^https://[a-z0-9-]+\.payform\.ru/?$~iD', $key) === 1,
-                    'yoomoney' => ctype_digit($key),
-                    'cryptocom' => str_starts_with($key, 'sk_live_'),
-                    'tochka' => preg_match('/^[0-9]{9}$/D', $key) && preg_match('/^[0-9]{15}$/D', $secret),
-                    'p24' => preg_match('/^[0-9]{1,10}$/D', $key) && ($extra2 === '' || preg_match('/^[0-9]{1,10}$/D', $extra2)),
-                    'lemon' => preg_match('/^[1-9][0-9]{0,14}$/D', $extra),
-                    'paddle' => str_starts_with($key, 'pdl_live_'),
-                    'revenuecat' => str_starts_with($key, 'sk_') && preg_match('/^[A-Za-z0-9_-]{32,256}$/D', $secret)
-                        && preg_match('/^proj[A-Za-z0-9_]{4,64}$/D', $extra),
-                    'superwall' => preg_match('/^(?:sk|rk)_live_[A-Za-z0-9]{12,}$/D', $key) && str_starts_with($secret, 'whsec_'),
-                    default => true,
-                },
-        };
-        if ($messageId !== null && ! in_array($provider, ['manual', 'tochka'], true) && $text !== '') {
-            try {
-                ($this->control ?? $this->api)('deleteMessage', ['chat_id' => $user, 'message_id' => $messageId]);
-            } catch (TelegramError $exception) {
-                $this->send($user, $this->adminUi($user, 'pay_cred_delete_failed'));
+        return $this->row('SELECT * FROM {{read:payment_systems}} WHERE id = ?', [$id]);
+    }
 
-                return;
+    private function paymentSystemCurrencies(array $system): array
+    {
+        $decoded = json_decode((string) ($system['currencies'] ?? '[]'), true);
+        if (! is_array($decoded)) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter($decoded, 'is_string')));
+    }
+
+    private function hasActivePaymentSystem(string $provider, ?string $currency = null): bool
+    {
+        $rows = $this->query('SELECT currencies FROM {{read:payment_systems}} WHERE provider = ?', [$provider])->fetchAll();
+        foreach ($rows as $row) {
+            $currencies = $this->paymentSystemCurrencies($row);
+            if ($currencies === []) {
+                continue;
             }
-        }
-        if (! $valid) {
-            $this->send($user, $this->adminUi($user, 'pay_cred_invalid'));
-
-            return;
-        }
-        if ($provider === 'tochka') {
-            try {
-                $url = $this->checkout->tochkaAuthorization($key, $secret);
-            } catch (CheckoutError $exception) {
-                $this->send($user, $exception->getMessage());
-
-                return;
-            }
-            $this->saveSession($user, null);
-            $this->send($user, $this->adminUi($user, 'pay_tochka_auth'), [
-                [['text' => $this->adminUi($user, 'btn_tochka_login'), 'url' => $url]],
-                [$this->button($this->adminUi($user, 'btn_tochka_settings'), 'ext_detail:tochka')],
-            ]);
-
-            return;
-        }
-        $this->checkout->saveProvider($provider, $key, $secret, ['extra1' => $extra, 'extra2' => $extra2]);
-        $this->checkoutProvider($user, $provider);
-    }
-
-    private function toggleCheckoutProvider(int $user, string $argument): void
-    {
-        if (! preg_match('/^([a-z_0-9]+)\.(on|off)$/D', $argument, $matches)
-            || ! isset(CheckoutService::PROVIDERS[$matches[1]])) {
-            return;
-        }
-        $provider = $matches[1];
-        $enabled = $matches[2] === 'on';
-        if ($provider === 'test') {
-            $this->setSetting('test_payment_enabled', $enabled ? '1' : '0');
-            if ($this->checkout !== null) {
-                if ($enabled) {
-                    $this->checkout->saveProvider('test', 'test', '');
-                } else {
-                    $this->checkout->setProviderEnabled('test', false);
-                }
-            }
-            $this->testPaymentSettings($user);
-
-            return;
-        }
-        if (! $this->checkout) {
-            return;
-        }
-        $this->checkout->setProviderEnabled($provider, $enabled);
-        $this->checkoutProvider($user, $provider);
-    }
-
-    private function testExternalOrderIds(int $user): array
-    {
-        return array_map('intval', $this->query(
-            "SELECT id FROM {{read:external_orders}} WHERE provider = 'test' AND claimed_by = ?",
-            [$user],
-        )->fetchAll(PDO::FETCH_COLUMN));
-    }
-
-    private function hasTestAccess(int $user): bool
-    {
-        if ($this->row("SELECT 1 FROM {{read:access_grants}} WHERE user_id = ? AND source LIKE 'test:%' LIMIT 1", [$user])) {
-            return true;
-        }
-        if ($this->row("SELECT 1 FROM {{read:product_subscriptions}} WHERE user_id = ? AND revoked = 0 AND source LIKE 'test:%' LIMIT 1", [$user])) {
-            return true;
-        }
-        foreach ($this->testExternalOrderIds($user) as $orderId) {
-            if ($this->row('SELECT 1 FROM {{read:access_grants}} WHERE user_id = ? AND source = ? LIMIT 1', [$user, "external:{$orderId}"])
-                || $this->row('SELECT 1 FROM {{read:product_subscriptions}} WHERE user_id = ? AND revoked = 0 AND source = ? LIMIT 1', [$user, "external:{$orderId}"])) {
+            if ($currency === null || in_array($currency, $currencies, true)) {
                 return true;
             }
         }
@@ -324,159 +69,310 @@ trait CheckoutAdministration
         return false;
     }
 
-    private function resetTestAccess(int $user): void
+    private function activePaymentSystemCurrencies(): array
     {
-        $this->transaction(function () use ($user): void {
-            $orderIds = $this->testExternalOrderIds($user);
-            $affectedCourses = $this->query(
-                "SELECT DISTINCT course_id FROM {{read:access_grants}} WHERE user_id = ? AND source LIKE 'test:%'",
-                [$user],
-            )->fetchAll(PDO::FETCH_COLUMN);
-
-            $this->query("DELETE FROM bot_access_grants WHERE {{store}} = store_id AND user_id = ? AND source LIKE 'test:%'", [$user]);
-            $this->query("UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND user_id = ? AND source LIKE 'test:%'", [$user]);
-            foreach ($orderIds as $orderId) {
-                $source = "external:{$orderId}";
-                foreach ($this->query('SELECT DISTINCT course_id FROM {{read:access_grants}} WHERE user_id = ? AND source = ?', [$user, $source])->fetchAll(PDO::FETCH_COLUMN) as $courseId) {
-                    $affectedCourses[] = $courseId;
+        $currencies = [];
+        foreach ($this->paymentSystems() as $system) {
+            foreach ($this->paymentSystemCurrencies($system) as $currency) {
+                if (! in_array($currency, $currencies, true)) {
+                    $currencies[] = $currency;
                 }
-                $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND user_id = ? AND source = ?', [$user, $source]);
-                $this->query('UPDATE bot_product_subscriptions SET revoked = 1 WHERE {{store}} = store_id AND user_id = ? AND source = ?', [$user, $source]);
-                $this->query("UPDATE bot_external_orders SET state = 'revoked' WHERE {{store}} = store_id AND id = ? AND provider = 'test' AND state = 'paid'", [$orderId]);
             }
+        }
+
+        return $currencies;
+    }
+
+    private function updatePaymentSystemCurrencies(int $id, array $currencies, ?string $defaultCurrency): void
+    {
+        $this->query(
+            'UPDATE bot_payment_systems SET currencies = ?, default_currency = ? WHERE {{store}} = store_id AND id = ?',
+            [json_encode(array_values($currencies), JSON_THROW_ON_ERROR), $defaultCurrency, $id],
+        );
+    }
+
+    private function removePaymentSystemCurrency(array $system, string $currency): void
+    {
+        $remaining = array_values(array_filter(
+            $this->paymentSystemCurrencies($system),
+            static fn (string $code): bool => $code !== $currency,
+        ));
+        $default = in_array((string) ($system['default_currency'] ?? ''), $remaining, true)
+            ? (string) $system['default_currency']
+            : ($remaining[0] ?? null);
+        $this->updatePaymentSystemCurrencies((int) $system['id'], $remaining, $default);
+    }
+
+    private function appendPaymentSystemCurrency(array $system, string $currency): void
+    {
+        $active = $this->paymentSystemCurrencies($system);
+        if (! in_array($currency, $active, true)) {
+            $active[] = $currency;
+        }
+        $default = ($system['default_currency'] ?? '') !== '' ? (string) $system['default_currency'] : $currency;
+        $this->updatePaymentSystemCurrencies((int) $system['id'], $active, $default);
+    }
+
+    private function checkoutSettings(int $user, int $page = 0): void
+    {
+        $this->saveSession($user, null);
+        $limit = BotConfig::PAGE + 1;
+        $systems = $this->query(
+            'SELECT * FROM {{read:payment_systems}} ORDER BY id LIMIT ? OFFSET ?',
+            [$limit, $page * BotConfig::PAGE],
+        )->fetchAll();
+        $buttons = [];
+        foreach (array_slice($systems, 0, BotConfig::PAGE) as $system) {
+            $prefix = $this->paymentSystemCurrencies($system) === [] ? '⏸ ' : '';
+            $buttons[] = [$this->button($prefix.$system['title'], "ps_view:{$system['id']}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_ps_add'), 'ps_add')];
+
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'pay_intro');
+        if ($systems === [] && $page === 0) {
+            $text .= "\n\n".$this->adminUi($user, 'pay_empty_note');
+        }
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📁', '💳']);
+
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, 'ps_list:', $page, count($systems) === $limit, [$this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')], true),
+            entities: $entities ?: null,
+        );
+    }
+
+    private function addPaymentSystemMenu(int $user): void
+    {
+        $this->saveSession($user, null);
+        $buttons = [];
+        foreach (self::PAYMENT_SYSTEM_TYPES as $provider => $meta) {
+            $buttons[] = [$this->button($meta['default_title'], "ps_create:{$provider}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
+
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'pay_ps_add_title');
+        $this->send($user, $text, $buttons, entities: $this->boldEntitiesForLines($text, ['🗂', '📁', '💳', '🆕']) ?: null);
+    }
+
+    private function createPaymentSystem(int $user, string $provider): void
+    {
+        $meta = self::PAYMENT_SYSTEM_TYPES[$provider] ?? null;
+        if ($meta === null) {
+            return;
+        }
+        $id = $this->transaction(function () use ($provider, $meta): int {
+            $publicId = $this->generatePublicId('ps_', 'payment_systems');
             $this->query(
-                "UPDATE bot_automation_jobs SET state = 'skipped' WHERE {{store}} = store_id AND user_id = ? AND state = 'pending' AND event_key LIKE ?",
-                [$user, "test_purchase:{$user}:%"],
+                'INSERT INTO bot_payment_systems (store_id, id, public_id, provider, title, default_currency, currencies, created_at)
+                 VALUES ({{store}}, {{next:payment_systems}}, ?, ?, ?, ?, ?, ?)',
+                [
+                    $publicId,
+                    $provider,
+                    $meta['default_title'],
+                    $meta['default_currency'],
+                    json_encode($meta['currencies'], JSON_THROW_ON_ERROR),
+                    time(),
+                ],
             );
 
-            foreach (array_unique(array_map('intval', $affectedCourses)) as $courseId) {
-                if ($this->row('SELECT 1 FROM {{read:access_grants}} WHERE user_id = ? AND course_id = ? LIMIT 1', [$user, $courseId])) {
-                    continue;
-                }
-                $this->query(
-                    'DELETE FROM bot_progress WHERE {{store}} = store_id AND user_id = ? AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)',
-                    [$user, $courseId],
-                );
-                $this->query(
-                    'DELETE FROM bot_notifications WHERE {{store}} = store_id AND user_id = ? AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)',
-                    [$user, $courseId],
-                );
-                $this->query('DELETE FROM bot_managed_access WHERE {{store}} = store_id AND user_id = ? AND course_id = ?', [$user, $courseId]);
-                $this->query('DELETE FROM bot_enrollments WHERE {{store}} = store_id AND user_id = ? AND course_id = ?', [$user, $courseId]);
-            }
+            return (int) $this->database->lastInsertId();
         });
 
-        $this->testPaymentSettings($user, $this->adminUi($user, 'pay_test_reset_done'));
+        $this->paymentSystemCard($user, $id);
     }
 
-    private function externalCourse(int $user, int $id): void
+    private function paymentSystemCard(int $user, int $id): void
     {
-        $course = $this->getCourse($id);
-        if (! $course || ! $this->checkout) {
-            return;
-        }
         $this->saveSession($user, null);
-        $prices = [];
-        $buttons = [];
-        foreach (array_unique(['USD', ...array_values(PaymentGateways::CURRENCIES)]) as $currency) {
-            $cents = $this->checkout->price($id, $currency);
-            if ($cents !== null) {
-                $prices[] = CheckoutService::textAmount($cents).' '.$currency;
+        $system = $this->paymentSystemById($id);
+        if (! $system) {
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        $meta = self::PAYMENT_SYSTEM_TYPES[$system['provider']] ?? null;
+        $typeName = $meta['name'] ?? $system['provider'];
+        $supported = $meta['currencies'] ?? [];
+        $active = $this->paymentSystemCurrencies($system);
+        $missing = array_values(array_diff($supported, $active));
+        $defaultLabel = ($system['default_currency'] ?? '') !== ''
+            ? $this->paymentSystemCurrencyLabel((string) $system['default_currency'])
+            : $this->adminUi($user, 'pay_ps_none');
+        $currenciesBlock = $active === []
+            ? $this->adminUi($user, 'pay_ps_currencies_none')
+            : implode("\n", array_map(fn (string $code): string => '— '.$this->paymentSystemCurrencyLabel($code), $active));
+
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'pay_ps_card', [
+            'type' => $typeName,
+            'public_id' => $system['public_id'],
+            'title' => $system['title'],
+            'default_currency' => $defaultLabel,
+            'currencies' => $currenciesBlock,
+        ]);
+        $entities = $this->boldEntitiesForLines($text, [
+            '🗂',
+            '📁',
+            '💳',
+            $this->adminUi($user, 'product_info_heading'),
+            $this->adminUi($user, 'pay_ps_currencies_hdr'),
+        ]);
+
+        $row1 = [$this->button($this->adminUi($user, 'btn_prod_rename'), "ps_rename:{$id}")];
+        if ($active !== [] && $missing === []) {
+            $row1[] = $this->button($this->adminUi($user, 'btn_ps_del_currency'), "ps_cur_del:{$id}");
+        } elseif ($active === [] && $missing !== []) {
+            $row1[] = $this->button($this->adminUi($user, 'btn_ps_add_currency'), "ps_cur_add:{$id}");
+        }
+        $buttons = [$row1];
+        if ($active !== [] && $missing !== []) {
+            $buttons[] = [
+                $this->button($this->adminUi($user, 'btn_ps_add_currency'), "ps_cur_add:{$id}"),
+                $this->button($this->adminUi($user, 'btn_ps_del_currency'), "ps_cur_del:{$id}"),
+            ];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
+
+        $this->send($user, $text, $buttons, entities: $entities ?: null);
+    }
+
+    private function beginPaymentSystemRename(int $user, int $id): void
+    {
+        if (! $this->paymentSystemById($id)) {
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_rename', 'id' => $id]);
+        $this->send($user, $this->adminUi($user, 'pay_ps_rename_prompt'), [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "ps_view:{$id}")],
+        ]);
+    }
+
+    private function savePaymentSystemTitle(int $user, array $session, string $text): void
+    {
+        $id = (int) ($session['id'] ?? 0);
+        if (! $this->paymentSystemById($id)) {
+            $this->saveSession($user, null);
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
+            $this->send($user, $this->adminUi($user, 'pay_ps_rename_invalid'));
+
+            return;
+        }
+        $this->query('UPDATE bot_payment_systems SET title = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
+        $this->paymentSystemCard($user, $id);
+    }
+
+    private function deletePaymentSystemCurrency(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system) {
+            return;
+        }
+        $active = $this->paymentSystemCurrencies($system);
+        if (count($active) <= 1) {
+            if ($active !== []) {
+                $this->removePaymentSystemCurrency($system, $active[0]);
             }
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_price_cur', ['currency' => $currency]), "ext_currency:{$id}.{$currency}")];
+            $this->paymentSystemCard($user, $id);
+
+            return;
         }
-        foreach (PaymentGateways::CATALOG as $provider => $field) {
-            $configured = $this->checkout->courseProduct($id, $provider) !== null;
-            $label = CheckoutService::PROVIDERS[$provider].' · '.$this->adminUi($user, $configured ? 'prod_linked' : 'prod_link');
-            $buttons[] = [$this->button($label, "ext_product:{$id}.{$provider}")];
+        $buttons = array_map(
+            fn (string $code): array => [$this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_del_pick:{$id}.{$code}")],
+            $active,
+        );
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")];
+        $this->send($user, $this->adminUi($user, 'pay_ps_cur_del_title'), $buttons);
+    }
+
+    private function pickDeletePaymentSystemCurrency(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([A-Z]{2,12})$/D', $argument, $match)) {
+            return;
         }
-        $text = $this->adminUi($user, 'ext_course_title', [
-            'title' => $course['title'],
-            'prices' => $prices ? implode(', ', $prices) : $this->adminUi($user, 'ext_prices_unset'),
-        ]);
-        $available = $this->checkout->available($id);
-        if ($course['published'] && $available) {
-            if (isset($available['test'])) {
-                $text .= $this->adminUi($user, 'ext_test_enabled');
+        $id = (int) $match[1];
+        $system = $this->paymentSystemById($id);
+        if (! $system) {
+            return;
+        }
+        $this->removePaymentSystemCurrency($system, $match[2]);
+        $this->paymentSystemCard($user, $id);
+    }
+
+    private function addPaymentSystemCurrency(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system) {
+            return;
+        }
+        $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
+        $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
+        if (count($missing) <= 1) {
+            if ($missing !== []) {
+                $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
-            $text .= $this->adminUi($user, 'ext_sales_url', ['url' => $this->checkout->link('course', ['course' => $id])]);
-        } else {
-            $text .= $this->adminUi($user, 'ext_sales_need');
+            $this->paymentSystemCard($user, $id);
+
+            return;
         }
-        $this->send($user, $text, [
-            ...$buttons,
-            [$this->button($this->adminUi($user, 'btn_payment_systems'), 'ext_cfg'), $this->button($this->adminUi($user, 'btn_web_orders'), "ext_orders:{$id}.0")],
-            [$this->button($this->adminUi($user, 'btn_to_course'), "admin_course:{$id}")],
-        ]);
+        $buttons = array_map(
+            fn (string $code): array => [$this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_add_pick:{$id}.{$code}")],
+            $missing,
+        );
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")];
+        $this->send($user, $this->adminUi($user, 'pay_ps_cur_add_title'), $buttons);
     }
 
-    private function beginExternalProduct(int $user, string $argument): void
+    private function pickAddPaymentSystemCurrency(int $user, string $argument): void
     {
-        if (! $this->checkout || ! preg_match('/^([1-9][0-9]{0,17})\.([a-z]+)$/D', $argument, $match)
-            || ! isset(PaymentGateways::CATALOG[$match[2]]) || ! $this->getCourse((int) $match[1])) {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([A-Z]{2,12})$/D', $argument, $match)) {
             return;
         }
-        $course = (int) $match[1];
-        $provider = $match[2];
-        $field = PaymentGateways::CATALOG[$provider];
-        $saved = $this->checkout->courseProduct($course, $provider);
-        $current = $saved === null ? '' : $this->adminUi($user, 'ext_prod_current', ['saved' => $saved]);
-        $this->saveSession($user, ['type' => 'checkout_product', 'course' => $course, 'provider' => $provider]);
-        $this->send($user, $this->adminUi($user, 'ext_prod_prompt', ['field' => $field]).$current, [
-            [$this->button($this->adminUi($user, 'btn_cancel'), "ext_course:{$course}")],
-        ]);
+        $id = (int) $match[1];
+        $system = $this->paymentSystemById($id);
+        if (! $system) {
+            return;
+        }
+        $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
+        if (in_array($match[2], $supported, true)) {
+            $this->appendPaymentSystemCurrency($system, $match[2]);
+        }
+        $this->paymentSystemCard($user, $id);
     }
 
-    private function saveExternalProduct(int $user, array $session, string $value): void
+    private function deletePaymentSystem(int $user, int $id, bool $confirmed): void
     {
-        $course = $session['course'];
-        $provider = $session['provider'];
-        if (! $this->checkout || ! $this->getCourse($course)) {
-            return;
-        }
-        if ($value !== '0' && ! PaymentGateways::validProduct($provider, $value)) {
-            $this->send($user, $this->adminUi($user, 'ext_prod_invalid'));
+        $system = $this->paymentSystemById($id);
+        if (! $system) {
+            $this->checkoutSettings($user);
 
             return;
         }
-        $this->checkout->setCourseProduct($course, $provider, $value === '0' ? null : $value);
-        $this->externalCourse($user, $course);
-    }
-
-    private function chooseExternalCurrency(int $user, string $argument): void
-    {
-        if (preg_match('/^([1-9][0-9]{0,17})\.([A-Z]{3})$/D', $argument, $match)
-            && in_array($match[2], ['USD', ...array_values(PaymentGateways::CURRENCIES)], true)) {
-            $this->beginExternalPrice($user, (int) $match[1], $match[2]);
-        }
-    }
-
-    private function beginExternalPrice(int $user, int $course, string $currency = 'USD'): void
-    {
-        if (! $this->checkout || ! $this->getCourse($course)) {
-            return;
-        }
-        $this->saveSession($user, ['type' => 'checkout_price', 'course' => $course, 'currency' => $currency]);
-        $this->send($user, $this->adminUi($user, 'ext_price_prompt', ['currency' => $currency]), [
-            [$this->button($this->adminUi($user, 'btn_cancel'), "ext_course:{$course}")],
-        ]);
-    }
-
-    private function saveExternalPrice(int $user, int $course, string $amount, string $currency): void
-    {
-        if (! $this->checkout || ! $this->getCourse($course)) {
-            return;
-        }
-        $cents = CheckoutService::cents($amount);
-        if ($cents === null || ($currency === 'USD' && $cents > 0 && $cents < 50)) {
-            $this->send($user, $currency === 'USD'
-                ? $this->adminUi($user, 'ext_price_usd_invalid')
-                : $this->adminUi($user, 'ext_price_invalid', ['currency' => $currency]));
+        if (! $confirmed) {
+            $this->send($user, $this->adminUi($user, 'pay_ps_delete_confirm', ['title' => $system['title']]), [
+                [$this->button($this->adminUi($user, 'btn_confirm_delete'), "ps_del_yes:{$id}")],
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "ps_view:{$id}")],
+            ]);
 
             return;
         }
-        $this->checkout->setPrice($course, $cents, $currency);
-        $this->externalCourse($user, $course);
+        $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->checkoutSettings($user);
     }
 
     private function externalState(int $user, string $state): string

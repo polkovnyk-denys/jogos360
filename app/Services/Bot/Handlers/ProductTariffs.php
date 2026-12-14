@@ -89,23 +89,25 @@ trait ProductTariffs
         return "{$tariff['title']} | {$period} | {$price}";
     }
 
+    private function availableTariffCurrencies(): array
+    {
+        $active = $this->activePaymentSystemCurrencies();
+        $result = array_values(array_intersect(self::TARIFF_CURRENCIES, $active));
+        $result[] = 'FREE';
+
+        return $result;
+    }
+
     private function tariffCurrencyOptions(bool $forAdmin = true): array
     {
-        $rows = [];
-        $items = [
-            ['Telegram Stars ⭐', 'XTR'],
-            ['UAH', 'UAH'],
-            ['USD', 'USD'],
-            ['RUB', 'RUB'],
-            ['EUR', 'EUR'],
-            ['PLN', 'PLN'],
-            ['KZT', 'KZT'],
-            ['TRY', 'TRY'],
-            ['BYN', 'BYN'],
-            ['UZS', 'UZS'],
-            ['KGS', 'KGS'],
-            [$forAdmin ? '🎁 Бесплатно' : 'FREE', 'FREE'],
-        ];
+        $items = [];
+        foreach ($this->availableTariffCurrencies() as $currency) {
+            $items[] = match ($currency) {
+                'XTR' => ['Telegram Stars ⭐', 'XTR'],
+                'FREE' => [$forAdmin ? '🎁 Бесплатно' : 'FREE', 'FREE'],
+                default => [$currency, $currency],
+            };
+        }
 
         return array_chunk($items, 3);
     }
@@ -247,7 +249,7 @@ trait ProductTariffs
     {
         $session = $this->adminSessionData($user);
         if (($session['type'] ?? '') !== 'tariff_create' || ($session['step'] ?? '') !== 'currency'
-            || ! in_array($currency, self::TARIFF_CURRENCIES, true)) {
+            || ! in_array($currency, $this->availableTariffCurrencies(), true)) {
             return;
         }
         $productId = (int) $session['product_id'];
@@ -306,9 +308,10 @@ trait ProductTariffs
             );
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$product['id']}.{$folderId}.0")];
+        $promptKey = count($this->availableTariffCurrencies()) > 1 ? 'tariff_choose_currency' : 'tariff_choose_currency_empty';
         $text = $this->productHeader($user, $product)
             ."\n\n".$this->adminUi($user, 'tariff_new_heading')
-            ."\n\n".$this->adminUi($user, 'tariff_choose_currency');
+            ."\n\n".$this->adminUi($user, $promptKey);
         $this->send($user, $text, $buttons, entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
     }
 
@@ -593,15 +596,20 @@ trait ProductTariffs
             return;
         }
 
+        if (($field === 'price' || $field === 'trial_price') && $this->resolveEditableTariffCurrency($tariff['currency']) === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'tariff_choose_currency_empty'), [
+                [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")],
+            ]);
+
+            return;
+        }
+
         $prompt = match ($field) {
             'title' => $this->adminUi($user, 'tariff_prompt_title'),
-            'price' => $tariff['currency'] === 'XTR'
-                ? $this->adminUi($user, 'tariff_prompt_price_stars')
-                : $this->adminUi($user, 'tariff_prompt_price_fiat', ['currency' => $tariff['currency']]),
+            'price' => $this->tariffPricePrompt($user, $tariff['currency'], false),
             'trial_days' => $this->adminUi($user, 'tariff_prompt_trial_days'),
-            'trial_price' => $tariff['currency'] === 'XTR'
-                ? $this->adminUi($user, 'tariff_prompt_trial_price_stars')
-                : $this->adminUi($user, 'tariff_prompt_trial_price_fiat', ['currency' => $tariff['currency']]),
+            'trial_price' => $this->tariffPricePrompt($user, $tariff['currency'], true),
             default => $this->adminUi($user, 'tariff_prompt_days'),
         };
         $this->send($user, $prompt, [
@@ -628,7 +636,14 @@ trait ProductTariffs
             }
             $this->query('UPDATE bot_tariffs SET title = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
         } elseif ($field === 'price' || $field === 'trial_price') {
-            $currency = $tariff['currency'] === 'FREE' ? 'USD' : $tariff['currency'];
+            $currency = $this->resolveEditableTariffCurrency($tariff['currency']);
+            if ($currency === null) {
+                $this->send($user, $this->adminUi($user, 'tariff_choose_currency_empty'), [
+                    [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariff:{$id}")],
+                ]);
+
+                return;
+            }
             $amount = $this->parseTariffAmount($currency, $text);
             if ($amount === null) {
                 $this->send($user, $currency === 'XTR'
@@ -638,7 +653,7 @@ trait ProductTariffs
                 return;
             }
             $col = $field === 'price' ? 'amount' : 'trial_amount';
-            $this->query("UPDATE bot_tariffs SET {$col} = ?, currency = ? WHERE {{store}} = store_id AND id = ?", [$amount, $amount === 0 && $tariff['currency'] === 'FREE' ? 'FREE' : $currency, $id]);
+            $this->query("UPDATE bot_tariffs SET {$col} = ?, currency = ? WHERE {{store}} = store_id AND id = ?", [$amount, $currency, $id]);
         } elseif ($field === 'days') {
             $days = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 3650]]);
             if ($days === false) {
@@ -661,6 +676,32 @@ trait ProductTariffs
         $this->tariffCard($user, $id);
     }
 
+    private function resolveEditableTariffCurrency(string $currentCurrency): ?string
+    {
+        if ($currentCurrency !== 'FREE') {
+            return $currentCurrency;
+        }
+        $paid = array_values(array_diff($this->availableTariffCurrencies(), ['FREE']));
+        if ($paid === []) {
+            return null;
+        }
+
+        return in_array('USD', $paid, true) ? 'USD' : $paid[0];
+    }
+
+    private function tariffPricePrompt(int $user, string $currentCurrency, bool $trial): string
+    {
+        $resolved = $this->resolveEditableTariffCurrency($currentCurrency);
+        if ($resolved === null) {
+            return $this->adminUi($user, 'tariff_choose_currency_empty');
+        }
+        if ($resolved === 'XTR') {
+            return $this->adminUi($user, $trial ? 'tariff_prompt_trial_price_stars' : 'tariff_prompt_price_stars');
+        }
+
+        return $this->adminUi($user, $trial ? 'tariff_prompt_trial_price_fiat' : 'tariff_prompt_price_fiat', ['currency' => $resolved]);
+    }
+
     private function editTariffCurrencyMenu(int $user, int $id): void
     {
         if (! $this->getTariff($id)) {
@@ -674,13 +715,14 @@ trait ProductTariffs
             );
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")];
-        $this->send($user, $this->adminUi($user, 'tariff_choose_currency'), $buttons);
+        $promptKey = count($this->availableTariffCurrencies()) > 1 ? 'tariff_choose_currency' : 'tariff_choose_currency_empty';
+        $this->send($user, $this->adminUi($user, $promptKey), $buttons);
     }
 
     private function setTariffCurrency(int $user, string $argument): void
     {
         if (! preg_match('/^([1-9][0-9]{0,17})\.([A-Z]+)$/D', $argument, $match)
-            || ! in_array($match[2], self::TARIFF_CURRENCIES, true)) {
+            || ! in_array($match[2], $this->availableTariffCurrencies(), true)) {
             return;
         }
         $id = (int) $match[1];
