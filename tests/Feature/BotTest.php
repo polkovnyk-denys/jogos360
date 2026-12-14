@@ -3184,7 +3184,9 @@ final class BotTest extends TestCase
         // Step 3: Select primary currency from full 4-column palette -> creates bot_payment_systems row and opens card
         $step3 = $lastFor(540);
         $kb = $step3['reply_markup']['inline_keyboard'];
-        $this->assertSame(['🇷🇺 RUB', '🇺🇸 USD', '🇪🇺 EUR', '🇺🇦 UAH'], array_column($kb[0], 'text'));
+        $this->assertSame(['🇺🇸 USD', '🇪🇺 EUR', '🇺🇦 UAH', '🇰🇿 KZT'], array_column($kb[0], 'text'));
+        $this->assertSame(['🇦🇲 AMD', '🇵🇱 PLN', '🇹🇯 TJS', '🇬🇪 GEL'], array_column($kb[2], 'text'));
+        $this->assertSame(['🇯🇵 JPY', '🇹🇷 TRY', 'RUB', '🇧🇷 BRL'], array_column($kb[3], 'text'));
         $this->assertSame(['BTC', 'ETH'], array_slice(array_column($kb[6], 'text'), 2));
         $this->assertSame(['SOL', 'BLKSWN', '⭐ XTR'], array_column($kb[10], 'text'));
         $this->assertContains("p{$projectId}|ps_cur_new:UAH", $callbacks($step3));

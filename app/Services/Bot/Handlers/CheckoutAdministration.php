@@ -13,10 +13,10 @@ use PDO;
 trait CheckoutAdministration
 {
     private const MANUAL_CURRENCIES = [
-        'RUB', 'USD', 'EUR', 'UAH',
-        'KZT', 'BYN', 'KGS', 'BGN',
-        'AZN', 'AMD', 'PLN', 'TJS',
-        'GEL', 'JPY', 'TRY', 'BRL',
+        'USD', 'EUR', 'UAH', 'KZT',
+        'BYN', 'KGS', 'BGN', 'AZN',
+        'AMD', 'PLN', 'TJS', 'GEL',
+        'JPY', 'TRY', 'RUB', 'BRL',
         'CAD', 'MDL', 'CHF', 'UZS',
         'CZK', 'GBP', 'IDR', 'KRW',
         'RON', 'THB', 'BTC', 'ETH',
@@ -36,7 +36,7 @@ trait CheckoutAdministration
         'manual' => [
             'name' => 'Manual Pay',
             'default_title' => 'Manual Pay',
-            'default_currency' => 'RUB',
+            'default_currency' => 'USD',
             'currencies' => self::MANUAL_CURRENCIES,
         ],
     ];
@@ -51,7 +51,6 @@ trait CheckoutAdministration
         return match ($currency) {
             'XTR' => '⭐ XTR',
             'FREE' => '🎁 FREE',
-            'RUB' => '🇷🇺 RUB',
             'USD' => '🇺🇸 USD',
             'EUR' => '🇪🇺 EUR',
             'UAH' => '🇺🇦 UAH',

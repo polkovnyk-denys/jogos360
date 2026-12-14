@@ -13,10 +13,10 @@ trait ProductTariffs
 {
     private const TARIFF_CURRENCIES = [
         'XTR',
-        'RUB', 'USD', 'EUR', 'UAH',
-        'KZT', 'BYN', 'KGS', 'BGN',
-        'AZN', 'AMD', 'PLN', 'TJS',
-        'GEL', 'JPY', 'TRY', 'BRL',
+        'USD', 'EUR', 'UAH', 'KZT',
+        'BYN', 'KGS', 'BGN', 'AZN',
+        'AMD', 'PLN', 'TJS', 'GEL',
+        'JPY', 'TRY', 'RUB', 'BRL',
         'CAD', 'MDL', 'CHF', 'UZS',
         'CZK', 'GBP', 'IDR', 'KRW',
         'RON', 'THB', 'BTC', 'ETH',
