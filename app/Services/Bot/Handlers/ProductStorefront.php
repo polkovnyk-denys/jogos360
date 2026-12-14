@@ -244,24 +244,26 @@ trait ProductStorefront
         if ($amount === 0 || $tariff['currency'] === 'FREE') {
             $buttons[] = [$this->button($this->ui($user, $promo !== null ? 'promo_free_checkout' : 'enroll_free'), "buy_tariff:{$tariffId}{$suffix}")];
         } elseif ($tariff['currency'] === 'XTR') {
-            if ($this->paymentsEnabled()) {
+            if ($this->tariffAllowsStars($tariff)) {
                 $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $amount]), "buy_tariff:{$tariffId}{$suffix}")];
             }
-            foreach ($this->manualPaymentSystemsForCurrency('XTR') as $manualPs) {
-                $buttons[] = [$this->button($manualPs['title'], "buy_manual:{$tariffId}.{$manualPs['id']}{$suffix}")];
+            foreach ($this->tariffAllowedPaymentSystems($tariff, 'XTR') as $system) {
+                if ($system['provider'] === 'manual') {
+                    $buttons[] = [$this->button($system['title'], "buy_manual:{$tariffId}.{$system['id']}{$suffix}")];
+                }
             }
         } else {
-            foreach ($this->manualPaymentSystemsForCurrency($tariff['currency']) as $manualPs) {
-                $buttons[] = [$this->button($manualPs['title'], "buy_manual:{$tariffId}.{$manualPs['id']}{$suffix}")];
-            }
-            $cryptoSystems = $this->paymentSystemsForCurrency('crypto', $tariff['currency']);
-            foreach ($cryptoSystems as $cryptoPs) {
-                $buttons[] = [$this->button($cryptoPs['title'], "buy_crypto:{$tariffId}.{$cryptoPs['id']}{$suffix}")];
+            foreach ($this->tariffAllowedPaymentSystems($tariff) as $system) {
+                if ($system['provider'] === 'manual') {
+                    $buttons[] = [$this->button($system['title'], "buy_manual:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'crypto') {
+                    $buttons[] = [$this->button($system['title'], "buy_crypto:{$tariffId}.{$system['id']}{$suffix}")];
+                }
             }
             if ($this->checkout !== null) {
                 $available = $this->checkout->availableForTariff($tariffId, $tariff['currency'], (int) ($tariff['kind'] === 'trial' ? $tariff['trial_amount'] : $tariff['amount']));
                 unset($available['test']);
-                if ($cryptoSystems !== []) {
+                if ($this->hasActivePaymentSystem('crypto', $tariff['currency'])) {
                     unset($available['crypto']);
                 }
                 if ($available !== []) {
@@ -276,7 +278,7 @@ trait ProductStorefront
         if ($this->isTestPaymentEnabled()) {
             $buttons[] = [$this->button($this->ui($user, 'test_enroll'), "test_buy_tariff:{$tariffId}")];
         }
-        if ($buttons === [] && ! ($tariff['currency'] === 'XTR' && $this->paymentsEnabled())) {
+        if ($buttons === []) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
                 [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
             ]);
@@ -322,7 +324,7 @@ trait ProductStorefront
             return;
         }
 
-        if ($tariff['currency'] !== 'XTR' || ! $this->paymentsEnabled()) {
+        if ($tariff['currency'] !== 'XTR' || ! $this->tariffAllowsStars($tariff)) {
             $this->customerTariff($user, $argument);
 
             return;
@@ -435,7 +437,8 @@ trait ProductStorefront
         if (! $system
             || $system['provider'] !== 'manual'
             || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
-            || $details === '') {
+            || $details === ''
+            || ! $this->isPaymentSystemAllowedForTariff($tariff, $psId)) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
                 [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
             ]);
@@ -513,7 +516,8 @@ trait ProductStorefront
             || ! $tariff['enabled']
             || ! $system
             || $system['provider'] !== 'manual'
-            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)) {
+            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
+            || ! $this->isPaymentSystemAllowedForTariff($tariff, $psId)) {
             $this->clearSubscriberState($user);
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
                 [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
@@ -662,7 +666,8 @@ trait ProductStorefront
         if (! $system
             || $system['provider'] !== 'crypto'
             || $token === null
-            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)) {
+            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
+            || ! $this->isPaymentSystemAllowedForTariff($tariff, $psId)) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
                 [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
             ]);

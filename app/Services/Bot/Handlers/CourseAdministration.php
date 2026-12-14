@@ -74,6 +74,8 @@ trait CourseAdministration
             'tariff_res' => $this->tariffResourcesPair($user, $argument),
             'tariff_res_toggle' => $this->toggleTariffResource($user, $argument),
             'tariff_res_all' => $this->resetTariffResources($user, $id),
+            'tariff_pay' => $this->tariffPaymentsPair($user, $argument),
+            'tariff_pay_toggle' => $this->toggleTariffPaymentMethod($user, $argument),
             'prod_folder_new' => $this->beginFolderCreate($user, $id),
             'prod_folder_rename' => $this->beginFolderRename($user, $id),
             'prod_folder_del' => $this->deleteTariffFolder($user, $id),
@@ -252,6 +254,13 @@ trait CourseAdministration
     {
         if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
             $this->tariffResources($user, (int) $match[1], (int) $match[2]);
+        }
+    }
+
+    private function tariffPaymentsPair(int $user, string $argument): void
+    {
+        if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            $this->tariffPayments($user, (int) $match[1], (int) $match[2]);
         }
     }
 

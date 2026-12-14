@@ -283,6 +283,7 @@ final class CourseBot
                 'prod_tariff_kind', 'prod_tariff_cur', 'prod_tariff_days', 'prod_tariff', 'tariff_edit', 'tariff_cur',
                 'tariff_cur_set', 'tariff_folder', 'tariff_folder_set', 'tariff_toggle', 'tariff_ext', 'tariff_ext_set',
                 'tariff_orders', 'tariff_del', 'tariff_del_yes', 'tariff_res', 'tariff_res_toggle', 'tariff_res_all',
+                'tariff_pay', 'tariff_pay_toggle',
                 'prod_folder_new', 'prod_folder_rename', 'prod_folder_del',
                 'prod_notify', 'prod_notify_card', 'prod_notify_edit', 'prod_notify_del_media', 'prod_notify_days',
                 'prod_notify_toggle', 'prod_notify_preview', 'prod_notify_del', 'prod_notify_new', 'prod_notify_type',

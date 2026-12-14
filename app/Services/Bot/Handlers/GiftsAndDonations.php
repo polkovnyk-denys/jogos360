@@ -272,7 +272,7 @@ trait GiftsAndDonations
             $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
             $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
             $term = BotLocale::duration($locale, $days);
-            if ($tariff['currency'] === 'XTR' && $amount > 0 && $this->paymentsEnabled()) {
+            if ($tariff['currency'] === 'XTR' && $amount > 0 && $this->tariffAllowsStars($tariff)) {
                 $buttons[] = [$this->button("🎁 {$tariff['title']} · {$term} ({$amount} ⭐)", "gift_tariff_stars:{$tariff['id']}")];
             } elseif ($this->checkout !== null && ! in_array($tariff['currency'], ['XTR', 'FREE'], true) && $amount > 0
                 && $this->checkout->availableForTariff((int) $tariff['id'], $tariff['currency'], $amount)) {
@@ -302,7 +302,7 @@ trait GiftsAndDonations
         $amount = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount']) : 0;
         $days = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days']) : 0;
         if (! $product || ! $product['published'] || ! $tariff['enabled'] || $tariff['currency'] !== 'XTR' || $amount <= 0
-            || ! $this->giftsEnabled() || ! $this->paymentsEnabled()) {
+            || ! $this->giftsEnabled() || ! $this->tariffAllowsStars($tariff)) {
             return;
         }
         $courseIds = $this->tariffEffectiveCourseIds((int) $product['id'], $tariffId);

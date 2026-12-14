@@ -800,7 +800,10 @@ trait CheckoutAdministration
 
             return;
         }
-        $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND payment_system_id = ?', [$id]);
+            $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
+        });
         if ($system['provider'] === 'crypto' && $this->checkout !== null && ! $this->hasAnyPaymentSystem('crypto')) {
             $this->checkout->setProviderEnabled('crypto', false);
         }
@@ -826,18 +829,28 @@ trait CheckoutAdministration
         return (bool) $this->row('SELECT 1 FROM {{read:payment_systems}} WHERE provider = ? LIMIT 1', [$provider]);
     }
 
-    /** Resolve all configured payment systems for a provider that accept the given currency. */
-    private function paymentSystemsForCurrency(string $provider, string $currency): array
+    private function isPaymentSystemReadyForCurrency(array $system, string $currency): bool
     {
+        if (! in_array($currency, $this->paymentSystemCurrencies($system), true)) {
+            return false;
+        }
+
+        return match ($system['provider']) {
+            'manual' => trim((string) ($system['details'] ?? '')) !== '',
+            'crypto' => $this->unsealPaymentSystemToken($system) !== null,
+            default => true,
+        };
+    }
+
+    /** Resolve all configured payment systems that are ready to accept the given currency. */
+    private function activePaymentSystemsForCurrency(string $currency): array
+    {
+        if ($currency === '' || $currency === 'FREE') {
+            return [];
+        }
         $matched = [];
         foreach ($this->paymentSystems() as $system) {
-            if ($system['provider'] !== $provider) {
-                continue;
-            }
-            if ($provider === 'crypto' && $this->unsealPaymentSystemToken($system) === null) {
-                continue;
-            }
-            if (in_array($currency, $this->paymentSystemCurrencies($system), true)) {
+            if ($this->isPaymentSystemReadyForCurrency($system, $currency)) {
                 $matched[] = $system;
             }
         }
@@ -845,9 +858,67 @@ trait CheckoutAdministration
         return $matched;
     }
 
+    /** Resolve all configured payment systems for a provider that accept the given currency. */
+    private function paymentSystemsForCurrency(string $provider, string $currency): array
+    {
+        return array_values(array_filter(
+            $this->activePaymentSystemsForCurrency($currency),
+            static fn (array $system): bool => $system['provider'] === $provider,
+        ));
+    }
+
     private function manualPaymentSystemsForCurrency(string $currency): array
     {
         return $this->paymentSystemsForCurrency('manual', $currency);
+    }
+
+    private function tariffSelectedPaymentSystemIds(int $tariffId): array
+    {
+        return array_map('intval', $this->query(
+            'SELECT payment_system_id FROM {{read:tariff_payment_systems}} WHERE tariff_id = ? ORDER BY payment_system_id',
+            [$tariffId],
+        )->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /** Resolve compatible payment systems allowed for a specific tariff (all compatible by default). */
+    private function tariffAllowedPaymentSystems(array $tariff, ?string $currency = null): array
+    {
+        $targetCurrency = $currency ?? (string) ($tariff['currency'] ?? '');
+        $compatible = $this->activePaymentSystemsForCurrency($targetCurrency);
+        if (! ($tariff['restrict_payments'] ?? false)) {
+            return $compatible;
+        }
+        $allowedIds = array_flip($this->tariffSelectedPaymentSystemIds((int) $tariff['id']));
+
+        return array_values(array_filter(
+            $compatible,
+            static fn (array $system): bool => isset($allowedIds[(int) $system['id']]),
+        ));
+    }
+
+    private function isPaymentSystemAllowedForTariff(array $tariff, int $paymentSystemId): bool
+    {
+        foreach ($this->tariffAllowedPaymentSystems($tariff) as $system) {
+            if ((int) $system['id'] === $paymentSystemId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function tariffAllowsStars(array $tariff): bool
+    {
+        if ((string) ($tariff['currency'] ?? '') !== 'XTR') {
+            return false;
+        }
+        foreach ($this->tariffAllowedPaymentSystems($tariff, 'XTR') as $system) {
+            if ($system['provider'] === 'stars') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function cryptoProjectKey(): ?string

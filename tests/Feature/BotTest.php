@@ -3822,6 +3822,152 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'crypto', 'enabled' => 0]);
     }
 
+    public function test_tariff_payment_methods_configuration_filters_buyer_checkout_options(): void
+    {
+        config(['app.url' => 'https://bot.test', 'bot.webhook_url' => 'https://bot.test/api/bot/telegram', 'bot.checkout_url' => '']);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot995:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 995, 'is_bot' => true, 'username' => 'tariffpay_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = static function (int $chatId): array {
+            $last = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last();
+
+            return $last ? $last[0]->data() : [];
+        };
+        $callbacks = static fn (array $payload): array => array_merge(...array_map(
+            static fn (array $row): array => array_values(array_filter(array_map(static fn (array $b): ?string => $b['callback_data'] ?? null, $row))),
+            $payload['reply_markup']['inline_keyboard'] ?? [],
+        ));
+
+        $push($this->message(17, '/add_author 570', 1));
+        $push($this->message(570, '/start', 2));
+        $push($this->telegramCallback(570, 'set_language:ru', 3));
+        $push($this->telegramCallback(570, 'connect_project', 4));
+        $push($this->message(570, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(570, "p{$projectId}|connect_bot", 6));
+        $push($this->message(570, '995:tariff_pay_bot_secret', 7));
+
+        // Connect Telegram Stars, Manual Pay (USD), and CryptoBot (USD)
+        $push($this->telegramCallback(570, "p{$projectId}|ps_create:stars", 8));
+        $starsId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'stars')->value('id');
+
+        $push($this->telegramCallback(570, "p{$projectId}|ps_create:manual", 9));
+        $push($this->message(570, 'Оплатить Укр. картой', 10));
+        $push($this->message(570, '4441 1111 2222 3333', 11));
+        $push($this->telegramCallback(570, 'p'.$projectId.'|ps_cur_new:USD', 12));
+        $manualId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'manual')->value('id');
+
+        $push($this->telegramCallback(570, "p{$projectId}|ps_create:crypto", 13));
+        $push($this->message(570, '35523:BBpCq1jgQ2XTM0NJvuC52mVNkraj0lTLVNk', 14));
+        $cryptoId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'crypto')->value('id');
+
+        // Product with USD tariff (#1), XTR tariff (#2), and FREE tariff (#3)
+        $push($this->telegramCallback(570, "p{$projectId}|new_product", 15));
+        $push($this->message(570, 'Курс по растяжке', 16));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_res_quick:1", 17));
+        $push($this->message(570, 'Урок 1', 18));
+        $push($this->message(570, '0', 19));
+        $push($this->message(570, 'Инструкция', 20));
+
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_new:1.0", 21));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_kind:1.0.regular", 22));
+        $push($this->message(570, 'Базовый USD', 23));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_cur:USD", 24));
+        $push($this->message(570, '10', 25));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_days:30", 26));
+
+        $card = $lastFor(570);
+        $this->assertStringContainsString('— Методы оплаты: Все (2)', $card['text']);
+        $this->assertContains("p{$projectId}|tariff_pay:1.0", $callbacks($card));
+
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_new:1.0", 27));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_kind:1.0.regular", 28));
+        $push($this->message(570, 'Максимальный XTR', 29));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_cur:XTR", 30));
+        $push($this->message(570, '50', 31));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_days:30", 32));
+
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_new:1.0", 33));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_kind:1.0.regular", 34));
+        $push($this->message(570, 'Бесплатный', 35));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_cur:FREE", 36));
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff_days:30", 37));
+        $freeCard = $lastFor(570);
+        $this->assertStringContainsString('— Методы оплаты: Не требуются', $freeCard['text']);
+        $this->assertContains("p{$projectId}|tariff_pay:3.0", $callbacks($freeCard));
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay:3.0", 38));
+        $this->assertStringContainsString('Для бесплатного тарифа настройка способов оплаты не требуется.', $lastFor(570)['text']);
+
+        $push($this->telegramCallback(570, "p{$projectId}|prod_toggle:1", 39));
+
+        // Open Payment Methods on USD tariff -> shows Manual Pay and CryptoBot checked
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay:1.0", 40));
+        $payMenu = $lastFor(570);
+        $this->assertStringContainsString('📝 Редактирование тарифного плана: Базовый USD', $payMenu['text']);
+        $this->assertStringContainsString('Выберите способы оплаты:', $payMenu['text']);
+        $this->assertStringContainsString('Показаны способы оплаты для валюты USD.', $payMenu['text']);
+        $this->assertSame(["p{$projectId}|tariff_pay_toggle:1.{$manualId}.0", "p{$projectId}|tariff_pay_toggle:1.{$cryptoId}.0", "p{$projectId}|prod_tariff:1"], $callbacks($payMenu));
+        $this->assertSame('✅ Оплатить Укр. картой', $payMenu['reply_markup']['inline_keyboard'][0][0]['text']);
+        $this->assertSame('✅ CryptoBot', $payMenu['reply_markup']['inline_keyboard'][1][0]['text']);
+
+        // Uncheck CryptoBot -> CryptoBot loses ✅ and tariff card reflects 1 из 2
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:1.{$cryptoId}.0", 41));
+        $payMenuAfterUncheck = $lastFor(570);
+        $this->assertSame('✅ Оплатить Укр. картой', $payMenuAfterUncheck['reply_markup']['inline_keyboard'][0][0]['text']);
+        $this->assertSame('CryptoBot', $payMenuAfterUncheck['reply_markup']['inline_keyboard'][1][0]['text']);
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 1, 'restrict_payments' => 1]);
+        $this->assertDatabaseHas('bot_tariff_payment_systems', ['store_id' => $projectId, 'tariff_id' => 1, 'payment_system_id' => $manualId]);
+        $this->assertDatabaseMissing('bot_tariff_payment_systems', ['store_id' => $projectId, 'tariff_id' => 1, 'payment_system_id' => $cryptoId]);
+
+        $push($this->telegramCallback(570, "p{$projectId}|prod_tariff:1", 42));
+        $this->assertStringContainsString('— Методы оплаты: 1 из 2', $lastFor(570)['text']);
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(820, '/start', 1));
+        $buyerBot($this->telegramCallback(820, 'set_language:ru', 2));
+        $buyerBot($this->telegramCallback(820, 'tariff:1', 3));
+        $this->assertSame(["buy_manual:1.{$manualId}", 'product:1'], $callbacks($lastFor(820)));
+
+        // Direct callback to disabled CryptoBot method is rejected safely
+        $buyerBot($this->telegramCallback(820, "buy_crypto:1.{$cryptoId}", 4));
+        $this->assertDatabaseCount('bot_crypto_orders', 0);
+
+        // Disabling remaining method leaves 0 methods -> buyer sees sales_unavailable
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:1.{$manualId}.0", 43));
+        $buyerBot($this->telegramCallback(820, 'tariff:1', 5));
+        $this->assertSame(['product:1'], $callbacks($lastFor(820)));
+
+        // Enabling CryptoBot -> buyer sees ONLY CryptoBot
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:1.{$cryptoId}.0", 44));
+        $buyerBot($this->telegramCallback(820, 'tariff:1', 6));
+        $this->assertSame(["buy_crypto:1.{$cryptoId}", 'product:1'], $callbacks($lastFor(820)));
+
+        // XTR tariff (#2) still allows Stars until disabled per-tariff
+        $buyerBot($this->telegramCallback(820, 'tariff:2', 7));
+        $this->assertSame(['buy_tariff:2', 'product:1'], $callbacks($lastFor(820)));
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay:2.0", 45));
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:2.{$starsId}.0", 46));
+        $buyerBot($this->telegramCallback(820, 'tariff:2', 8));
+        $this->assertSame(['product:1'], $callbacks($lastFor(820)));
+        $buyerBot($this->telegramCallback(820, 'buy_tariff:2', 9));
+        $this->assertSame(['product:1'], $callbacks($lastFor(820)));
+
+        // Switching currency resets per-tariff payment restriction
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_cur_set:1.XTR", 47));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 1, 'currency' => 'XTR', 'restrict_payments' => 0]);
+        $this->assertDatabaseMissing('bot_tariff_payment_systems', ['store_id' => $projectId, 'tariff_id' => 1]);
+    }
+
     private function enableStarsPaymentSystem(int $storeId = 0): void
     {
         $nextId = 1 + (int) DB::table('bot_payment_systems')->where('store_id', $storeId)->max('id');

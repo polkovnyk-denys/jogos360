@@ -542,6 +542,22 @@ trait ProductTariffs
             ? $this->adminUi($user, 'tariff_res_selected_of', ['selected' => $selectedResourcesCount, 'total' => $allResourcesCount])
             : $this->adminUi($user, 'tariff_res_all_count', ['total' => $allResourcesCount]);
 
+        $isFreeTariff = $tariff['currency'] === 'FREE'
+            || ($tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] === 0 : (int) $tariff['amount'] === 0);
+        if ($isFreeTariff) {
+            $paymentsLabel = $this->adminUi($user, 'tariff_pay_not_required');
+        } else {
+            $compatibleCount = count($this->activePaymentSystemsForCurrency((string) $tariff['currency']));
+            $allowedCount = count($this->tariffAllowedPaymentSystems($tariff));
+            if ($compatibleCount === 0) {
+                $paymentsLabel = $this->adminUi($user, 'tariff_pay_none');
+            } elseif ($allowedCount === $compatibleCount) {
+                $paymentsLabel = $this->adminUi($user, 'tariff_res_all_count', ['total' => $compatibleCount]);
+            } else {
+                $paymentsLabel = $this->adminUi($user, 'tariff_res_selected_of', ['selected' => $allowedCount, 'total' => $compatibleCount]);
+            }
+        }
+
         $text = $this->productHeader($user, $product)
             ."\n\n".$this->adminUi($user, 'tariff_card_body', [
                 'title' => $tariff['title'],
@@ -550,6 +566,7 @@ trait ProductTariffs
                 'price' => $priceLabel,
                 'term' => $termLabel,
                 'resources' => $resourcesLabel,
+                'payments' => $paymentsLabel,
                 'folder' => $folder,
                 'status' => $statusLabel,
                 'trial' => $trialLine,
@@ -576,11 +593,13 @@ trait ProductTariffs
             $this->button($this->adminUi($user, 'btn_tariff_resources'), "tariff_res:{$id}.0"),
             $this->button($this->adminUi($user, 'btn_tariff_folder'), "tariff_folder:{$id}"),
         ];
-        $ordersRow = [$this->button($this->adminUi($user, 'btn_tariff_orders'), "tariff_orders:{$id}.0")];
+        $buttons[] = [
+            $this->button($this->adminUi($user, 'btn_tariff_payment_methods'), "tariff_pay:{$id}.0"),
+            $this->button($this->adminUi($user, 'btn_tariff_orders'), "tariff_orders:{$id}.0"),
+        ];
         if ($this->checkout !== null && $tariff['currency'] === 'USD') {
-            $ordersRow[] = $this->button($this->adminUi($user, 'btn_tariff_ext_catalog'), "tariff_ext:{$id}");
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_ext_catalog'), "tariff_ext:{$id}")];
         }
-        $buttons[] = $ordersRow;
         $buttons[] = [
             $this->button($this->adminUi($user, $tariff['enabled'] ? 'btn_disable' : 'btn_enable'), "tariff_toggle:{$id}"),
             $this->button($this->adminUi($user, 'btn_prod_delete'), "tariff_del:{$id}"),
@@ -745,11 +764,18 @@ trait ProductTariffs
         if (! $tariff) {
             return;
         }
-        if ($currency === 'FREE') {
-            $this->query('UPDATE bot_tariffs SET currency = ?, amount = 0, trial_amount = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
-        } else {
-            $this->query('UPDATE bot_tariffs SET currency = ? WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
-        }
+        $this->transaction(function () use ($currency, $tariff, $id): void {
+            if ($currency === 'FREE') {
+                $this->query('UPDATE bot_tariffs SET currency = ?, amount = 0, trial_amount = 0, restrict_payments = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
+                $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
+
+                return;
+            }
+            if ($currency !== $tariff['currency']) {
+                $this->query('UPDATE bot_tariffs SET currency = ?, restrict_payments = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
+                $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
+            }
+        });
         $this->tariffCard($user, $id);
     }
 
@@ -818,6 +844,7 @@ trait ProductTariffs
         $productId = (int) $tariff['product_id'];
         $folderId = (int) ($tariff['folder_id'] ?? 0);
         $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariffs WHERE {{store}} = store_id AND id = ?', [$id]);
@@ -922,6 +949,125 @@ trait ProductTariffs
             }
         });
         $this->tariffResources($user, $tariffId, 0);
+    }
+
+    /** Show per-tariff payment method toggles matching the tariff currency. */
+    private function tariffPayments(int $user, int $tariffId, int $page): void
+    {
+        $this->saveSession($user, null);
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        if (! $tariff || ! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $header = $this->productHeader($user, $product)
+            ."\n\n".$this->adminUi($user, 'tariff_payments_heading', ['title' => $tariff['title']]);
+        $isFreeTariff = $tariff['currency'] === 'FREE'
+            || ($tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] === 0 : (int) $tariff['amount'] === 0);
+        if ($isFreeTariff) {
+            $text = $header."\n\n".$this->adminUi($user, 'tariff_payments_free_note');
+            $this->send($user, $text, [
+                [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$tariffId}")],
+            ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '📝']) ?: null);
+
+            return;
+        }
+
+        $compatible = $this->activePaymentSystemsForCurrency((string) $tariff['currency']);
+        if ($compatible === []) {
+            $text = $header."\n\n".$this->adminUi($user, 'tariff_payments_empty', ['currency' => $tariff['currency']]);
+            $this->send($user, $text, [
+                [$this->button($this->adminUi($user, 'btn_payment_systems'), 'ext_cfg')],
+                [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$tariffId}")],
+            ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '📝']) ?: null);
+
+            return;
+        }
+
+        $allowedIds = array_flip(array_map(
+            static fn (array $system): int => (int) $system['id'],
+            $this->tariffAllowedPaymentSystems($tariff),
+        ));
+        $limit = BotConfig::PAGE + 1;
+        $slice = array_slice($compatible, $page * BotConfig::PAGE, $limit);
+        $buttons = [];
+        foreach (array_slice($slice, 0, BotConfig::PAGE) as $system) {
+            $prefix = isset($allowedIds[(int) $system['id']]) ? '✅ ' : '';
+            $buttons[] = [$this->button($prefix.$system['title'], "tariff_pay_toggle:{$tariffId}.{$system['id']}.{$page}")];
+        }
+
+        $text = $header."\n\n".$this->adminUi($user, 'tariff_payments_prompt');
+        if (count($this->paymentSystems()) > count($compatible)) {
+            $text .= "\n\n".$this->adminUi($user, 'tariff_payments_currency_hint', ['currency' => $tariff['currency']]);
+        }
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '📝']);
+
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, "tariff_pay:{$tariffId}.", $page, count($slice) === $limit, [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$tariffId}")], true),
+            entities: $entities ?: null,
+        );
+    }
+
+    private function toggleTariffPaymentMethod(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            return;
+        }
+        $tariffId = (int) $match[1];
+        $psId = (int) $match[2];
+        $page = (int) $match[3];
+
+        $ok = $this->transaction(function () use ($tariffId, $psId): bool {
+            $tariff = $this->getTariff($tariffId);
+            if (! $tariff) {
+                return false;
+            }
+            $compatibleIds = array_map(
+                static fn (array $system): int => (int) $system['id'],
+                $this->activePaymentSystemsForCurrency((string) $tariff['currency']),
+            );
+            if (! in_array($psId, $compatibleIds, true)) {
+                return false;
+            }
+            if (! ($tariff['restrict_payments'] ?? false)) {
+                $this->query('UPDATE bot_tariffs SET restrict_payments = 1 WHERE {{store}} = store_id AND id = ?', [$tariffId]);
+                foreach ($compatibleIds as $id) {
+                    if ($id !== $psId) {
+                        $this->query(
+                            'INSERT OR IGNORE INTO bot_tariff_payment_systems (store_id, tariff_id, payment_system_id) VALUES ({{store}}, ?, ?)',
+                            [$tariffId, $id],
+                        );
+                    }
+                }
+
+                return true;
+            }
+            $exists = $this->row(
+                'SELECT 1 FROM {{read:tariff_payment_systems}} WHERE tariff_id = ? AND payment_system_id = ?',
+                [$tariffId, $psId],
+            );
+            if ($exists) {
+                $this->query(
+                    'DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ? AND payment_system_id = ?',
+                    [$tariffId, $psId],
+                );
+            } else {
+                $this->query(
+                    'INSERT OR IGNORE INTO bot_tariff_payment_systems (store_id, tariff_id, payment_system_id) VALUES ({{store}}, ?, ?)',
+                    [$tariffId, $psId],
+                );
+            }
+
+            return true;
+        });
+
+        if ($ok) {
+            $this->tariffPayments($user, $tariffId, $page);
+        }
     }
 
     private function tariffExternalCatalogMenu(int $user, int $id): void
