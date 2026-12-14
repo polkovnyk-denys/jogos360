@@ -304,8 +304,8 @@ trait CheckoutAdministration
                 $hasMedia
                     ? $this->button($this->adminUi($user, 'btn_prod_media_del'), "ps_media_del:{$id}")
                     : $this->button($this->adminUi($user, 'btn_prod_media_add'), "ps_media_add:{$id}"),
+                $this->button($this->adminUi($user, 'btn_prod_preview'), "ps_preview:{$id}"),
             ];
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_preview'), "ps_preview:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
             $this->send($user, $text, $buttons, entities: $entities ?: null);

@@ -3220,6 +3220,10 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('— Медиа: Отсутствует', $card['text']);
         $this->assertStringContainsString("Реквизиты:\nБанк: ПриватБанк\nКарта: 4149 0000 1111 2222", $card['text']);
         $this->assertSame([
+            "p{$projectId}|ps_media_add:{$ps->id}",
+            "p{$projectId}|ps_preview:{$ps->id}",
+        ], array_column($card['reply_markup']['inline_keyboard'][2], 'callback_data'));
+        $this->assertSame([
             "p{$projectId}|ps_rename:{$ps->id}",
             "p{$projectId}|ps_details:{$ps->id}",
             "p{$projectId}|ps_cur_add:{$ps->id}",
