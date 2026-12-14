@@ -33,7 +33,9 @@ final class CryptoBotGateway extends Gateway
         } else {
             $body['currency_type'] = 'fiat';
             $body['fiat'] = $currency;
-            $body['accepted_assets'] = 'USDT,USDC,BTC,TON,ETH,LTC,BNB';
+            $body['accepted_assets'] = ($order['accepted_assets'] ?? '') !== ''
+                ? (string) $order['accepted_assets']
+                : 'USDT,USDC,BTC,TON,ETH,LTC,BNB';
         }
         if (($urls['status'] ?? '') !== '') {
             $body['paid_btn_name'] = 'callback';

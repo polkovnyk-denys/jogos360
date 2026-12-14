@@ -656,38 +656,35 @@ final class BotTest extends TestCase
         $push($this->message(45, '0', 12));
         $push($this->message(45, 'Контент урока', 13));
 
-        // Before adding Telegram Stars in Payment Systems, only FREE currency is available for tariffs
+        // Creating a tariff offers the full currency list even before payment systems are configured
         $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_new:1.0", 14));
         $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_kind:1.0.regular", 15));
-        $push($this->message(45, 'Тариф Стартовый', 16));
+        $push($this->message(45, 'Премиум доступ', 16));
         $currencyPrompt = $lastFor(45);
-        $this->assertStringContainsString('добавьте платёжную систему в разделе «💳 Платёжные системы»', $currencyPrompt['text']);
-        $this->assertSame(["p{$projectId}|prod_tariff_cur:FREE", "p{$projectId}|prod_tariffs:1.0.0"], $callbacks($currencyPrompt));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:USD", $callbacks($currencyPrompt));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:EUR", $callbacks($currencyPrompt));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:XTR", $callbacks($currencyPrompt));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:FREE", $callbacks($currencyPrompt));
         $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_cur:XTR", 17));
-        $this->assertDatabaseMissing('bot_tariffs', ['store_id' => $projectId, 'currency' => 'XTR']);
-
-        // Add Telegram Stars in Payment Systems -> ⭐ XTR immediately appears in tariff currencies and checkout works
-        $push($this->telegramCallback(45, "p{$projectId}|ext_cfg", 18));
-        $this->assertSame(["p{$projectId}|ps_add", "p{$projectId}|admin:0"], $callbacks($lastFor(45)));
-        $push($this->telegramCallback(45, "p{$projectId}|ps_create:stars", 19));
-
-        $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_new:1.0", 20));
-        $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_kind:1.0.regular", 21));
-        $push($this->message(45, 'Премиум доступ', 22));
-        $withStarsCurrency = $lastFor(45);
-        $this->assertSame([
-            "p{$projectId}|prod_tariff_cur:XTR",
-            "p{$projectId}|prod_tariff_cur:FREE",
-            "p{$projectId}|prod_tariffs:1.0.0",
-        ], $callbacks($withStarsCurrency));
-        $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_cur:XTR", 23));
-        $push($this->message(45, '99', 24));
-        $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_days:30", 25));
-        $push($this->telegramCallback(45, "p{$projectId}|prod_toggle:1", 26));
+        $push($this->message(45, '99', 18));
+        $push($this->telegramCallback(45, "p{$projectId}|prod_tariff_days:30", 19));
+        $this->assertStringContainsString('— Методы оплаты: Не настроены', $lastFor(45)['text']);
+        $push($this->telegramCallback(45, "p{$projectId}|prod_toggle:1", 20));
 
         $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
             'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
         ])->assertNoContent();
+
+        // Without Telegram Stars connected yet, buyer cannot check out the XTR tariff
+        $pushProject($this->message(700, '/start', 10));
+        $pushProject($this->telegramCallback(700, 'set_language:ru', 11));
+        $pushProject($this->telegramCallback(700, 'tariff:1', 12));
+        $this->assertStringContainsString('Продажи временно закрыты', $lastFor(700)['text'] ?? '');
+
+        // Add Telegram Stars in Payment Systems -> Stars checkout becomes immediately available
+        $push($this->telegramCallback(45, "p{$projectId}|ext_cfg", 21));
+        $this->assertSame(["p{$projectId}|ps_add", "p{$projectId}|admin:0"], $callbacks($lastFor(45)));
+        $push($this->telegramCallback(45, "p{$projectId}|ps_create:stars", 22));
 
         $pushProject($this->message(701, '/start', 1));
         $pushProject($this->telegramCallback(701, 'set_language:ru', 2));
@@ -3830,6 +3827,14 @@ final class BotTest extends TestCase
             'api.telegram.org/bot995:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 995, 'is_bot' => true, 'username' => 'tariffpay_bot']]),
             'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
             'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+            'pay.crypt.bot/api/createInvoice' => fn () => Http::response([
+                'ok' => true,
+                'result' => [
+                    'invoice_id' => 554433,
+                    'status' => 'active',
+                    'bot_invoice_url' => 'https://t.me/CryptoBot?start=IVfxtest',
+                ],
+            ]),
         ]);
 
         $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
@@ -3866,6 +3871,10 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(570, "p{$projectId}|ps_create:crypto", 13));
         $push($this->message(570, '35523:BBpCq1jgQ2XTM0NJvuC52mVNkraj0lTLVNk', 14));
         $cryptoId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'crypto')->value('id');
+        // Replace USD on CryptoBot with BTC & USDT only -> tariff in USD must still accept CryptoBot via conversion
+        $push($this->telegramCallback(570, "p{$projectId}|ps_cur_add_pick:{$cryptoId}.BTC", 141));
+        $push($this->telegramCallback(570, "p{$projectId}|ps_cur_add_pick:{$cryptoId}.USDT", 142));
+        $push($this->telegramCallback(570, "p{$projectId}|ps_cur_del_pick:{$cryptoId}.USD", 143));
 
         // Product with USD tariff (#1), XTR tariff (#2), and FREE tariff (#3)
         $push($this->telegramCallback(570, "p{$projectId}|new_product", 15));
@@ -3906,7 +3915,7 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(570, "p{$projectId}|prod_toggle:1", 39));
 
-        // Open Payment Methods on USD tariff -> shows Manual Pay and CryptoBot checked
+        // Open Payment Methods on USD tariff -> shows Manual Pay (USD) and CryptoBot (BTC, USDT) checked
         $push($this->telegramCallback(570, "p{$projectId}|tariff_pay:1.0", 40));
         $payMenu = $lastFor(570);
         $this->assertStringContainsString('📝 Редактирование тарифного плана: Базовый USD', $payMenu['text']);
@@ -3942,30 +3951,36 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(820, "buy_crypto:1.{$cryptoId}", 4));
         $this->assertDatabaseCount('bot_crypto_orders', 0);
 
-        // Disabling remaining method leaves 0 methods -> buyer sees sales_unavailable
+        // Disabling Manual Pay leaves 0 compatible methods -> buyer sees sales_unavailable
         $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:1.{$manualId}.0", 43));
         $buyerBot($this->telegramCallback(820, 'tariff:1', 5));
         $this->assertSame(['product:1'], $callbacks($lastFor(820)));
 
-        // Enabling CryptoBot -> buyer sees ONLY CryptoBot
+        // Enabling CryptoBot -> buyer sees ONLY CryptoBot and invoice passes USD + accepted_assets BTC,USDT
         $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:1.{$cryptoId}.0", 44));
         $buyerBot($this->telegramCallback(820, 'tariff:1', 6));
         $this->assertSame(["buy_crypto:1.{$cryptoId}", 'product:1'], $callbacks($lastFor(820)));
+        $buyerBot($this->telegramCallback(820, "buy_crypto:1.{$cryptoId}", 7));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), 'pay.crypt.bot/api/createInvoice')
+            && ($r['currency_type'] ?? '') === 'fiat'
+            && ($r['fiat'] ?? '') === 'USD'
+            && ($r['amount'] ?? '') === '10.00'
+            && ($r['accepted_assets'] ?? '') === 'BTC,USDT');
 
         // XTR tariff (#2) still allows Stars until disabled per-tariff
-        $buyerBot($this->telegramCallback(820, 'tariff:2', 7));
+        $buyerBot($this->telegramCallback(820, 'tariff:2', 8));
         $this->assertSame(['buy_tariff:2', 'product:1'], $callbacks($lastFor(820)));
         $push($this->telegramCallback(570, "p{$projectId}|tariff_pay:2.0", 45));
         $push($this->telegramCallback(570, "p{$projectId}|tariff_pay_toggle:2.{$starsId}.0", 46));
-        $buyerBot($this->telegramCallback(820, 'tariff:2', 8));
+        $buyerBot($this->telegramCallback(820, 'tariff:2', 9));
         $this->assertSame(['product:1'], $callbacks($lastFor(820)));
-        $buyerBot($this->telegramCallback(820, 'buy_tariff:2', 9));
+        $buyerBot($this->telegramCallback(820, 'buy_tariff:2', 10));
         $this->assertSame(['product:1'], $callbacks($lastFor(820)));
 
-        // Switching currency resets per-tariff payment restriction
-        $push($this->telegramCallback(570, "p{$projectId}|tariff_cur_set:1.XTR", 47));
-        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 1, 'currency' => 'XTR', 'restrict_payments' => 0]);
-        $this->assertDatabaseMissing('bot_tariff_payment_systems', ['store_id' => $projectId, 'tariff_id' => 1]);
+        // Switching currency preserves seller's per-tariff payment method choices
+        $push($this->telegramCallback(570, "p{$projectId}|tariff_cur_set:1.EUR", 47));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 1, 'currency' => 'EUR', 'restrict_payments' => 1]);
+        $this->assertDatabaseHas('bot_tariff_payment_systems', ['store_id' => $projectId, 'tariff_id' => 1, 'payment_system_id' => $cryptoId]);
     }
 
     private function enableStarsPaymentSystem(int $storeId = 0): void

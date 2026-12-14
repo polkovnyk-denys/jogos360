@@ -243,27 +243,22 @@ trait ProductStorefront
         $buttons = [];
         if ($amount === 0 || $tariff['currency'] === 'FREE') {
             $buttons[] = [$this->button($this->ui($user, $promo !== null ? 'promo_free_checkout' : 'enroll_free'), "buy_tariff:{$tariffId}{$suffix}")];
-        } elseif ($tariff['currency'] === 'XTR') {
-            if ($this->tariffAllowsStars($tariff)) {
-                $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $amount]), "buy_tariff:{$tariffId}{$suffix}")];
-            }
-            foreach ($this->tariffAllowedPaymentSystems($tariff, 'XTR') as $system) {
-                if ($system['provider'] === 'manual') {
-                    $buttons[] = [$this->button($system['title'], "buy_manual:{$tariffId}.{$system['id']}{$suffix}")];
-                }
-            }
         } else {
+            $starsAdded = false;
             foreach ($this->tariffAllowedPaymentSystems($tariff) as $system) {
-                if ($system['provider'] === 'manual') {
+                if ($system['provider'] === 'stars' && ! $starsAdded) {
+                    $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $amount]), "buy_tariff:{$tariffId}{$suffix}")];
+                    $starsAdded = true;
+                } elseif ($system['provider'] === 'manual') {
                     $buttons[] = [$this->button($system['title'], "buy_manual:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'crypto') {
                     $buttons[] = [$this->button($system['title'], "buy_crypto:{$tariffId}.{$system['id']}{$suffix}")];
                 }
             }
-            if ($this->checkout !== null) {
+            if ($tariff['currency'] !== 'XTR' && $this->checkout !== null) {
                 $available = $this->checkout->availableForTariff($tariffId, $tariff['currency'], (int) ($tariff['kind'] === 'trial' ? $tariff['trial_amount'] : $tariff['amount']));
                 unset($available['test']);
-                if ($this->hasActivePaymentSystem('crypto', $tariff['currency'])) {
+                if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
                 if ($available !== []) {
@@ -436,8 +431,7 @@ trait ProductStorefront
         $details = trim((string) ($system['details'] ?? ''));
         if (! $system
             || $system['provider'] !== 'manual'
-            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
-            || $details === ''
+            || ! $this->isPaymentSystemReadyForTariffCurrency($system, (string) $tariff['currency'])
             || ! $this->isPaymentSystemAllowedForTariff($tariff, $psId)) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
                 [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
@@ -516,7 +510,7 @@ trait ProductStorefront
             || ! $tariff['enabled']
             || ! $system
             || $system['provider'] !== 'manual'
-            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
+            || ! $this->isPaymentSystemReadyForTariffCurrency($system, (string) $tariff['currency'])
             || ! $this->isPaymentSystemAllowedForTariff($tariff, $psId)) {
             $this->clearSubscriberState($user);
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
@@ -666,7 +660,7 @@ trait ProductStorefront
         if (! $system
             || $system['provider'] !== 'crypto'
             || $token === null
-            || ! in_array($tariff['currency'], $this->paymentSystemCurrencies($system), true)
+            || ! $this->isPaymentSystemReadyForTariffCurrency($system, (string) $tariff['currency'])
             || ! $this->isPaymentSystemAllowedForTariff($tariff, $psId)) {
             $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
                 [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
@@ -692,6 +686,7 @@ trait ProductStorefront
             [
                 'cents' => $amount,
                 'currency' => (string) $tariff['currency'],
+                'accepted_assets' => $this->cryptoAcceptedAssets($system),
                 'title' => mb_substr("{$product['title']} — {$tariff['title']}", 0, 128),
                 'reference' => $reference,
             ],

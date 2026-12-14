@@ -134,20 +134,6 @@ trait CheckoutAdministration
         return false;
     }
 
-    private function activePaymentSystemCurrencies(): array
-    {
-        $currencies = [];
-        foreach ($this->paymentSystems() as $system) {
-            foreach ($this->paymentSystemCurrencies($system) as $currency) {
-                if (! in_array($currency, $currencies, true)) {
-                    $currencies[] = $currency;
-                }
-            }
-        }
-
-        return $currencies;
-    }
-
     private function updatePaymentSystemCurrencies(int $id, array $currencies, ?string $defaultCurrency): void
     {
         $this->query(
@@ -829,20 +815,23 @@ trait CheckoutAdministration
         return (bool) $this->row('SELECT 1 FROM {{read:payment_systems}} WHERE provider = ? LIMIT 1', [$provider]);
     }
 
-    private function isPaymentSystemReadyForCurrency(array $system, string $currency): bool
+    /** Determine whether a configured payment system can process checkout in the tariff currency. */
+    private function isPaymentSystemReadyForTariffCurrency(array $system, string $currency): bool
     {
-        if (! in_array($currency, $this->paymentSystemCurrencies($system), true)) {
+        $currencies = $this->paymentSystemCurrencies($system);
+        if ($currency === '' || $currency === 'FREE' || $currencies === []) {
             return false;
         }
 
         return match ($system['provider']) {
-            'manual' => trim((string) ($system['details'] ?? '')) !== '',
-            'crypto' => $this->unsealPaymentSystemToken($system) !== null,
-            default => true,
+            'manual' => trim((string) ($system['details'] ?? '')) !== '' && in_array($currency, $currencies, true),
+            'crypto' => $this->unsealPaymentSystemToken($system) !== null && in_array($currency, self::CRYPTO_CURRENCIES, true),
+            'stars' => $currency === 'XTR' && in_array('XTR', $currencies, true),
+            default => in_array($currency, $currencies, true),
         };
     }
 
-    /** Resolve all configured payment systems that are ready to accept the given currency. */
+    /** Return all configured payment systems compatible with the given tariff currency. */
     private function activePaymentSystemsForCurrency(string $currency): array
     {
         if ($currency === '' || $currency === 'FREE') {
@@ -850,7 +839,7 @@ trait CheckoutAdministration
         }
         $matched = [];
         foreach ($this->paymentSystems() as $system) {
-            if ($this->isPaymentSystemReadyForCurrency($system, $currency)) {
+            if ($this->isPaymentSystemReadyForTariffCurrency($system, $currency)) {
                 $matched[] = $system;
             }
         }
@@ -858,18 +847,16 @@ trait CheckoutAdministration
         return $matched;
     }
 
-    /** Resolve all configured payment systems for a provider that accept the given currency. */
-    private function paymentSystemsForCurrency(string $provider, string $currency): array
+    private function cryptoAcceptedAssets(array $system): string
     {
-        return array_values(array_filter(
-            $this->activePaymentSystemsForCurrency($currency),
-            static fn (array $system): bool => $system['provider'] === $provider,
+        $assets = array_values(array_intersect(
+            $this->paymentSystemCurrencies($system),
+            CryptoBotGateway::ASSETS,
         ));
-    }
 
-    private function manualPaymentSystemsForCurrency(string $currency): array
-    {
-        return $this->paymentSystemsForCurrency('manual', $currency);
+        return $assets !== []
+            ? implode(',', $assets)
+            : 'USDT,USDC,BTC,TON,ETH,LTC,BNB';
     }
 
     private function tariffSelectedPaymentSystemIds(int $tariffId): array
@@ -880,11 +867,10 @@ trait CheckoutAdministration
         )->fetchAll(\PDO::FETCH_COLUMN));
     }
 
-    /** Resolve compatible payment systems allowed for a specific tariff (all compatible by default). */
-    private function tariffAllowedPaymentSystems(array $tariff, ?string $currency = null): array
+    /** Resolve compatible payment systems enabled for a tariff (all compatible by default). */
+    private function tariffAllowedPaymentSystems(array $tariff): array
     {
-        $targetCurrency = $currency ?? (string) ($tariff['currency'] ?? '');
-        $compatible = $this->activePaymentSystemsForCurrency($targetCurrency);
+        $compatible = $this->activePaymentSystemsForCurrency((string) ($tariff['currency'] ?? ''));
         if (! ($tariff['restrict_payments'] ?? false)) {
             return $compatible;
         }
@@ -912,7 +898,7 @@ trait CheckoutAdministration
         if ((string) ($tariff['currency'] ?? '') !== 'XTR') {
             return false;
         }
-        foreach ($this->tariffAllowedPaymentSystems($tariff, 'XTR') as $system) {
+        foreach ($this->tariffAllowedPaymentSystems($tariff) as $system) {
             if ($system['provider'] === 'stars') {
                 return true;
             }

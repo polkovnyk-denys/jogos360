@@ -12,7 +12,6 @@ use App\Services\Bot\Payments\PaymentGateways;
 trait ProductTariffs
 {
     private const TARIFF_CURRENCIES = [
-        'XTR',
         'USD', 'EUR', 'UAH', 'KZT',
         'BYN', 'KGS', 'BGN', 'AZN',
         'AMD', 'PLN', 'TJS', 'GEL',
@@ -23,8 +22,7 @@ trait ProductTariffs
         'USDC', 'LTC', 'DAI', 'BCH',
         'USDT', 'XRP', 'BNB', 'ADA',
         'CRO', 'DOGE', 'TON', 'BUSD',
-        'SOL', 'BLKSWN',
-        'FREE',
+        'SOL', 'BLKSWN', 'XTR', 'FREE',
     ];
 
     private function getTariff(int $id): ?array
@@ -105,11 +103,7 @@ trait ProductTariffs
 
     private function availableTariffCurrencies(): array
     {
-        $active = $this->activePaymentSystemCurrencies();
-        $result = array_values(array_intersect(self::TARIFF_CURRENCIES, $active));
-        $result[] = 'FREE';
-
-        return $result;
+        return self::TARIFF_CURRENCIES;
     }
 
     private function tariffCurrencyOptions(bool $forAdmin = true): array
@@ -117,13 +111,12 @@ trait ProductTariffs
         $items = [];
         foreach ($this->availableTariffCurrencies() as $currency) {
             $items[] = match ($currency) {
-                'XTR' => ['Telegram Stars ⭐', 'XTR'],
                 'FREE' => [$forAdmin ? '🎁 Бесплатно' : 'FREE', 'FREE'],
                 default => [$this->paymentSystemCurrencyLabel($currency), $currency],
             };
         }
 
-        return array_chunk($items, 3);
+        return array_chunk($items, 4);
     }
 
     private function productTariffs(int $user, string $argument): void
@@ -322,10 +315,9 @@ trait ProductTariffs
             );
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_tariffs:{$product['id']}.{$folderId}.0")];
-        $promptKey = count($this->availableTariffCurrencies()) > 1 ? 'tariff_choose_currency' : 'tariff_choose_currency_empty';
         $text = $this->productHeader($user, $product)
             ."\n\n".$this->adminUi($user, 'tariff_new_heading')
-            ."\n\n".$this->adminUi($user, $promptKey);
+            ."\n\n".$this->adminUi($user, 'tariff_choose_currency');
         $this->send($user, $text, $buttons, entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
     }
 
@@ -748,8 +740,7 @@ trait ProductTariffs
             );
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")];
-        $promptKey = count($this->availableTariffCurrencies()) > 1 ? 'tariff_choose_currency' : 'tariff_choose_currency_empty';
-        $this->send($user, $this->adminUi($user, $promptKey), $buttons);
+        $this->send($user, $this->adminUi($user, 'tariff_choose_currency'), $buttons);
     }
 
     private function setTariffCurrency(int $user, string $argument): void
@@ -766,14 +757,12 @@ trait ProductTariffs
         }
         $this->transaction(function () use ($currency, $tariff, $id): void {
             if ($currency === 'FREE') {
-                $this->query('UPDATE bot_tariffs SET currency = ?, amount = 0, trial_amount = 0, restrict_payments = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
-                $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
+                $this->query('UPDATE bot_tariffs SET currency = ?, amount = 0, trial_amount = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
 
                 return;
             }
             if ($currency !== $tariff['currency']) {
-                $this->query('UPDATE bot_tariffs SET currency = ?, restrict_payments = 0 WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
-                $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
+                $this->query('UPDATE bot_tariffs SET currency = ? WHERE {{store}} = store_id AND id = ?', [$currency, $id]);
             }
         });
         $this->tariffCard($user, $id);
@@ -951,7 +940,7 @@ trait ProductTariffs
         $this->tariffResources($user, $tariffId, 0);
     }
 
-    /** Show per-tariff payment method toggles matching the tariff currency. */
+    /** Show per-tariff payment method toggles compatible with the tariff currency. */
     private function tariffPayments(int $user, int $tariffId, int $page): void
     {
         $this->saveSession($user, null);
