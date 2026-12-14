@@ -333,17 +333,12 @@ trait CheckoutAdministration
 
     private function beginManualPaymentCreate(int $user): void
     {
-        $this->saveSession($user, ['type' => 'ps_manual_create', 'step' => 'details']);
+        $this->saveSession($user, ['type' => 'ps_manual_create', 'step' => 'title']);
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
             : '';
-        $text = $header.$this->adminUi($user, 'pay_manual_step_details');
-        $entities = $this->boldEntitiesForLines($text, [
-            '🗂',
-            '🆕',
-            $this->adminUi($user, 'pay_manual_ex_card_hdr'),
-            $this->adminUi($user, 'pay_manual_ex_crypto_hdr'),
-        ]);
+        $text = $header.$this->adminUi($user, 'pay_manual_step_title');
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '🆕']);
         $this->send($user, $text, [
             [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')],
         ], entities: $entities ?: null);
@@ -351,36 +346,41 @@ trait CheckoutAdministration
 
     private function manualPaymentCreateInput(int $user, array $session, string $text): void
     {
-        $step = (string) ($session['step'] ?? 'details');
+        $step = (string) ($session['step'] ?? 'title');
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
             : '';
-        if ($step === 'details') {
-            if ($text === '' || mb_strlen($text) > 3500) {
-                $this->send($user, $this->adminUi($user, 'pay_manual_details_invalid'));
-
-                return;
-            }
-            $this->saveSession($user, ['type' => 'ps_manual_create', 'step' => 'title', 'details' => $text]);
-            $body = $header.$this->adminUi($user, 'pay_manual_step_title');
-            $entities = $this->boldEntitiesForLines($body, ['🗂', '🆕']);
-            $this->send($user, $body, [
-                [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')],
-            ], entities: $entities ?: null);
-
-            return;
-        }
         if ($step === 'title') {
             if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
                 $this->send($user, $this->adminUi($user, 'pay_ps_rename_invalid'));
 
                 return;
             }
+            $this->saveSession($user, ['type' => 'ps_manual_create', 'step' => 'details', 'title' => $text]);
+            $body = $header.$this->adminUi($user, 'pay_manual_step_details');
+            $entities = $this->boldEntitiesForLines($body, [
+                '🗂',
+                '🆕',
+                $this->adminUi($user, 'pay_manual_ex_card_hdr'),
+                $this->adminUi($user, 'pay_manual_ex_crypto_hdr'),
+            ]);
+            $this->send($user, $body, [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')],
+            ], entities: $entities ?: null);
+
+            return;
+        }
+        if ($step === 'details') {
+            if ($text === '' || mb_strlen($text) > 3500) {
+                $this->send($user, $this->adminUi($user, 'pay_manual_details_invalid'));
+
+                return;
+            }
             $this->saveSession($user, [
                 'type' => 'ps_manual_create',
                 'step' => 'currency',
-                'details' => (string) ($session['details'] ?? ''),
-                'title' => $text,
+                'title' => (string) ($session['title'] ?? ''),
+                'details' => $text,
             ]);
             $buttons = array_chunk(array_map(
                 fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_new:{$code}"),

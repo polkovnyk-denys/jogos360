@@ -3161,24 +3161,25 @@ final class BotTest extends TestCase
         $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
         $this->assertSame('Полуавтоматический платёж', $addMenu['reply_markup']['inline_keyboard'][1][0]['text']);
 
-        // Step 1: Enter payment details (validates non-empty text, shows card & crypto examples)
+        // Step 1: Enter display title shown to buyers
         $push($this->telegramCallback(540, "p{$projectId}|ps_create:manual", 9));
         $step1 = $lastFor(540);
         $this->assertStringContainsString('🆕 Добавление платёжной системы: Manual Pay', $step1['text']);
-        $this->assertStringContainsString('Пример (карта):', $step1['text']);
-        $this->assertStringContainsString('Сеть: TRC20', $step1['text']);
-        $this->assertStringContainsString('Введите данные для совершения платежа:', $step1['text']);
+        $this->assertStringContainsString('Введите название способа оплаты, которое будет отображаться для клиентов:', $step1['text']);
         $this->assertSame(["p{$projectId}|ps_add"], $callbacks($step1));
-
-        $push($this->message(540, "Банк: ПриватБанк\nКарта: 4149 0000 1111 2222", 10));
-
-        // Step 2: Enter display title shown to buyers
-        $step2 = $lastFor(540);
-        $this->assertStringContainsString('Введите название способа оплаты, которое будет отображаться для клиентов:', $step2['text']);
-        $this->assertSame(["p{$projectId}|ps_add"], $callbacks($step2));
-        $push($this->message(540, "Первая\nВторая строка", 11));
+        $push($this->message(540, "Первая\nВторая строка", 10));
         $this->assertStringContainsString('от 1 до 60 символов', $lastFor(540)['text']);
-        $push($this->message(540, 'Оплатить Укр. картой', 12));
+        $push($this->message(540, 'Оплатить Укр. картой', 11));
+
+        // Step 2: Enter payment details (validates non-empty text, shows card & crypto examples)
+        $step2 = $lastFor(540);
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: Manual Pay', $step2['text']);
+        $this->assertStringContainsString('Пример (карта):', $step2['text']);
+        $this->assertStringContainsString('Сеть: TRC20', $step2['text']);
+        $this->assertStringContainsString('Введите данные для совершения платежа:', $step2['text']);
+        $this->assertSame(["p{$projectId}|ps_add"], $callbacks($step2));
+
+        $push($this->message(540, "Банк: ПриватБанк\nКарта: 4149 0000 1111 2222", 12));
 
         // Step 3: Select primary currency -> creates bot_payment_systems row and opens card
         $step3 = $lastFor(540);
@@ -3261,14 +3262,14 @@ final class BotTest extends TestCase
 
         // Add Manual Pay #1 (USD): "Оплатить Укр. картой" & Manual Pay #2 (UAH only): "Крипта TRC20"
         $push($this->telegramCallback(550, "p{$projectId}|ps_create:manual", 8));
-        $push($this->message(550, "Получатель: Иванов И.И.\nКарта: 4441 1111 2222 3333", 9));
-        $push($this->message(550, 'Оплатить Укр. картой', 10));
+        $push($this->message(550, 'Оплатить Укр. картой', 9));
+        $push($this->message(550, "Получатель: Иванов И.И.\nКарта: 4441 1111 2222 3333", 10));
         $push($this->telegramCallback(550, "p{$projectId}|ps_cur_new:USD", 11));
         $usdPsId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('title', 'Оплатить Укр. картой')->value('id');
 
         $push($this->telegramCallback(550, "p{$projectId}|ps_create:manual", 12));
-        $push($this->message(550, 'USDT TRC20: TWallet123', 13));
-        $push($this->message(550, 'Крипта TRC20', 14));
+        $push($this->message(550, 'Крипта TRC20', 13));
+        $push($this->message(550, 'USDT TRC20: TWallet123', 14));
         $push($this->telegramCallback(550, "p{$projectId}|ps_cur_new:UAH", 15));
 
         // Create published product with resource, USD tariff (10 USD), and 20% promo code SAVE20
