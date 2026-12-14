@@ -1323,6 +1323,7 @@ trait CheckoutAdministration
         string $providerLinkText,
         string $providerUrl,
         string $cancelAction,
+        ?string $quoteBlock = null,
     ): void {
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
@@ -1347,6 +1348,12 @@ trait CheckoutAdministration
         $supportLink = TelegramApi::inlineEntity($text, $supportWord, 'text_link', $this->cryptoSupportUrl());
         if ($supportLink !== null) {
             $entities[] = $supportLink;
+        }
+        if ($quoteBlock !== null && $quoteBlock !== '') {
+            $quoteEntity = TelegramApi::inlineEntity($text, $quoteBlock, 'blockquote');
+            if ($quoteEntity !== null) {
+                $entities[] = $quoteEntity;
+            }
         }
         $this->send($user, $text, [
             [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
@@ -1482,6 +1489,7 @@ trait CheckoutAdministration
             'Stripe',
             'https://dashboard.stripe.com',
             $cancelAction,
+            "sk_live_51ExampleKey1234567890\nwhsec_ExampleSecret1234567890",
         );
     }
 
