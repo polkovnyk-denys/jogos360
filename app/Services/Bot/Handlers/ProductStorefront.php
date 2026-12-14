@@ -168,15 +168,22 @@ trait ProductStorefront
         $this->send($user, $text, $buttons, protected: ! $preview && $this->protectContentEnabled(), boldHeading: ! $hasCustomBody);
     }
 
+    private function tariffFinalAmount(array $tariff, ?array $promo): int
+    {
+        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+        if ($promo === null || $baseAmount <= 0 || $tariff['currency'] === 'FREE') {
+            return $baseAmount;
+        }
+
+        return $tariff['currency'] === 'XTR'
+            ? CheckoutService::discountedAmount($baseAmount, (int) $promo['percent'])
+            : CheckoutService::discountedProviderPrice($tariff['currency'], $baseAmount, (int) $promo['percent']);
+    }
+
     private function buyerTariffButtonLabel(string $locale, array $tariff, ?array $promo = null): string
     {
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-        $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
-        if ($promo !== null && $amount > 0 && $tariff['currency'] !== 'FREE') {
-            $amount = $tariff['currency'] === 'XTR'
-                ? CheckoutService::discountedAmount($amount, (int) $promo['percent'])
-                : CheckoutService::discountedProviderPrice($tariff['currency'], $amount, (int) $promo['percent']);
-        }
+        $amount = $this->tariffFinalAmount($tariff, $promo);
         $period = BotLocale::duration($locale, $days);
         $price = $amount <= 0 || $tariff['currency'] === 'FREE'
             ? BotLocale::text($locale, 'free_badge')
@@ -209,12 +216,7 @@ trait ProductStorefront
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
         $locale = $this->language($user);
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-        $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
-        if ($promo !== null && $amount > 0 && $tariff['currency'] !== 'FREE') {
-            $amount = $tariff['currency'] === 'XTR'
-                ? CheckoutService::discountedAmount($amount, (int) $promo['percent'])
-                : CheckoutService::discountedProviderPrice($tariff['currency'], $amount, (int) $promo['percent']);
-        }
+        $amount = $this->tariffFinalAmount($tariff, $promo);
         $period = BotLocale::duration($locale, $days);
         $price = $amount <= 0 || $tariff['currency'] === 'FREE'
             ? BotLocale::text($locale, 'free_badge')
@@ -242,6 +244,9 @@ trait ProductStorefront
         } elseif ($tariff['currency'] === 'XTR') {
             if ($this->paymentsEnabled()) {
                 $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $amount]), "buy_tariff:{$tariffId}{$suffix}")];
+            }
+            foreach ($this->manualPaymentSystemsForCurrency('XTR') as $manualPs) {
+                $buttons[] = [$this->button($manualPs['title'], "buy_manual:{$tariffId}.{$manualPs['id']}{$suffix}")];
             }
         } else {
             foreach ($this->manualPaymentSystemsForCurrency($tariff['currency']) as $manualPs) {
@@ -430,10 +435,7 @@ trait ProductStorefront
         }
 
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
-        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
-        $amount = ($promo !== null && $baseAmount > 0 && $tariff['currency'] !== 'FREE')
-            ? CheckoutService::discountedProviderPrice($tariff['currency'], $baseAmount, (int) $promo['percent'])
-            : $baseAmount;
+        $amount = $this->tariffFinalAmount($tariff, $promo);
         if ($amount <= 0 || $tariff['currency'] === 'FREE') {
             $this->tariffPurchaseTerms($user, $tariffId.($promo !== null ? ".{$promo['code']}" : ''));
 
@@ -500,10 +502,7 @@ trait ProductStorefront
         }
 
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
-        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
-        $amount = ($promo !== null && $baseAmount > 0 && $tariff['currency'] !== 'FREE')
-            ? CheckoutService::discountedProviderPrice($tariff['currency'], $baseAmount, (int) $promo['percent'])
-            : $baseAmount;
+        $amount = $this->tariffFinalAmount($tariff, $promo);
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
 
         if ($amount <= 0 || $tariff['currency'] === 'FREE') {

@@ -11,7 +11,21 @@ use App\Services\Bot\Payments\PaymentGateways;
 
 trait ProductTariffs
 {
-    private const TARIFF_CURRENCIES = ['XTR', 'UAH', 'USD', 'RUB', 'EUR', 'PLN', 'KZT', 'TRY', 'BYN', 'UZS', 'KGS', 'FREE'];
+    private const TARIFF_CURRENCIES = [
+        'XTR',
+        'RUB', 'USD', 'EUR', 'UAH',
+        'KZT', 'BYN', 'KGS', 'BGN',
+        'AZN', 'AMD', 'PLN', 'TJS',
+        'GEL', 'JPY', 'TRY', 'BRL',
+        'CAD', 'MDL', 'CHF', 'UZS',
+        'CZK', 'GBP', 'IDR', 'KRW',
+        'RON', 'THB', 'BTC', 'ETH',
+        'USDC', 'LTC', 'DAI', 'BCH',
+        'USDT', 'XRP', 'BNB', 'ADA',
+        'CRO', 'DOGE', 'TON', 'BUSD',
+        'SOL', 'BLKSWN',
+        'FREE',
+    ];
 
     private function getTariff(int $id): ?array
     {
@@ -105,7 +119,7 @@ trait ProductTariffs
             $items[] = match ($currency) {
                 'XTR' => ['Telegram Stars ⭐', 'XTR'],
                 'FREE' => [$forAdmin ? '🎁 Бесплатно' : 'FREE', 'FREE'],
-                default => [$currency, $currency],
+                default => [$this->paymentSystemCurrencyLabel($currency), $currency],
             };
         }
 
@@ -975,11 +989,25 @@ trait ProductTariffs
                  JOIN {{read:orders:o}} USING (payload) WHERE o.tariff_id = ? ORDER BY p.id DESC LIMIT ? OFFSET ?',
                 [$tariffId, $limit, $page * BotConfig::PAGE],
             )->fetchAll();
-            foreach (array_slice($payments, 0, BotConfig::PAGE) as $p) {
-                $status = $p['refunded_at'] ? $this->adminUi($user, 'sales_refunded_tag') : "{$p['stars']} ⭐";
-                $buttons[] = [$this->button("#{$p['id']} · {$p['user_id']} · {$status}", "refund_info:{$p['id']}")];
+            if ($payments !== []) {
+                foreach (array_slice($payments, 0, BotConfig::PAGE) as $p) {
+                    $status = $p['refunded_at'] ? $this->adminUi($user, 'sales_refunded_tag') : "{$p['stars']} ⭐";
+                    $buttons[] = [$this->button("#{$p['id']} · {$p['user_id']} · {$status}", "refund_info:{$p['id']}")];
+                }
+                $hasNext = count($payments) === $limit;
+            } else {
+                $manualOrders = $this->query(
+                    'SELECT * FROM {{read:manual_orders}} WHERE tariff_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+                    [$tariffId, $limit, $page * BotConfig::PAGE],
+                )->fetchAll();
+                foreach (array_slice($manualOrders, 0, BotConfig::PAGE) as $o) {
+                    $state = $o['state'] === 'pending'
+                        ? $this->adminUi($user, 'order_manual_review')
+                        : $this->externalState($user, $o['state']);
+                    $buttons[] = [$this->button("#{$o['id']} · {$o['payment_title']} · {$state}", "manual_order:{$o['id']}")];
+                }
+                $hasNext = count($manualOrders) === $limit;
             }
-            $hasNext = count($payments) === $limit;
         } else {
             $manualOrders = $this->query(
                 'SELECT * FROM {{read:manual_orders}} WHERE tariff_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',

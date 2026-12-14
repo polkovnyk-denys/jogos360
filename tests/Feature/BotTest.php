@@ -3153,7 +3153,7 @@ final class BotTest extends TestCase
         $push($this->message(540, 'Flex Power', 5));
         $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
         $push($this->telegramCallback(540, "p{$projectId}|connect_bot", 6));
-        $push($this->message(540, '996:manual_wizard_token', 7));
+        $push($this->message(540, '996:manual_wizard_secret_token', 7));
 
         // Open Add Payment System menu -> shows Полуавтоматический платёж button
         $push($this->telegramCallback(540, "p{$projectId}|ps_add", 8));
@@ -3181,10 +3181,16 @@ final class BotTest extends TestCase
 
         $push($this->message(540, "Банк: ПриватБанк\nКарта: 4149 0000 1111 2222", 12));
 
-        // Step 3: Select primary currency -> creates bot_payment_systems row and opens card
+        // Step 3: Select primary currency from full 4-column palette -> creates bot_payment_systems row and opens card
         $step3 = $lastFor(540);
+        $kb = $step3['reply_markup']['inline_keyboard'];
+        $this->assertSame(['🇷🇺 RUB', '🇺🇸 USD', '🇪🇺 EUR', '🇺🇦 UAH'], array_column($kb[0], 'text'));
+        $this->assertSame(['BTC', 'ETH'], array_slice(array_column($kb[6], 'text'), 2));
+        $this->assertSame(['SOL', 'BLKSWN', '⭐ XTR'], array_column($kb[10], 'text'));
         $this->assertContains("p{$projectId}|ps_cur_new:UAH", $callbacks($step3));
         $this->assertContains("p{$projectId}|ps_cur_new:USD", $callbacks($step3));
+        $this->assertContains("p{$projectId}|ps_cur_new:USDT", $callbacks($step3));
+        $this->assertContains("p{$projectId}|ps_cur_new:XTR", $callbacks($step3));
         $push($this->telegramCallback(540, "p{$projectId}|ps_cur_new:UAH", 13));
 
         $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->first();
@@ -3215,15 +3221,48 @@ final class BotTest extends TestCase
             'store_id' => $projectId, 'id' => $ps->id, 'details' => "Monobank\n5375 4111 2222 3333",
         ]);
 
-        // Add USD currency -> now supports UAH & USD, remove UAH -> promotes USD as default
+        // Add USDT & XTR currencies -> supports multiple fiat, crypto & Stars manually
         $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add:{$ps->id}", 16));
         $this->assertContains("p{$projectId}|ps_cur_add_pick:{$ps->id}.USD", $callbacks($lastFor(540)));
+        $this->assertContains("p{$projectId}|ps_cur_add_pick:{$ps->id}.USDT", $callbacks($lastFor(540)));
         $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add_pick:{$ps->id}.USD", 17));
-        $this->assertSame(['UAH', 'USD'], json_decode((string) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('id', $ps->id)->value('currencies'), true));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add:{$ps->id}", 18));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add_pick:{$ps->id}.USDT", 19));
+        $this->assertSame(['UAH', 'USD', 'USDT'], json_decode((string) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('id', $ps->id)->value('currencies'), true));
 
-        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_del:{$ps->id}", 18));
-        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_del_pick:{$ps->id}.UAH", 19));
-        $this->assertDatabaseHas('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id, 'default_currency' => 'USD', 'currencies' => '["USD"]']);
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_del:{$ps->id}", 20));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_del_pick:{$ps->id}.UAH", 21));
+        $this->assertDatabaseHas('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id, 'default_currency' => 'USD', 'currencies' => '["USD","USDT"]']);
+
+        // Add XTR manually and create published USDT & XTR tariffs -> buyer can pay XTR via Manual Pay without native Telegram Stars enabled
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add:{$ps->id}", 22));
+        $push($this->telegramCallback(540, "p{$projectId}|ps_cur_add_pick:{$ps->id}.XTR", 23));
+        $push($this->telegramCallback(540, "p{$projectId}|new_product", 24));
+        $push($this->message(540, 'Мультивалютный курс', 25));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_new:1.0", 26));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_kind:1.0.regular", 27));
+        $push($this->message(540, 'Оплата в USDT', 28));
+        $this->assertContains("p{$projectId}|prod_tariff_cur:USDT", $callbacks($lastFor(540)));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_cur:USDT", 29));
+        $push($this->message(540, '15.5', 30));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_days:30", 31));
+
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_new:1.0", 32));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_kind:1.0.regular", 33));
+        $push($this->message(540, 'Звёзды вручную', 34));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_cur:XTR", 35));
+        $push($this->message(540, '250', 36));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_tariff_days:30", 37));
+        $push($this->telegramCallback(540, "p{$projectId}|prod_toggle:1", 38));
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $pushProject($this->message(810, '/start', 1));
+        $pushProject($this->telegramCallback(810, 'set_language:ru', 2));
+        $pushProject($this->telegramCallback(810, 'tariff:2', 3));
+        $this->assertSame(["buy_manual:2.{$ps->id}", 'product:1'], $callbacks($lastFor(810)));
     }
 
     public function test_connected_project_manual_pay_checkout_receipt_approval_and_rejection(): void

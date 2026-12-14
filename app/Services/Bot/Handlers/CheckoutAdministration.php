@@ -12,7 +12,19 @@ use PDO;
 
 trait CheckoutAdministration
 {
-    private const MANUAL_CURRENCIES = ['UAH', 'USD', 'RUB', 'EUR', 'PLN', 'KZT', 'TRY', 'BYN', 'UZS', 'KGS'];
+    private const MANUAL_CURRENCIES = [
+        'RUB', 'USD', 'EUR', 'UAH',
+        'KZT', 'BYN', 'KGS', 'BGN',
+        'AZN', 'AMD', 'PLN', 'TJS',
+        'GEL', 'JPY', 'TRY', 'BRL',
+        'CAD', 'MDL', 'CHF', 'UZS',
+        'CZK', 'GBP', 'IDR', 'KRW',
+        'RON', 'THB', 'BTC', 'ETH',
+        'USDC', 'LTC', 'DAI', 'BCH',
+        'USDT', 'XRP', 'BNB', 'ADA',
+        'CRO', 'DOGE', 'TON', 'BUSD',
+        'SOL', 'BLKSWN', 'XTR',
+    ];
 
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
@@ -24,7 +36,7 @@ trait CheckoutAdministration
         'manual' => [
             'name' => 'Manual Pay',
             'default_title' => 'Manual Pay',
-            'default_currency' => 'UAH',
+            'default_currency' => 'RUB',
             'currencies' => self::MANUAL_CURRENCIES,
         ],
     ];
@@ -39,6 +51,32 @@ trait CheckoutAdministration
         return match ($currency) {
             'XTR' => '⭐ XTR',
             'FREE' => '🎁 FREE',
+            'RUB' => '🇷🇺 RUB',
+            'USD' => '🇺🇸 USD',
+            'EUR' => '🇪🇺 EUR',
+            'UAH' => '🇺🇦 UAH',
+            'KZT' => '🇰🇿 KZT',
+            'BYN' => '🇧🇾 BYN',
+            'KGS' => '🇰🇬 KGS',
+            'BGN' => '🇧🇬 BGN',
+            'AZN' => '🇦🇿 AZN',
+            'AMD' => '🇦🇲 AMD',
+            'PLN' => '🇵🇱 PLN',
+            'TJS' => '🇹🇯 TJS',
+            'GEL' => '🇬🇪 GEL',
+            'JPY' => '🇯🇵 JPY',
+            'TRY' => '🇹🇷 TRY',
+            'BRL' => '🇧🇷 BRL',
+            'CAD' => '🇨🇦 CAD',
+            'MDL' => '🇲🇩 MDL',
+            'CHF' => '🇨🇭 CHF',
+            'UZS' => '🇺🇿 UZS',
+            'CZK' => '🇨🇿 CZK',
+            'GBP' => '🇬🇧 GBP',
+            'IDR' => '🇮🇩 IDR',
+            'KRW' => '🇰🇷 KRW',
+            'RON' => '🇷🇴 RON',
+            'THB' => '🇹🇭 THB',
             default => $currency,
         };
     }
@@ -385,7 +423,7 @@ trait CheckoutAdministration
             $buttons = array_chunk(array_map(
                 fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_new:{$code}"),
                 self::MANUAL_CURRENCIES,
-            ), 2);
+            ), 4);
             $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel_stop'), 'ps_add')];
             $body = $header.$this->adminUi($user, 'pay_manual_step_currency');
             $entities = $this->boldEntitiesForLines($body, ['🗂', '🆕']);
@@ -491,7 +529,7 @@ trait CheckoutAdministration
         $buttons = array_chunk(array_map(
             fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_del_pick:{$id}.{$code}"),
             $active,
-        ), 2);
+        ), 4);
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")];
         $this->send($user, $this->adminUi($user, 'pay_ps_cur_del_title'), $buttons);
     }
@@ -534,7 +572,7 @@ trait CheckoutAdministration
         $buttons = array_chunk(array_map(
             fn (string $code): array => $this->button($this->paymentSystemCurrencyLabel($code), "ps_cur_add_pick:{$id}.{$code}"),
             $missing,
-        ), 2);
+        ), 4);
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")];
         $this->send($user, $this->adminUi($user, 'pay_ps_cur_add_title'), $buttons);
     }
