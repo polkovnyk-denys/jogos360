@@ -14,6 +14,7 @@
             <nav class="dash-nav" aria-label="Действия кабинета">
                 <ul>
                     <li><a class="btn-outline" href="{{ route('queues.index') }}">Логи очередей</a></li>
+                    <li><a class="btn-outline" href="#currency-rates-heading">Курсы валют</a></li>
                     <li><a class="btn-outline" href="{{ url('/up') }}">Статус сервера</a></li>
                     <li>
                         <form method="POST" action="{{ route('logout') }}">
@@ -28,6 +29,18 @@
         @if (session('tick_status'))
             <div class="status-banner is-ok" role="status" aria-live="polite">
                 <p><span aria-hidden="true">✅</span> {{ session('tick_status') }}</p>
+            </div>
+        @endif
+
+        @if (session('currency_status'))
+            <div class="status-banner is-ok" role="status" aria-live="polite">
+                <p><span aria-hidden="true">✅</span> {{ session('currency_status') }}</p>
+            </div>
+        @endif
+
+        @if (session('currency_error'))
+            <div class="status-banner is-warn" role="alert">
+                <p><span aria-hidden="true">⚠️</span> {{ session('currency_error') }}</p>
             </div>
         @endif
 
@@ -250,6 +263,135 @@
                                             <span class="ref-code">Попыток: {{ $job['attempts'] }}</span>
                                         @endif
                                     </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </section>
+
+        @php
+            $fx = $monitor['currency'];
+        @endphp
+        <section class="section" aria-labelledby="currency-rates-heading">
+            <div class="section-head">
+                <div>
+                    <h2 id="currency-rates-heading">Конвертер и курсы валют</h2>
+                    <p class="subtext">Источник: <code>{{ $fx['endpoint'] }}</code> · расписание: 4 раза в день (каждые 6 ч, <code>bot:sync-currencies</code>)</p>
+                </div>
+                <div class="dash-nav">
+                    <ul>
+                        <li>
+                            <form method="POST" action="{{ route('currency.sync', array_filter(['queue' => $monitor['queueFilter'], 'status' => $monitor['statusFilter']])) }}">
+                                @csrf
+                                <button type="submit" class="btn-secondary">
+                                    <span aria-hidden="true">🔄</span> Обновить курсы сейчас
+                                </button>
+                            </form>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            @if (! $fx['configured'])
+                <div class="status-banner is-warn" role="alert">
+                    <p><span aria-hidden="true">⚠️</span> Не задан <code>CURRENCY_API_KEY</code> в файле <code>.env</code></p>
+                    <p>Добавьте <code>CURRENCY_API_KEY=...</code>, чтобы обновлять курсы 4 раза в день и конвертировать полуавтоматические платежи в валюту карты/кошелька.</p>
+                </div>
+            @elseif ($fx['lastLog'])
+                <div class="status-banner {{ $fx['lastLog']['status'] === 'sent' ? 'is-ok' : 'is-warn' }}">
+                    <p>
+                        @if ($fx['lastLog']['status'] === 'sent')
+                            <span aria-hidden="true">✅</span> Синхронизация курсов работает
+                        @else
+                            <span aria-hidden="true">⚠️</span> Последняя синхронизация завершилась с предупреждением
+                        @endif
+                    </p>
+                    <p>Последняя попытка: <strong>{{ $fx['lastLog']['timeFull'] }}</strong> — {{ $fx['lastLog']['summary'] }}</p>
+                </div>
+            @endif
+
+            <div class="stat-grid" aria-label="Сводка конвертера валют">
+                <div class="stat-card">
+                    <span class="stat-label">Курсов в БД</span>
+                    <span class="stat-value">{{ $fx['ratesCount'] }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Расписание</span>
+                    <span class="stat-value">4× / день</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Ключ CurrencyAPI</span>
+                    <span class="stat-value">{{ $fx['configured'] ? 'Задан' : 'Не задан' }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-label">Обновление БД</span>
+                    <span class="stat-value" style="font-size: 1rem">{{ $fx['lastUpdatedFormatted'] ?? '—' }}</span>
+                </div>
+            </div>
+
+            @if ($fx['logs'] === [])
+                <div class="empty-state">
+                    Лог обновлений курсов валют пока пуст. Нажмите «Обновить курсы сейчас» или запустите <code>php artisan bot:sync-currencies</code>.
+                </div>
+            @else
+                <div tabindex="0" role="region" aria-labelledby="currency-logs-caption" class="table-wrapper" style="margin-block-end: 1.25rem;">
+                    <table class="logs-table">
+                        <caption id="currency-logs-caption">Лог обновлений курсов валют ({{ count($fx['logs']) }})</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Дата и время</th>
+                                <th scope="col">Статус</th>
+                                <th scope="col">Результат</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($fx['logs'] as $log)
+                                @php
+                                    [$badgeClass, $badgeIcon] = match ($log['status']) {
+                                        'sent' => ['badge-ok', '✅'],
+                                        'skipped' => ['badge-muted', '⏭️'],
+                                        default => ['badge-error', '❌'],
+                                    };
+                                @endphp
+                                <tr>
+                                    <th scope="row">{{ $log['timeFull'] }}</th>
+                                    <td>
+                                        <span class="badge {{ $badgeClass }}">
+                                            <span aria-hidden="true">{{ $badgeIcon }}</span>
+                                            {{ $log['statusLabel'] }}
+                                        </span>
+                                    </td>
+                                    <td>{{ $log['summary'] }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+
+            @if ($fx['rates'] === [])
+                <div class="empty-state">
+                    Таблица <code>bot_currency_rates</code> пока пуста.
+                </div>
+            @else
+                <div tabindex="0" role="region" aria-labelledby="currency-rates-caption" class="table-wrapper" style="max-block-size: 20rem; overflow-y: auto;">
+                    <table class="logs-table">
+                        <caption id="currency-rates-caption">Сохранённые курсы к 1 USD ({{ count($fx['rates']) }})</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Валюта</th>
+                                <th scope="col">Курс за 1 USD</th>
+                                <th scope="col">Обновлено</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($fx['rates'] as $rate)
+                                <tr>
+                                    <th scope="row">{{ $rate['code'] }}</th>
+                                    <td><code>{{ $rate['rate'] }}</code></td>
+                                    <td>{{ $rate['updatedAt'] }}</td>
                                 </tr>
                             @endforeach
                         </tbody>

@@ -6,6 +6,7 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
+use App\Services\Bot\CurrencyConverter;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
@@ -633,6 +634,7 @@ trait CheckoutAdministration
         $active = $this->paymentSystemCurrencies($system);
         $currency = (string) ($system['default_currency'] ?: ($active[0] ?? 'USD'));
         $matched = null;
+        $matchedCharge = null;
         if ($active !== []) {
             $tariffs = $this->query(
                 'SELECT t.*, p.title AS product_title
@@ -643,17 +645,18 @@ trait CheckoutAdministration
             )->fetchAll();
             foreach ($tariffs as $tariff) {
                 $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
-                if ($amount > 0 && in_array($tariff['currency'], $active, true)) {
+                if ($amount > 0 && ($charge = $this->manualPaymentChargeForTariff($system, (string) $tariff['currency'], $amount)) !== null) {
                     $matched = $tariff;
+                    $matchedCharge = $charge;
                     break;
                 }
             }
         }
-        if ($matched !== null) {
+        if ($matched !== null && $matchedCharge !== null) {
             $productTitle = (string) $matched['product_title'];
             $tariffTitle = (string) $matched['title'];
             $rawAmount = $matched['kind'] === 'trial' ? (int) $matched['trial_amount'] : (int) $matched['amount'];
-            $amountText = $this->formatMoneyAmount((string) $matched['currency'], $rawAmount);
+            $amountText = $this->formatManualChargeLabel($matchedCharge, (string) $matched['currency'], $rawAmount);
         } else {
             $anyProduct = $this->row('SELECT title FROM {{read:products}} ORDER BY id DESC LIMIT 1');
             $productTitle = (string) ($anyProduct['title'] ?? BotLocale::adminText($locale, 'pay_ps_preview_product'));
@@ -815,8 +818,43 @@ trait CheckoutAdministration
         return (bool) $this->row('SELECT 1 FROM {{read:payment_systems}} WHERE provider = ? LIMIT 1', [$provider]);
     }
 
+    /**
+     * Resolve payable currency and minor-unit amount for Manual Pay, converting via stored FX rates when needed.
+     *
+     * @return ?array{currency: string, amount: int, converted: bool}
+     */
+    private function manualPaymentChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
+    {
+        $currencies = $this->paymentSystemCurrencies($system);
+        if ($tariffCurrency === '' || $tariffCurrency === 'FREE' || $currencies === [] || trim((string) ($system['details'] ?? '')) === '') {
+            return null;
+        }
+        if (in_array($tariffCurrency, $currencies, true)) {
+            return ['currency' => $tariffCurrency, 'amount' => $tariffAmount, 'converted' => false];
+        }
+        $targetCurrency = trim((string) ($system['default_currency'] ?? '')) ?: $currencies[0];
+        if ($targetCurrency === '' || $tariffCurrency === 'XTR' || $targetCurrency === 'XTR' || $tariffCurrency === 'FREE') {
+            return null;
+        }
+        $converted = CurrencyConverter::convertMinor($tariffAmount, $tariffCurrency, $targetCurrency);
+        if ($converted === null || $converted < 1) {
+            return null;
+        }
+
+        return ['currency' => $targetCurrency, 'amount' => $converted, 'converted' => true];
+    }
+
+    private function formatManualChargeLabel(array $charge, string $sourceCurrency, int $sourceAmount): string
+    {
+        $payableText = $this->formatMoneyAmount($charge['currency'], $charge['amount']);
+
+        return $charge['converted']
+            ? $payableText.' ('.$this->formatMoneyAmount($sourceCurrency, $sourceAmount).')'
+            : $payableText;
+    }
+
     /** Determine whether a configured payment system can process checkout in the tariff currency. */
-    private function isPaymentSystemReadyForTariffCurrency(array $system, string $currency): bool
+    private function isPaymentSystemReadyForTariffCurrency(array $system, string $currency, int $referenceAmount = 100): bool
     {
         $currencies = $this->paymentSystemCurrencies($system);
         if ($currency === '' || $currency === 'FREE' || $currencies === []) {
@@ -824,7 +862,7 @@ trait CheckoutAdministration
         }
 
         return match ($system['provider']) {
-            'manual' => trim((string) ($system['details'] ?? '')) !== '' && in_array($currency, $currencies, true),
+            'manual' => $this->manualPaymentChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'crypto' => $this->unsealPaymentSystemToken($system) !== null && in_array($currency, self::CRYPTO_CURRENCIES, true),
             'stars' => $currency === 'XTR' && in_array('XTR', $currencies, true),
             default => in_array($currency, $currencies, true),
@@ -832,14 +870,14 @@ trait CheckoutAdministration
     }
 
     /** Return all configured payment systems compatible with the given tariff currency. */
-    private function activePaymentSystemsForCurrency(string $currency): array
+    private function activePaymentSystemsForCurrency(string $currency, int $referenceAmount = 100): array
     {
         if ($currency === '' || $currency === 'FREE') {
             return [];
         }
         $matched = [];
         foreach ($this->paymentSystems() as $system) {
-            if ($this->isPaymentSystemReadyForTariffCurrency($system, $currency)) {
+            if ($this->isPaymentSystemReadyForTariffCurrency($system, $currency, $referenceAmount)) {
                 $matched[] = $system;
             }
         }
@@ -870,7 +908,10 @@ trait CheckoutAdministration
     /** Resolve compatible payment systems enabled for a tariff (all compatible by default). */
     private function tariffAllowedPaymentSystems(array $tariff): array
     {
-        $compatible = $this->activePaymentSystemsForCurrency((string) ($tariff['currency'] ?? ''));
+        $payable = ($tariff['kind'] ?? 'regular') === 'trial'
+            ? (int) ($tariff['trial_amount'] ?? 0)
+            : (int) ($tariff['amount'] ?? 0);
+        $compatible = $this->activePaymentSystemsForCurrency((string) ($tariff['currency'] ?? ''), $payable > 0 ? $payable : 100);
         if (! ($tariff['restrict_payments'] ?? false)) {
             return $compatible;
         }

@@ -3983,6 +3983,119 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_tariff_payment_systems', ['store_id' => $projectId, 'tariff_id' => 1, 'payment_system_id' => $cryptoId]);
     }
 
+    public function test_manual_payment_converts_tariff_currency_to_payment_system_currency_using_stored_rates(): void
+    {
+        config([
+            'app.url' => 'https://bot.test',
+            'bot.webhook_url' => 'https://bot.test/api/bot/telegram',
+            'bot.checkout_url' => '',
+            'bot.currency_api_key' => 'cur_fx_secret',
+        ]);
+        Http::swap(new Factory);
+        Http::fake([
+            'api.currencyapi.com/v3/latest*' => Http::response([
+                'data' => [
+                    'EUR' => ['code' => 'EUR', 'value' => 0.90],
+                    'UAH' => ['code' => 'UAH', 'value' => 40.50],
+                ],
+            ]),
+            'api.telegram.org/bot992:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 992, 'is_bot' => true, 'username' => 'fx_seller_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $this->artisan('bot:sync-currencies')->assertSuccessful();
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = static function (int $chatId): array {
+            $last = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last();
+
+            return $last ? $last[0]->data() : [];
+        };
+        $callbacks = static fn (array $payload): array => array_merge(...array_map(
+            static fn (array $row): array => array_values(array_filter(array_map(static fn (array $b): ?string => $b['callback_data'] ?? null, $row))),
+            $payload['reply_markup']['inline_keyboard'] ?? [],
+        ));
+
+        // Seller creates project & configures Manual Pay in UAH
+        $push($this->message(17, '/add_author 580', 1));
+        $push($this->message(580, '/start', 2));
+        $push($this->telegramCallback(580, 'set_language:ru', 3));
+        $push($this->telegramCallback(580, 'connect_project', 4));
+        $push($this->message(580, 'FX Studio', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'FX Studio')->value('id');
+        $push($this->telegramCallback(580, "p{$projectId}|connect_bot", 6));
+        $push($this->message(580, '992:fx_seller_secret_token_here', 7));
+
+        $push($this->telegramCallback(580, "p{$projectId}|ps_create:manual", 8));
+        $push($this->message(580, 'Карта Приват (UAH)', 9));
+        $push($this->message(580, '5168 7422 0000 1111', 10));
+        $push($this->telegramCallback(580, "p{$projectId}|ps_cur_new:UAH", 11));
+        $psId = (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->value('id');
+
+        // Product & EUR tariff (10 EUR) -> Manual Pay (UAH) is automatically available via FX rate (1 EUR = 45 UAH -> 450 UAH)
+        $push($this->telegramCallback(580, "p{$projectId}|new_product", 12));
+        $push($this->message(580, 'Евро курс', 13));
+        $push($this->telegramCallback(580, "p{$projectId}|prod_res_quick:1", 14));
+        $push($this->message(580, 'Урок 1', 15));
+        $push($this->message(580, '0', 16));
+        $push($this->message(580, 'Контент', 17));
+        $push($this->telegramCallback(580, "p{$projectId}|prod_tariff_new:1.0", 18));
+        $push($this->telegramCallback(580, "p{$projectId}|prod_tariff_kind:1.0.regular", 19));
+        $push($this->message(580, 'Стандарт EUR', 20));
+        $push($this->telegramCallback(580, "p{$projectId}|prod_tariff_cur:EUR", 21));
+        $push($this->message(580, '10', 22));
+        $push($this->telegramCallback(580, "p{$projectId}|prod_tariff_days:30", 23));
+
+        $tariffCard = $lastFor(580);
+        $this->assertStringContainsString('— Методы оплаты: Все (1)', $tariffCard['text']);
+        $push($this->telegramCallback(580, "p{$projectId}|tariff_pay:1.0", 24));
+        $this->assertSame(["p{$projectId}|tariff_pay_toggle:1.{$psId}.0", "p{$projectId}|prod_tariff:1"], $callbacks($lastFor(580)));
+
+        $push($this->telegramCallback(580, "p{$projectId}|prod_toggle:1", 25));
+
+        // Seller preview of Manual Pay displays converted UAH + original EUR price
+        $push($this->telegramCallback(580, "p{$projectId}|ps_preview:{$psId}", 26));
+        $this->assertStringContainsString('450 UAH (10 EUR)', $lastFor(580)['text']);
+
+        // Add 20% promo SAVE20 -> 10 EUR becomes 8 EUR -> converts to 360 UAH
+        $push($this->telegramCallback(580, "p{$projectId}|cb_promo_new", 27));
+        $push($this->message(580, 'SAVE20', 28));
+        $push($this->message(580, '20', 29));
+        $push($this->telegramCallback(580, "p{$projectId}|cb_promo_target:0", 30));
+        $push($this->message(580, '0', 31));
+        $push($this->message(580, '0', 32));
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(830, '/start', 1));
+        $buyerBot($this->telegramCallback(830, 'set_language:ru', 2));
+        $buyerBot($this->telegramCallback(830, 'promo_prod:1', 3));
+        $buyerBot($this->message(830, 'SAVE20', 4));
+        $buyerBot($this->telegramCallback(830, 'tariff:1.SAVE20', 5));
+        $this->assertSame(["buy_manual:1.{$psId}.SAVE20", 'product:1'], $callbacks($lastFor(830)));
+
+        $buyerBot($this->telegramCallback(830, "buy_manual:1.{$psId}.SAVE20", 6));
+        $instr = $lastFor(830);
+        $this->assertStringContainsString('К оплате: 360 UAH (8 EUR)', $instr['text']);
+
+        // Even if FX rate changes while buyer transfers, submitted order records the quoted 360 UAH amount
+        DB::table('bot_currency_rates')->where('code', 'UAH')->update(['rate_per_usd' => 45.0]);
+        $buyerBot($this->message(830, 'Чек TXN-360UAH', 7));
+        $this->assertDatabaseHas('bot_manual_orders', [
+            'store_id' => $projectId,
+            'user_id' => 830,
+            'currency' => 'UAH',
+            'amount' => 36000,
+            'state' => 'pending',
+        ]);
+        $this->assertStringContainsString('— Сумма: 360 UAH', $lastFor(580)['text']);
+    }
+
     private function enableStarsPaymentSystem(int $storeId = 0): void
     {
         $nextId = 1 + (int) DB::table('bot_payment_systems')->where('store_id', $storeId)->max('id');

@@ -12,3 +12,8 @@ Schedule::call(static fn (): int => Artisan::call('bot:tick'))
     ->name('bot:tick')
     ->everyMinute()
     ->withoutOverlapping();
+
+Schedule::call(static fn (): int => Artisan::call('bot:sync-currencies'))
+    ->name('bot:sync-currencies')
+    ->everySixHours()
+    ->withoutOverlapping();

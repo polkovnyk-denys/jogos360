@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\Bot\CurrencyConverter;
 use App\Services\Bot\QueueMonitor;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -182,5 +184,77 @@ final class WebAuthTest extends TestCase
             ->assertSee('Планировщик работает')
             ->assertSee('Правило #1 (start · message): доставлено')
             ->assertDontSeeText('Планировщик bot:tick не запускался за последние 10 минут');
+    }
+
+    public function test_currency_rates_sync_command_schedule_and_web_admin_log(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'FX Admin',
+            'email' => 'fx-admin@example.com',
+            'password' => 'secret12345',
+        ]);
+
+        // Guest cannot trigger manual FX sync
+        $this->post('/currency-rates/sync')->assertRedirect('/login');
+
+        // Verify 4x/day (everySixHours) schedule is registered
+        $events = collect(app(Schedule::class)->events());
+        $currencyEvent = $events->first(static fn ($event): bool => str_contains((string) $event->description, 'bot:sync-currencies'));
+        $this->assertNotNull($currencyEvent);
+        $this->assertSame('0 */6 * * *', $currencyEvent->expression);
+
+        // Without API key configured, manual sync logs 'skipped' and shows warning in admin panel
+        config(['bot.currency_api_key' => '']);
+        $this->artisan('bot:sync-currencies')->assertSuccessful();
+        $this->assertDatabaseHas('bot_queue_logs', ['queue' => 'currency_rates', 'status' => 'skipped']);
+
+        $this->actingAs($user)
+            ->get('/')
+            ->assertOk()
+            ->assertSee('Конвертер и курсы валют')
+            ->assertSeeText('Не задан CURRENCY_API_KEY')
+            ->assertSee('Пропущено обновление курсов');
+
+        // Configure API key and run manual sync via web admin button
+        config(['bot.currency_api_key' => 'cur_live_secret_123']);
+        Http::fake([
+            'https://api.currencyapi.com/v3/latest*' => Http::response([
+                'meta' => ['last_updated_at' => '2026-12-14T12:00:00Z'],
+                'data' => [
+                    'EUR' => ['code' => 'EUR', 'value' => 0.90],
+                    'UAH' => ['code' => 'UAH', 'value' => 40.50],
+                    'GEL' => ['code' => 'GEL', 'value' => 2.75],
+                    'RUB' => ['code' => 'RUB', 'value' => 98.40],
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($user)
+            ->post('/currency-rates/sync')
+            ->assertRedirect('/');
+
+        Http::assertSent(fn ($r) => $r->url() === CurrencyConverter::ENDPOINT
+            && ($r->header('apikey')[0] ?? '') === 'cur_live_secret_123');
+
+        $this->assertDatabaseHas('bot_currency_rates', ['code' => 'USD', 'rate_per_usd' => 1.0]);
+        $this->assertDatabaseHas('bot_currency_rates', ['code' => 'EUR']);
+        $this->assertDatabaseHas('bot_currency_rates', ['code' => 'UAH']);
+        $this->assertDatabaseHas('bot_queue_logs', ['queue' => 'currency_rates', 'status' => 'sent']);
+
+        // Prune retains currency_rates logs past 24 hours (up to 7 days) so 4x/day sync logs remain visible
+        QueueMonitor::record('automation', 'sent', 'Old automation log', 0, null, null, time() - 90000);
+        QueueMonitor::record('currency_rates', 'sent', '2 days ago FX run', null, null, 'old:fx', time() - 2 * 86400);
+        QueueMonitor::prune();
+        $this->assertDatabaseMissing('bot_queue_logs', ['summary' => 'Old automation log']);
+        $this->assertDatabaseHas('bot_queue_logs', ['summary' => '2 days ago FX run']);
+
+        $this->actingAs($user)
+            ->get('/queues')
+            ->assertOk()
+            ->assertSee('Синхронизация курсов работает')
+            ->assertSee('Обновлено курсов валют: 5 (CurrencyAPI v3).')
+            ->assertSee('40.5')
+            ->assertSee('GEL')
+            ->assertSee('2 days ago FX run');
     }
 }

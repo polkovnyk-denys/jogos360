@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Services\Bot\CurrencyConverter;
 use App\Services\Bot\QueueMonitor;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -39,6 +40,15 @@ final class WebAuthController extends Controller
         return redirect()
             ->route('home', array_filter($request->only(['queue', 'status'])))
             ->with('tick_status', 'Тик планировщика выполнен — журнал за последние 10 минут обновлён.');
+    }
+
+    public function syncCurrencies(Request $request, CurrencyConverter $converter): RedirectResponse
+    {
+        $result = $converter->sync();
+
+        return redirect()
+            ->route('home', array_filter($request->only(['queue', 'status'])))
+            ->with($result['ok'] ? 'currency_status' : 'currency_error', $result['message']);
     }
 
     public function login(Request $request): RedirectResponse

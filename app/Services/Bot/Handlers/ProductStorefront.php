@@ -447,6 +447,14 @@ trait ProductStorefront
 
             return;
         }
+        $charge = $this->manualPaymentChargeForTariff($system, (string) $tariff['currency'], $amount);
+        if ($charge === null) {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
+            ]);
+
+            return;
+        }
 
         $this->saveSubscriberState($user, [
             'type' => 'manual_receipt',
@@ -454,10 +462,12 @@ trait ProductStorefront
             'ps_id' => $psId,
             'promo_id' => $promo ? (int) $promo['id'] : null,
             'promo_code' => $promo['code'] ?? null,
+            'pay_currency' => $charge['currency'],
+            'pay_amount' => $charge['amount'],
         ]);
 
         $cancelAction = "buy_manual_cancel:{$tariffId}".($promo !== null ? ".{$promo['code']}" : '');
-        $priceText = $this->formatMoneyAmount($tariff['currency'], $amount);
+        $priceText = $this->formatManualChargeLabel($charge, (string) $tariff['currency'], $amount);
         $instructionsText = $this->ui($user, 'manual_buyer_instructions', [
             'payment' => $system['title'],
             'product' => $product['title'],
@@ -530,6 +540,21 @@ trait ProductStorefront
 
             return true;
         }
+        $charge = $this->manualPaymentChargeForTariff($system, (string) $tariff['currency'], $amount);
+        if ($charge === null) {
+            $this->clearSubscriberState($user);
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'sales_unavailable'), [
+                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
+            ]);
+
+            return true;
+        }
+        $payCurrency = is_string($state['pay_currency'] ?? null) && $state['pay_currency'] === $charge['currency']
+            ? $state['pay_currency']
+            : $charge['currency'];
+        $payAmount = is_int($state['pay_amount'] ?? null) && $state['pay_amount'] > 0 && $payCurrency === $charge['currency']
+            ? $state['pay_amount']
+            : $charge['amount'];
 
         [$kind, $fileId, $body] = $content;
         $fileName = ($kind !== 'text' && is_string($message[$kind]['file_name'] ?? null))
@@ -542,7 +567,7 @@ trait ProductStorefront
         $firstName = $this->actorProfile['first_name'] ?? ($subscriber['first_name'] ?? null);
 
         $orderId = $this->transaction(function () use (
-            $user, $username, $firstName, $product, $tariff, $system, $amount, $days,
+            $user, $username, $firstName, $product, $tariff, $system, $payCurrency, $payAmount, $days,
             $promo, $kind, $fileId, $receiptText, $updateId,
         ): int {
             $now = time();
@@ -565,8 +590,8 @@ trait ProductStorefront
                     (int) $tariff['id'],
                     (int) $system['id'],
                     (string) $system['title'],
-                    (string) $tariff['currency'],
-                    $amount,
+                    $payCurrency,
+                    $payAmount,
                     $days,
                     $promo ? (int) $promo['id'] : null,
                     $promo['code'] ?? null,
@@ -583,7 +608,7 @@ trait ProductStorefront
             return $id;
         });
 
-        $priceText = $this->formatMoneyAmount((string) $tariff['currency'], $amount);
+        $priceText = $this->formatMoneyAmount($payCurrency, $payAmount);
         $this->send($user, $this->ui($user, 'manual_receipt_sent', [
             'id' => $orderId,
             'payment' => $system['title'],

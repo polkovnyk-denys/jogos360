@@ -15,4 +15,5 @@ return [
     'api_token' => env('API_TOKEN', ''),
     'tochka_client_id' => env('TOCHKA_CLIENT_ID', ''),
     'tochka_client_secret' => env('TOCHKA_CLIENT_SECRET', ''),
+    'currency_api_key' => env('CURRENCY_API_KEY', ''),
 ];

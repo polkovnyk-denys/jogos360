@@ -24,6 +24,7 @@ final class QueueMonitor
         'support' => 'Поддержка',
         'announcement' => 'Объявления авторам',
         'service' => 'Сервис-бот',
+        'currency_rates' => 'Курсы валют',
     ];
 
     public const STATUSES = [
@@ -58,7 +59,14 @@ final class QueueMonitor
     public static function prune(?int $now = null): void
     {
         $cutoff = ($now ?? time()) - self::RETENTION_SECONDS;
-        DB::table('bot_queue_logs')->where('created_at', '<', $cutoff)->delete();
+        DB::table('bot_queue_logs')
+            ->where('queue', '!=', 'currency_rates')
+            ->where('created_at', '<', $cutoff)
+            ->delete();
+        DB::table('bot_queue_logs')
+            ->where('queue', 'currency_rates')
+            ->where('created_at', '<', ($now ?? time()) - 7 * 86400)
+            ->delete();
     }
 
     /**
@@ -120,25 +128,7 @@ final class QueueMonitor
             ->orderByDesc('id')
             ->limit(150)
             ->get()
-            ->map(function (object $row) use ($tz, $projects): array {
-                $storeId = $row->store_id !== null ? (int) $row->store_id : null;
-
-                return [
-                    'id' => (int) $row->id,
-                    'queue' => (string) $row->queue,
-                    'queueLabel' => self::QUEUES[$row->queue] ?? (string) $row->queue,
-                    'status' => (string) $row->status,
-                    'statusLabel' => self::STATUSES[$row->status] ?? (string) $row->status,
-                    'storeId' => $storeId,
-                    'storeLabel' => $this->storeLabel($storeId, $projects),
-                    'userId' => $row->user_id !== null ? (int) $row->user_id : null,
-                    'reference' => $row->reference !== null ? (string) $row->reference : null,
-                    'summary' => (string) $row->summary,
-                    'createdAt' => (int) $row->created_at,
-                    'timeShort' => $this->formatClock((int) $row->created_at, $tz),
-                    'timeFull' => $this->formatTime((int) $row->created_at, $tz),
-                ];
-            })
+            ->map(fn (object $row): array => $this->formatLogEntry($row, $tz, $projects))
             ->all();
 
         $pendingAutomation = (int) DB::table('bot_automation_jobs')->where('state', 'pending')->count();
@@ -206,10 +196,84 @@ final class QueueMonitor
             ],
             'pendingJobs' => $pendingJobs,
             'logs' => $logs,
+            'currency' => $this->currencySnapshot($tz, $projects),
             'phpSapi' => PHP_SAPI,
             'procOpenAvailable' => function_exists('proc_open'),
             'cronCommand' => '* * * * * cd '.base_path().' && '.$phpBin.' artisan schedule:run >> /dev/null 2>&1',
             'directCronCommand' => '* * * * * cd '.base_path().' && '.$phpBin.' artisan bot:tick >> /dev/null 2>&1',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function formatLogEntry(object $row, DateTimeZone $tz, array $projects): array
+    {
+        $storeId = $row->store_id !== null ? (int) $row->store_id : null;
+
+        return [
+            'id' => (int) $row->id,
+            'queue' => (string) $row->queue,
+            'queueLabel' => self::QUEUES[$row->queue] ?? (string) $row->queue,
+            'status' => (string) $row->status,
+            'statusLabel' => self::STATUSES[$row->status] ?? (string) $row->status,
+            'storeId' => $storeId,
+            'storeLabel' => $this->storeLabel($storeId, $projects),
+            'userId' => $row->user_id !== null ? (int) $row->user_id : null,
+            'reference' => $row->reference !== null ? (string) $row->reference : null,
+            'summary' => (string) $row->summary,
+            'createdAt' => (int) $row->created_at,
+            'timeShort' => $this->formatClock((int) $row->created_at, $tz),
+            'timeFull' => $this->formatTime((int) $row->created_at, $tz),
+        ];
+    }
+
+    /**
+     * Collect saved CurrencyAPI exchange rates and recent sync logs for the admin dashboard.
+     *
+     * @param  array<int, string>  $projects
+     * @return array<string, mixed>
+     */
+    private function currencySnapshot(DateTimeZone $tz, array $projects): array
+    {
+        $ratesCount = (int) DB::table('bot_currency_rates')->count();
+        $latestUpdatedAt = DB::table('bot_currency_rates')->max('updated_at');
+        $lastSyncTs = is_numeric($latestUpdatedAt) ? (int) $latestUpdatedAt : null;
+
+        $logs = DB::table('bot_queue_logs')
+            ->where('queue', 'currency_rates')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get()
+            ->map(fn (object $row): array => $this->formatLogEntry($row, $tz, $projects))
+            ->all();
+
+        $allRates = DB::table('bot_currency_rates')
+            ->orderBy('code')
+            ->get(['code', 'rate_per_usd', 'updated_at']);
+        $featuredOrder = array_flip(CurrencyConverter::FEATURED_CURRENCIES);
+        $sortedRates = $allRates
+            ->map(fn (object $row): array => [
+                'code' => (string) $row->code,
+                'rate' => rtrim(rtrim((string) $row->rate_per_usd, '0'), '.') ?: '0',
+                'updatedAt' => $this->formatTime((int) $row->updated_at, $tz),
+            ])
+            ->sort(static function (array $a, array $b) use ($featuredOrder): int {
+                $pa = $featuredOrder[$a['code']] ?? 10_000;
+                $pb = $featuredOrder[$b['code']] ?? 10_000;
+
+                return [$pa, $a['code']] <=> [$pb, $b['code']];
+            })
+            ->values()
+            ->all();
+
+        return [
+            'configured' => trim((string) config('bot.currency_api_key', '')) !== '',
+            'endpoint' => CurrencyConverter::ENDPOINT,
+            'ratesCount' => $ratesCount,
+            'lastUpdatedFormatted' => $lastSyncTs !== null ? $this->formatTime($lastSyncTs, $tz) : null,
+            'lastLog' => $logs[0] ?? null,
+            'logs' => $logs,
+            'rates' => $sortedRates,
         ];
     }
 
