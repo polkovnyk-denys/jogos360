@@ -271,20 +271,20 @@ trait GiftsAndDonations
         foreach ($tariffs as $tariff) {
             $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
             $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-            $term = BotLocale::duration($locale, $days);
+            $labelPrefix = "🎁 {$tariff['title']}".($days > 0 ? ' · '.BotLocale::duration($locale, $days) : '');
             $starsAmount = $amount > 0 ? $this->tariffStarsAmount($tariff) : null;
             $hasWebCheckout = $this->checkout !== null && ! in_array($tariff['currency'], ['XTR', 'FREE'], true) && $amount > 0
                 && $this->checkout->availableForTariff((int) $tariff['id'], $tariff['currency'], $amount);
             if ($starsAmount !== null && $starsAmount > 0) {
-                $buttons[] = [$this->button("🎁 {$tariff['title']} · {$term} ({$starsAmount} ⭐)", "gift_tariff_stars:{$tariff['id']}")];
+                $buttons[] = [$this->button("{$labelPrefix} ({$starsAmount} ⭐)", "gift_tariff_stars:{$tariff['id']}")];
             }
             if ($hasWebCheckout) {
                 $price = $this->formatMoneyAmount($tariff['currency'], $amount);
-                $buttons[] = [['text' => "🎁 {$tariff['title']} · {$term} ({$price})", 'url' => $this->checkout->link('product', [
+                $buttons[] = [['text' => "{$labelPrefix} ({$price})", 'url' => $this->checkout->link('product', [
                     'product' => $productId, 'tariff' => $tariff['id'], 'gift' => 1, 'lang' => $locale,
                 ])]];
             } elseif (($starsAmount === null || $starsAmount <= 0) && $this->isTestPaymentEnabled()) {
-                $buttons[] = [$this->button("🧪 🎁 {$tariff['title']} · {$term}", "gift_tariff_test:{$tariff['id']}")];
+                $buttons[] = [$this->button("🧪 {$labelPrefix}", "gift_tariff_test:{$tariff['id']}")];
             }
         }
         if ($buttons === []) {

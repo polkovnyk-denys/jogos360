@@ -186,12 +186,13 @@ trait ProductStorefront
     {
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
         $amount = $this->tariffFinalAmount($tariff, $promo);
-        $period = BotLocale::duration($locale, $days);
         $price = $amount <= 0 || $tariff['currency'] === 'FREE'
             ? BotLocale::text($locale, 'free_badge')
             : $this->formatMoneyAmount($tariff['currency'], $amount);
 
-        return "{$tariff['title']} · {$period} · {$price}";
+        return $days > 0
+            ? "{$tariff['title']} · ".BotLocale::duration($locale, $days)." · {$price}"
+            : "{$tariff['title']} · {$price}";
     }
 
     private function parseTariffArgument(string $argument): array

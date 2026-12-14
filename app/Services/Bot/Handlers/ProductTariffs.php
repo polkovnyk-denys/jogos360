@@ -87,18 +87,23 @@ trait ProductTariffs
     private function tariffSummaryButtonLabel(string $locale, array $tariff): string
     {
         $days = (int) $tariff['days'];
-        $period = BotLocale::duration($locale, $days);
         $formatted = $this->formatMoneyAmount($tariff['currency'], (int) $tariff['amount']);
         $price = $formatted !== '' ? $formatted : BotLocale::adminText($locale, 'tariff_free');
+        $mainTail = $days > 0
+            ? BotLocale::duration($locale, $days)." | {$price}"
+            : $price;
         if ($tariff['kind'] === 'trial') {
-            $trialPeriod = BotLocale::duration($locale, (int) $tariff['trial_days']);
+            $trialDays = (int) $tariff['trial_days'];
             $trialFormatted = $this->formatMoneyAmount($tariff['currency'], (int) $tariff['trial_amount']);
             $trialPrice = $trialFormatted !== '' ? $trialFormatted : BotLocale::adminText($locale, 'tariff_free');
+            $trialPart = $trialDays > 0
+                ? BotLocale::duration($locale, $trialDays)." ({$trialPrice})"
+                : $trialPrice;
 
-            return "{$tariff['title']} | {$trialPeriod} ({$trialPrice}) → {$period} | {$price}";
+            return "{$tariff['title']} | {$trialPart} → {$mainTail}";
         }
 
-        return "{$tariff['title']} | {$period} | {$price}";
+        return "{$tariff['title']} | {$mainTail}";
     }
 
     private function availableTariffCurrencies(): array

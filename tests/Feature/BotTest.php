@@ -4263,6 +4263,15 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(841, 'gift_tariff_stars:1', 107));
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot993:stars_fx_bot_secret_token/sendInvoice')
             && $r['chat_id'] === 841 && $r['currency'] === 'XTR' && $r['prices'][0]['amount'] === 329);
+
+        // Unlimited tariff (days = 0) omits "без ограничения срока" on admin, buyer, and gift buttons
+        DB::table('bot_tariffs')->where('store_id', $projectId)->where('id', 1)->update(['days' => 0]);
+        $push($this->telegramCallback(590, "p{$projectId}|prod_tariffs:1.0.0", 37));
+        $this->assertSame('Базовый | 4.99 EUR', $lastFor(590)['reply_markup']['inline_keyboard'][0][0]['text']);
+        $buyerBot($this->telegramCallback(841, 'product:1', 108));
+        $this->assertSame('Базовый · 4.99 EUR', $lastFor(841)['reply_markup']['inline_keyboard'][0][0]['text']);
+        $buyerBot($this->telegramCallback(841, 'gift_prod:1', 109));
+        $this->assertSame('🎁 Базовый (329 ⭐)', $lastFor(841)['reply_markup']['inline_keyboard'][0][0]['text']);
     }
 
     private function enableStarsPaymentSystem(int $storeId = 0): void
