@@ -1176,14 +1176,16 @@ trait ProductTariffs
                     'action' => "manual_order:{$o['id']}",
                 ];
             }
-            foreach ($this->query('SELECT * FROM {{read:crypto_orders}} WHERE tariff_id = ?', [$tariffId])->fetchAll() as $o) {
-                $state = $this->externalState($user, (string) $o['state']);
-                $items[] = [
-                    'ts' => (int) ($o['created_at'] ?? 0),
-                    'sort_id' => (int) $o['id'],
-                    'label' => "#{$o['id']} · {$o['payment_title']} · {$state}",
-                    'action' => "crypto_order:{$o['id']}",
-                ];
+            foreach (['crypto_orders' => 'crypto_order', 'stripe_orders' => 'stripe_order'] as $table => $action) {
+                foreach ($this->query("SELECT * FROM {{read:{$table}}} WHERE tariff_id = ?", [$tariffId])->fetchAll() as $o) {
+                    $state = $this->externalState($user, (string) $o['state']);
+                    $items[] = [
+                        'ts' => (int) ($o['created_at'] ?? 0),
+                        'sort_id' => (int) $o['id'],
+                        'label' => "#{$o['id']} · {$o['payment_title']} · {$state}",
+                        'action' => "{$action}:{$o['id']}",
+                    ];
+                }
             }
             if ($this->checkout !== null) {
                 foreach ($this->checkout->tariffOrders($tariffId, 500, 0) as $o) {

@@ -1,7 +1,7 @@
 <?php
 
 use App\Http\Controllers\Bot\CheckoutController;
-use App\Http\Controllers\Bot\CryptoBotWebhookController;
+use App\Http\Controllers\Bot\ProviderWebhookController;
 use App\Http\Controllers\Bot\StoreDataController;
 use App\Http\Controllers\Bot\TelegramWebhookController;
 use App\Http\Middleware\VerifyBotApiToken;
@@ -18,4 +18,5 @@ Route::prefix('bot')->group(function (): void {
     });
 });
 
-Route::post('webhooks/cryptobot/{store}', CryptoBotWebhookController::class)->name('bot.webhooks.cryptobot');
+Route::post('webhooks/cryptobot/{store}', [ProviderWebhookController::class, 'cryptobot'])->name('bot.webhooks.cryptobot');
+Route::post('webhooks/stripe/{store}', [ProviderWebhookController::class, 'stripe'])->name('bot.webhooks.stripe');

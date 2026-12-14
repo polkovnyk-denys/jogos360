@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Bot;
+
+use App\Services\Bot\BotApplication;
+use App\Services\Bot\Handlers\CourseBot;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+final class ProviderWebhookController
+{
+    public function cryptobot(Request $request, string $store, BotApplication $application): Response
+    {
+        $bot = $this->resolveBot($store, $application);
+
+        return $bot !== null ? $bot->handleCryptoBotWebhook($request) : response('', 404);
+    }
+
+    public function stripe(Request $request, string $store, BotApplication $application): Response
+    {
+        $bot = $this->resolveBot($store, $application);
+
+        return $bot !== null ? $bot->handleStripeWebhook($request) : response('', 404);
+    }
+
+    private function resolveBot(string $store, BotApplication $application): ?CourseBot
+    {
+        if ($store === 'main') {
+            return $application->mainBot();
+        }
+        if (! preg_match('/^[1-9][0-9]{0,17}$/D', $store)) {
+            return null;
+        }
+        $projects = $application->projects();
+        $project = $projects->checkoutProject($store);
+
+        return $project !== null ? $projects->bot($project) : null;
+    }
+}

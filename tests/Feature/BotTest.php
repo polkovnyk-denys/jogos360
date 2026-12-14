@@ -520,7 +520,7 @@ final class BotTest extends TestCase
 
         // Add Telegram Stars -> creates ps_... record and opens card matching reference layout
         $push($this->telegramCallback(17, 'ps_add', 11));
-        $this->assertSame(['ps_create:stars', 'ps_create:manual', 'ps_cat:crypto', 'ext_cfg'], $lastKeyboard());
+        $this->assertSame(['ps_create:stars', 'ps_create:manual', 'ps_cat:crypto', 'ps_cat:services', 'ext_cfg'], $lastKeyboard());
         $push($this->telegramCallback(17, 'ps_create:stars', 12));
         $ps = DB::table('bot_payment_systems')->where('store_id', 0)->first();
         $this->assertNotNull($ps);
@@ -3182,7 +3182,7 @@ final class BotTest extends TestCase
         // Open Add Payment System menu -> shows Полуавтоматический платёж button
         $push($this->telegramCallback(540, "p{$projectId}|ps_add", 8));
         $addMenu = $lastFor(540);
-        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ps_cat:crypto", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
+        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ps_cat:crypto", "p{$projectId}|ps_cat:services", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
         $this->assertSame('Полуавтоматический платёж', $addMenu['reply_markup']['inline_keyboard'][1][0]['text']);
 
         // Step 1: Enter display title shown to buyers
@@ -3617,7 +3617,7 @@ final class BotTest extends TestCase
         // Payment Systems -> Add -> Crypto services -> CryptoBot instruction card
         $push($this->telegramCallback(560, "p{$projectId}|ps_add", 101));
         $addMenu = $lastFor(560);
-        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ps_cat:crypto", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
+        $this->assertSame(["p{$projectId}|ps_create:stars", "p{$projectId}|ps_create:manual", "p{$projectId}|ps_cat:crypto", "p{$projectId}|ps_cat:services", "p{$projectId}|ext_cfg"], $callbacks($addMenu));
         $this->assertSame('Crypto сервисы', $addMenu['reply_markup']['inline_keyboard'][2][0]['text']);
 
         $push($this->telegramCallback(560, "p{$projectId}|ps_cat:crypto", 102));
@@ -3833,6 +3833,304 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(560, "p{$projectId}|ps_del_yes:{$ps->id}", 38));
         $this->assertDatabaseMissing('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id]);
         $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'crypto', 'enabled' => 0]);
+    }
+
+    public function test_stripe_payment_system_wizard_multi_currency_checkout_and_webhook_and_refund(): void
+    {
+        config([
+            'app.url' => 'https://bot.test',
+            'bot.webhook_url' => 'https://bot.test/api/bot/telegram',
+            'bot.checkout_url' => '',
+            'bot.currency_api_key' => 'cur_fx_secret',
+        ]);
+        Http::swap(new Factory);
+        $sessionStatusCalls = 0;
+        $createdPayloads = [];
+        Http::fake([
+            'api.currencyapi.com/v3/latest*' => Http::response([
+                'data' => [
+                    'EUR' => ['code' => 'EUR', 'value' => 0.80],
+                ],
+            ]),
+            'api.telegram.org/bot994:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 994, 'is_bot' => true, 'username' => 'stripeproj_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+            'api.stripe.com/v1/checkout/sessions' => function ($request) use (&$createdPayloads) {
+                parse_str((string) $request->body(), $parsed);
+                $createdPayloads[] = $parsed;
+                $n = count($createdPayloads);
+
+                return Http::response([
+                    'id' => "cs_live_1234567890abcdef1234567890abcdef_{$n}",
+                    'url' => "https://checkout.stripe.com/c/pay/cs_live_{$n}",
+                ]);
+            },
+            'api.stripe.com/v1/checkout/sessions/*' => function ($request) use (&$sessionStatusCalls) {
+                $sessionStatusCalls++;
+                $ref = (string) DB::table('bot_stripe_orders')->orderBy('id')->value('reference');
+                if ($sessionStatusCalls === 1) {
+                    return Http::response([
+                        'id' => 'cs_live_1234567890abcdef1234567890abcdef_1',
+                        'livemode' => true,
+                        'mode' => 'payment',
+                        'status' => 'open',
+                        'payment_status' => 'unpaid',
+                        'currency' => 'usd',
+                        'amount_total' => 1000,
+                        'metadata' => ['bot_order' => $ref],
+                    ]);
+                }
+
+                return Http::response([
+                    'id' => 'cs_live_1234567890abcdef1234567890abcdef_1',
+                    'livemode' => true,
+                    'mode' => 'payment',
+                    'status' => 'complete',
+                    'payment_status' => 'paid',
+                    'payment_intent' => 'pi_live_9876543210',
+                    'currency' => 'usd',
+                    'amount_total' => 1000,
+                    'metadata' => ['bot_order' => $ref],
+                ]);
+            },
+        ]);
+
+        $this->artisan('bot:sync-currencies')->assertSuccessful();
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = static function (int $chatId): array {
+            $last = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last();
+
+            return $last ? $last[0]->data() : [];
+        };
+        $callbacks = static fn (array $payload): array => array_merge(...array_map(
+            static fn (array $row): array => array_values(array_filter(array_map(static fn (array $b): ?string => $b['callback_data'] ?? null, $row))),
+            $payload['reply_markup']['inline_keyboard'] ?? [],
+        ));
+
+        // Create author & project with connected bot
+        $push($this->message(17, '/add_author 561', 1));
+        $push($this->message(561, '/start', 2));
+        $push($this->telegramCallback(561, 'set_language:ru', 3));
+        $push($this->telegramCallback(561, 'connect_project', 4));
+        $push($this->message(561, 'Stripe Academy', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Stripe Academy')->value('id');
+        $push($this->telegramCallback(561, "p{$projectId}|connect_bot", 6));
+        $push($this->message(561, '994:stripe_project_bot_secret', 7));
+
+        // Payment Systems -> Add -> Payment services -> Stripe guide
+        $push($this->telegramCallback(561, "p{$projectId}|ps_add", 10));
+        $addMenu = $lastFor(561);
+        $this->assertSame('Платёжные сервисы', $addMenu['reply_markup']['inline_keyboard'][3][0]['text']);
+        $push($this->telegramCallback(561, "p{$projectId}|ps_cat:services", 11));
+        $catMenu = $lastFor(561);
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: Платёжные сервисы', $catMenu['text']);
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_add"], $callbacks($catMenu));
+
+        $push($this->telegramCallback(561, "p{$projectId}|ps_create:stripe", 12));
+        $guide = $lastFor(561);
+        $expectedWebhook = "https://bot.test/api/webhooks/stripe/{$projectId}";
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: Stripe', $guide['text']);
+        $this->assertStringContainsString($expectedWebhook, $guide['text']);
+        $this->assertSame(["p{$projectId}|ps_cat:services"], $callbacks($guide));
+
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
+        $links = [];
+        $bolds = [];
+        foreach ($guide['entities'] as $entity) {
+            $piece = $entitySub($guide['text'], $entity);
+            if ($entity['type'] === 'text_link') {
+                $links[$piece] = $entity['url'];
+            } elseif ($entity['type'] === 'bold') {
+                $bolds[] = $piece;
+            }
+        }
+        $this->assertSame('https://dashboard.stripe.com', $links['Stripe'] ?? null);
+        $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
+        $this->assertContains('Developers', $bolds);
+        $this->assertContains('Signing secret', $bolds);
+
+        // Reject test key & invalid line format; accept live key + whsec
+        $push($this->message(561, "sk_test_1234567890\nwhsec_abcdef123456", 13));
+        $this->assertStringContainsString('Некорректный формат ключей', $lastFor(561)['text']);
+        $push($this->message(561, "sk_live_stripekey123\nwhsec_stripesecret99", 14));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 14);
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'stripe')->first();
+        $this->assertNotNull($ps);
+        $this->assertStringNotContainsString('sk_live_', (string) $ps->credentials);
+        $this->assertStringNotContainsString('whsec_', (string) $ps->credentials);
+        $this->assertSame('Stripe', $ps->title);
+        $this->assertSame('USD', $ps->default_currency);
+        $this->assertSame(['USD'], json_decode((string) $ps->currencies, true));
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'stripe', 'enabled' => 1]);
+
+        $card = $lastFor(561);
+        $this->assertStringContainsString("— Вебхук: {$expectedWebhook}", $card['text']);
+        $this->assertStringContainsString('— 🇺🇸 USD', $card['text']);
+        $this->assertSame([
+            "p{$projectId}|ps_rename:{$ps->id}",
+            "p{$projectId}|ps_keys:{$ps->id}",
+            "p{$projectId}|ps_cur_add:{$ps->id}",
+            "p{$projectId}|ps_cur_del:{$ps->id}",
+            "p{$projectId}|ps_del:{$ps->id}",
+            "p{$projectId}|ext_cfg",
+        ], $callbacks($card));
+
+        // Update keys via ps_keys preserves system record and rotates webhook secret
+        $push($this->telegramCallback(561, "p{$projectId}|ps_keys:{$ps->id}", 15));
+        $this->assertStringContainsString('🔑 Обновление ключей: Stripe', $lastFor(561)['text']);
+        $push($this->message(561, "rk_live_rotated999\nwhsec_rotatedsecret88", 16));
+        $this->assertSame($ps->id, (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'stripe')->value('id'));
+
+        // Create product + resource + EUR tariff (Stripe only enables USD -> converts 8 EUR -> 10.00 USD)
+        $push($this->telegramCallback(561, "p{$projectId}|new_product", 17));
+        $push($this->message(561, 'Йога ПРО', 18));
+        $push($this->telegramCallback(561, "p{$projectId}|prod_res_quick:1", 19));
+        $push($this->message(561, 'Вводный урок', 20));
+        $push($this->message(561, '0', 21));
+        $push($this->message(561, 'Контент урока', 22));
+        $push($this->telegramCallback(561, "p{$projectId}|prod_tariff_new:1.0", 23));
+        $push($this->telegramCallback(561, "p{$projectId}|prod_tariff_kind:1.0.regular", 24));
+        $push($this->message(561, 'Премиум', 25));
+        $push($this->telegramCallback(561, "p{$projectId}|prod_tariff_cur:EUR", 26));
+        $push($this->message(561, '8', 27));
+        $push($this->telegramCallback(561, "p{$projectId}|prod_tariff_days:30", 28));
+        $push($this->telegramCallback(561, "p{$projectId}|prod_toggle:1", 29));
+
+        // Connect refund automation rule so refund webhook queues refund task
+        $push($this->telegramCallback(561, "p{$projectId}|new_rule:1", 129));
+        $push($this->telegramCallback(561, "p{$projectId}|rule_event:refund", 130));
+        $push($this->message(561, '0', 131));
+        $push($this->telegramCallback(561, "p{$projectId}|rule_step:message", 132));
+        $push($this->message(561, 'Возврат оформлен.', 133));
+        $push($this->telegramCallback(561, "p{$projectId}|rule_step:*", 134));
+
+        // Buyer starts project bot and pays with Stripe (EUR -> USD conversion)
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(820, '/start', 30));
+        $buyerBot($this->telegramCallback(820, 'set_language:ru', 31));
+        $buyerBot($this->telegramCallback(820, 'tariff:1', 32));
+        $tariffMsg = $lastFor(820);
+        $this->assertContains("buy_stripe:1.{$ps->id}", $callbacks($tariffMsg));
+
+        $buyerBot($this->telegramCallback(820, "buy_stripe:1.{$ps->id}", 33));
+        $this->assertSame('usd', $createdPayloads[0]['line_items'][0]['price_data']['currency'] ?? null);
+        $this->assertSame('1000', $createdPayloads[0]['line_items'][0]['price_data']['unit_amount'] ?? null);
+
+        $order = DB::table('bot_stripe_orders')->where('store_id', $projectId)->where('user_id', 820)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('USD', $order->currency);
+        $this->assertSame(1000, (int) $order->amount);
+        $this->assertSame('EUR', $order->source_currency);
+        $this->assertSame(800, (int) $order->source_amount);
+
+        $invoiceMsg = $lastFor(820);
+        $this->assertStringContainsString('10 USD (8 EUR)', $invoiceMsg['text']);
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_live_1', $invoiceMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+        $this->assertContains("stripe_check:{$order->id}", $callbacks($invoiceMsg));
+
+        // First check -> pending alert; Second check -> paid -> grants access
+        $buyerBot($this->telegramCallback(820, "stripe_check:{$order->id}", 34));
+        $this->assertDatabaseHas('bot_stripe_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'pending']);
+
+        $buyerBot($this->telegramCallback(820, "stripe_check:{$order->id}", 35));
+        $this->assertDatabaseHas('bot_stripe_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => 'pi_live_9876543210']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 820, 'product_id' => 1, 'revoked' => 0]);
+
+        // Second buyer pays via Stripe webhook
+        $buyerBot($this->message(821, '/start', 36));
+        $buyerBot($this->telegramCallback(821, 'set_language:ru', 37));
+        $buyerBot($this->telegramCallback(821, "buy_stripe:1.{$ps->id}", 38));
+        $order2 = DB::table('bot_stripe_orders')->where('store_id', $projectId)->where('user_id', 821)->first();
+        $this->assertNotNull($order2);
+
+        $paidPayload = json_encode([
+            'livemode' => true,
+            'type' => 'checkout.session.completed',
+            'data' => ['object' => [
+                'id' => 'cs_live_1234567890abcdef1234567890abcdef_2',
+                'mode' => 'payment',
+                'payment_status' => 'paid',
+                'payment_intent' => 'pi_live_webhook_2',
+                'currency' => 'usd',
+                'amount_total' => 1000,
+                'metadata' => ['bot_order' => $order2->reference],
+            ]],
+        ], JSON_THROW_ON_ERROR);
+        $ts = time();
+        $sig = 't='.$ts.',v1='.hash_hmac('sha256', "{$ts}.{$paidPayload}", 'whsec_rotatedsecret88');
+        $this->call('POST', "/api/webhooks/stripe/{$projectId}", [], [], [], [
+            'HTTP_STRIPE_SIGNATURE' => 't='.$ts.',v1='.hash_hmac('sha256', "{$ts}.{$paidPayload}", 'whsec_wrong'),
+            'CONTENT_TYPE' => 'application/json',
+        ], $paidPayload)->assertStatus(403);
+        $this->call('POST', "/api/webhooks/stripe/{$projectId}", [], [], [], [
+            'HTTP_STRIPE_SIGNATURE' => $sig,
+            'CONTENT_TYPE' => 'application/json',
+        ], $paidPayload)->assertStatus(200);
+        $this->assertDatabaseHas('bot_stripe_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'paid', 'gateway_payment' => 'pi_live_webhook_2']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 821, 'product_id' => 1, 'revoked' => 0]);
+        $this->assertStringContainsString('Вам открыт доступ!', $lastFor(821)['text']);
+
+        // Wrong refund amount rejected; valid charge.refunded revokes access and queues refund automation
+        $wrongRefund = json_encode([
+            'livemode' => true,
+            'type' => 'charge.refunded',
+            'data' => ['object' => [
+                'refunded' => true,
+                'amount_refunded' => 500,
+                'currency' => 'usd',
+                'payment_intent' => 'pi_live_webhook_2',
+                'metadata' => ['bot_order' => $order2->reference],
+            ]],
+        ], JSON_THROW_ON_ERROR);
+        $this->call('POST', "/api/webhooks/stripe/{$projectId}", [], [], [], [
+            'HTTP_STRIPE_SIGNATURE' => 't='.$ts.',v1='.hash_hmac('sha256', "{$ts}.{$wrongRefund}", 'whsec_rotatedsecret88'),
+            'CONTENT_TYPE' => 'application/json',
+        ], $wrongRefund)->assertStatus(200);
+        $this->assertDatabaseHas('bot_stripe_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'paid']);
+
+        $validRefund = json_encode([
+            'livemode' => true,
+            'type' => 'charge.refunded',
+            'data' => ['object' => [
+                'refunded' => true,
+                'amount_refunded' => 1000,
+                'currency' => 'usd',
+                'payment_intent' => 'pi_live_webhook_2',
+                'metadata' => ['bot_order' => $order2->reference],
+            ]],
+        ], JSON_THROW_ON_ERROR);
+        $this->call('POST', "/api/webhooks/stripe/{$projectId}", [], [], [], [
+            'HTTP_STRIPE_SIGNATURE' => 't='.$ts.',v1='.hash_hmac('sha256', "{$ts}.{$validRefund}", 'whsec_rotatedsecret88'),
+            'CONTENT_TYPE' => 'application/json',
+        ], $validRefund)->assertStatus(200);
+        $this->assertDatabaseHas('bot_stripe_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'refunded']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 821, 'product_id' => 1, 'revoked' => 1]);
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => $projectId, 'user_id' => 821, 'source' => "stripe_order:{$order2->id}"]);
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => $projectId, 'user_id' => 821, 'course_id' => 1, 'value' => 'Возврат оформлен.', 'state' => 'pending']);
+
+        // Admin views tariff orders & Stripe order card, then deletes Stripe system
+        $push($this->telegramCallback(561, "p{$projectId}|tariff_orders:1.0", 39));
+        $ordersList = $lastFor(561);
+        $this->assertSame(["p{$projectId}|stripe_order:{$order2->id}", "p{$projectId}|stripe_order:{$order->id}", "p{$projectId}|prod_tariff:1"], $callbacks($ordersList));
+        $push($this->telegramCallback(561, "p{$projectId}|stripe_order:{$order2->id}", 40));
+        $orderCard = $lastFor(561);
+        $this->assertStringContainsString("#{$order2->id}", $orderCard['text']);
+        $this->assertStringContainsString('Stripe · 10 USD (8 EUR)', $orderCard['text']);
+
+        $push($this->telegramCallback(561, "p{$projectId}|ps_del_yes:{$ps->id}", 41));
+        $this->assertDatabaseMissing('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id]);
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'stripe', 'enabled' => 0]);
     }
 
     public function test_tariff_payment_methods_configuration_filters_buyer_checkout_options(): void
@@ -4220,7 +4518,7 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(840, 'set_language:ru', 2));
         $buyerBot($this->telegramCallback(840, 'tariff:1', 3));
         $tariffView = $lastFor(840);
-        $this->assertSame('💳 Купить за 427 ⭐', $tariffView['reply_markup']['inline_keyboard'][0][0]['text']);
+        $this->assertSame('Купить за 427 ⭐', $tariffView['reply_markup']['inline_keyboard'][0][0]['text']);
         $this->assertSame(['buy_tariff:1', "buy_manual:1.{$manualId}", 'product:1'], $callbacks($tariffView));
 
         $buyerBot($this->telegramCallback(840, 'buy_tariff:1', 4));
@@ -4254,7 +4552,7 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(841, 'promo_prod:1', 103));
         $buyerBot($this->message(841, 'STARS20', 104));
         $buyerBot($this->telegramCallback(841, 'tariff:1.STARS20', 105));
-        $this->assertSame('💳 Купить за 263 ⭐', $lastFor(841)['reply_markup']['inline_keyboard'][0][0]['text']);
+        $this->assertSame('Купить за 263 ⭐', $lastFor(841)['reply_markup']['inline_keyboard'][0][0]['text']);
 
         // Gift menu for EUR tariff also offers Stars gift at current rate (ceil(499*1000 / (0.95*1600)) = 329 ⭐)
         $buyerBot($this->telegramCallback(841, 'gift_prod:1', 106));

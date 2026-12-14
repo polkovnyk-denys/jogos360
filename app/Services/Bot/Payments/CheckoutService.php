@@ -906,6 +906,9 @@ final class CheckoutService
             default => [],
         };
         if (($signal['kind'] ?? '') === 'paid') {
+            if ($provider === 'stripe' && ($signal['currency'] ?? '') !== '' && strtoupper((string) $signal['currency']) !== 'USD') {
+                return null;
+            }
             $this->recordPayment($provider, $signal['ref'], $signal['gateway'], $signal['payment'], $signal['cents']);
         } elseif (($signal['kind'] ?? '') === 'expired') {
             $this->query("UPDATE bot_external_orders SET state = 'expired' WHERE store_id = {{store}}

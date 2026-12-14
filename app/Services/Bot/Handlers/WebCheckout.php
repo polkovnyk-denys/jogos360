@@ -11,8 +11,10 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\PaymentGateways;
 use App\Services\Bot\Telegram\TelegramError;
+use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -95,28 +97,62 @@ trait WebCheckout
 
     public function handleCryptoBotWebhook(Request $request): Response
     {
-        $raw = $request->getContent();
-        $signature = (string) $request->header('Crypto-Pay-API-Signature', '');
+        return $this->dispatchProviderPaymentWebhook(
+            'crypto',
+            $request->getContent(),
+            (string) $request->header('Crypto-Pay-API-Signature', ''),
+            function (array $system, string $raw, string $signature): ?array {
+                $token = $this->unsealPaymentSystemToken($system);
+
+                return $token !== null ? CryptoBotGateway::verify($raw, $signature, ['apiKey' => $token]) : null;
+            },
+            static fn (array $event): array => CryptoBotGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedCryptoSignal($signal),
+        );
+    }
+
+    public function handleStripeWebhook(Request $request): Response
+    {
+        return $this->dispatchProviderPaymentWebhook(
+            'stripe',
+            $request->getContent(),
+            (string) $request->header('Stripe-Signature', ''),
+            function (array $system, string $raw, string $signature): ?array {
+                $keys = $this->unsealStripeCredentials($system);
+
+                return $keys !== null ? StripeGateway::verify($raw, $signature, $keys) : null;
+            },
+            static fn (array $event): array => StripeGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedStripeSignal($signal),
+        );
+    }
+
+    private function dispatchProviderPaymentWebhook(
+        string $provider,
+        string $raw,
+        string $signature,
+        Closure $verifySystem,
+        Closure $extractSignal,
+        Closure $applySignal,
+    ): Response {
         if ($signature === '') {
             return response('', 400);
         }
 
         $verifiedEvent = null;
-        foreach ($this->query('SELECT * FROM {{read:payment_systems}} WHERE provider = ?', ['crypto'])->fetchAll() as $system) {
-            $token = $this->unsealPaymentSystemToken($system);
-            if ($token === null) {
-                continue;
-            }
+        foreach ($this->query('SELECT * FROM {{read:payment_systems}} WHERE provider = ?', [$provider])->fetchAll() as $system) {
             try {
-                $verifiedEvent = CryptoBotGateway::verify($raw, $signature, ['apiKey' => $token]);
-                break;
+                $verifiedEvent = $verifySystem($system, $raw, $signature);
+                if ($verifiedEvent !== null) {
+                    break;
+                }
             } catch (CheckoutError) {
             }
         }
 
         if ($verifiedEvent === null) {
             try {
-                $this->handleExternalWebhook('crypto', $raw, $signature);
+                $this->handleExternalWebhook($provider, $raw, $signature);
 
                 return response('OK', 200);
             } catch (CheckoutError $exception) {
@@ -126,14 +162,14 @@ trait WebCheckout
             }
         }
 
-        $signal = CryptoBotGateway::event($verifiedEvent);
+        $signal = $extractSignal($verifiedEvent);
         if ($signal !== []) {
-            $result = $this->applyVerifiedCryptoSignal($signal);
+            $result = $applySignal($signal);
             if ($result['status'] === 'paid') {
-                $this->notifyBuyerCryptoPaymentReceived((int) $result['order']['user_id']);
+                $this->notifyBuyerPaymentReceived((int) $result['order']['user_id']);
             } elseif ($result['status'] === 'missing' && $this->checkout !== null) {
                 try {
-                    $this->handleExternalWebhook('crypto', $raw, $signature);
+                    $this->handleExternalWebhook($provider, $raw, $signature);
                 } catch (CheckoutError) {
                 }
             }
@@ -154,11 +190,13 @@ trait WebCheckout
             return ['ack' => $signal['ack'] ?? '', 'type' => $signal['type'] ?? 'text/plain'];
         }
         $event = $this->checkout->verifyWebhook($provider, $raw, $signature);
-        if ($provider === 'crypto') {
-            $signal = CryptoBotGateway::event($event);
-            $result = $signal !== [] ? $this->applyVerifiedCryptoSignal($signal) : ['status' => 'missing'];
+        if (in_array($provider, ['crypto', 'stripe'], true)) {
+            $signal = $provider === 'stripe' ? StripeGateway::event($event) : CryptoBotGateway::event($event);
+            $result = $signal !== []
+                ? ($provider === 'stripe' ? $this->applyVerifiedStripeSignal($signal) : $this->applyVerifiedCryptoSignal($signal))
+                : ['status' => 'missing'];
             if ($result['status'] === 'paid') {
-                $this->notifyBuyerCryptoPaymentReceived((int) $result['order']['user_id']);
+                $this->notifyBuyerPaymentReceived((int) $result['order']['user_id']);
 
                 return null;
             }
