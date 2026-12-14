@@ -679,4 +679,6 @@ return [
     'manual_order_already_rejected' => '⛔ El pago del pedido #:id ya fue rechazado.',
     'manual_order_approved_alert' => '✅ Pago #:id confirmado. Acceso concedido al cliente.',
     'manual_order_rejected_alert' => '⛔ Pago #:id rechazado.',
+    'pay_ps_preview_product' => 'Producto de ejemplo',
+    'pay_ps_preview_tariff' => 'Plan tarifario',
 ];

@@ -115,6 +115,7 @@ trait CourseAdministration
             'ps_view' => $this->paymentSystemCard($user, $id),
             'ps_rename' => $this->beginPaymentSystemRename($user, $id),
             'ps_details' => $this->beginPaymentSystemDetails($user, $id),
+            'ps_preview' => $this->previewPaymentSystem($user, $id),
             'ps_cur_new' => $this->pickManualPaymentCurrency($user, $argument),
             'ps_cur_del' => $this->deletePaymentSystemCurrency($user, $id),
             'ps_cur_del_pick' => $this->pickDeletePaymentSystemCurrency($user, $argument),

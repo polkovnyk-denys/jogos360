@@ -688,4 +688,6 @@ return [
     'manual_order_already_rejected' => '⛔ Оплата по заказу #:id уже отклонена.',
     'manual_order_approved_alert' => '✅ Оплата по заказу #:id подтверждена. Доступ открыт клиенту.',
     'manual_order_rejected_alert' => '⛔ Оплата по заказу #:id отклонена.',
+    'pay_ps_preview_product' => 'Пример продукта',
+    'pay_ps_preview_tariff' => 'Тарифный план',
 ];

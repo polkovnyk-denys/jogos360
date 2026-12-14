@@ -679,4 +679,6 @@ return [
     'manual_order_already_rejected' => '⛔ Płatność dla zamówienia #:id została już odrzucona.',
     'manual_order_approved_alert' => '✅ Płatność #:id potwierdzona. Dostęp przyznany klientowi.',
     'manual_order_rejected_alert' => '⛔ Płatność #:id odrzucona.',
+    'pay_ps_preview_product' => 'Przykładowy produkt',
+    'pay_ps_preview_tariff' => 'Plan taryfowy',
 ];

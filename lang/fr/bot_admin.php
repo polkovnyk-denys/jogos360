@@ -688,4 +688,6 @@ return [
     'manual_order_already_rejected' => '⛔ Le paiement #:id est déjà refusé.',
     'manual_order_approved_alert' => '✅ Paiement #:id confirmé. Accès accordé au client.',
     'manual_order_rejected_alert' => '⛔ Paiement #:id refusé.',
+    'pay_ps_preview_product' => 'Exemple de produit',
+    'pay_ps_preview_tariff' => 'Offre tarifaire',
 ];

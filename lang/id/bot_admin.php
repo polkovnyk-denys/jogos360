@@ -679,4 +679,6 @@ return [
     'manual_order_already_rejected' => '⛔ Pembayaran pesanan #:id sudah ditolak.',
     'manual_order_approved_alert' => '✅ Pesanan #:id dikonfirmasi. Akses diberikan kepada pembeli.',
     'manual_order_rejected_alert' => '⛔ Pesanan #:id ditolak.',
+    'pay_ps_preview_product' => 'Contoh Produk',
+    'pay_ps_preview_tariff' => 'Paket Tarif',
 ];

@@ -3212,9 +3212,18 @@ final class BotTest extends TestCase
             "p{$projectId}|ps_details:{$ps->id}",
             "p{$projectId}|ps_cur_add:{$ps->id}",
             "p{$projectId}|ps_cur_del:{$ps->id}",
+            "p{$projectId}|ps_preview:{$ps->id}",
             "p{$projectId}|ps_del:{$ps->id}",
             "p{$projectId}|ext_cfg",
         ], $callbacks($card));
+
+        // Preview shows buyer-facing payment instructions with details and back button
+        $push($this->telegramCallback(540, "p{$projectId}|ps_preview:{$ps->id}", 40));
+        $previewMsg = $lastFor(540);
+        $this->assertStringContainsString('Оплатить Укр. картой', $previewMsg['text']);
+        $this->assertStringContainsString('4149 0000 1111 2222', $previewMsg['text']);
+        $this->assertStringContainsString('10 UAH', $previewMsg['text']);
+        $this->assertSame(["p{$projectId}|ps_view:{$ps->id}"], $callbacks($previewMsg));
 
         // Edit details -> updates stored details
         $push($this->telegramCallback(540, "p{$projectId}|ps_details:{$ps->id}", 14));

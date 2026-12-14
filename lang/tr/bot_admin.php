@@ -688,4 +688,6 @@ return [
     'manual_order_already_rejected' => '⛔ #:id numaralı ödeme zaten reddedildi.',
     'manual_order_approved_alert' => '✅ #:id numaralı ödeme onaylandı. Müşteriye erişim açıldı.',
     'manual_order_rejected_alert' => '⛔ #:id numaralı ödeme reddedildi.',
+    'pay_ps_preview_product' => 'Örnek Ürün',
+    'pay_ps_preview_tariff' => 'Tarife Planı',
 ];

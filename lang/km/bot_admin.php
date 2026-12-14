@@ -679,4 +679,6 @@ return [
     'manual_order_already_rejected' => '⛔ Order #:id payment has already been declined.',
     'manual_order_approved_alert' => '✅ Order #:id confirmed. Access granted to the buyer.',
     'manual_order_rejected_alert' => '⛔ Order #:id payment declined.',
+    'pay_ps_preview_product' => 'Sample Product',
+    'pay_ps_preview_tariff' => 'Tariff Plan',
 ];

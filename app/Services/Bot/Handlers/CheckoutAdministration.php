@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
+use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Telegram\TelegramError;
@@ -297,6 +298,7 @@ trait CheckoutAdministration
             if ($currencyRow !== []) {
                 $buttons[] = $currencyRow;
             }
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_preview'), "ps_preview:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
             $this->send($user, $text, $buttons, entities: $entities ?: null);
@@ -503,6 +505,58 @@ trait CheckoutAdministration
         }
         $this->query('UPDATE bot_payment_systems SET details = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
         $this->paymentSystemCard($user, $id);
+    }
+
+    private function previewPaymentSystem(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'manual') {
+            $this->paymentSystemCard($user, $id);
+
+            return;
+        }
+        $locale = $this->sellingLocale();
+        $active = $this->paymentSystemCurrencies($system);
+        $currency = (string) ($system['default_currency'] ?: ($active[0] ?? 'USD'));
+        $matched = null;
+        if ($active !== []) {
+            $tariffs = $this->query(
+                'SELECT t.*, p.title AS product_title
+                 FROM {{read:tariffs:t}}
+                 JOIN {{read:products:p}} ON p.id = t.product_id
+                 ORDER BY t.enabled DESC, t.id DESC
+                 LIMIT 20',
+            )->fetchAll();
+            foreach ($tariffs as $tariff) {
+                $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+                if ($amount > 0 && in_array($tariff['currency'], $active, true)) {
+                    $matched = $tariff;
+                    break;
+                }
+            }
+        }
+        if ($matched !== null) {
+            $productTitle = (string) $matched['product_title'];
+            $tariffTitle = (string) $matched['title'];
+            $rawAmount = $matched['kind'] === 'trial' ? (int) $matched['trial_amount'] : (int) $matched['amount'];
+            $amountText = $this->formatMoneyAmount((string) $matched['currency'], $rawAmount);
+        } else {
+            $anyProduct = $this->row('SELECT title FROM {{read:products}} ORDER BY id DESC LIMIT 1');
+            $productTitle = (string) ($anyProduct['title'] ?? BotLocale::adminText($locale, 'pay_ps_preview_product'));
+            $tariffTitle = BotLocale::adminText($locale, 'pay_ps_preview_tariff');
+            $amountText = $this->formatMoneyAmount($currency, $currency === 'XTR' ? 100 : 1000);
+        }
+        $details = trim((string) ($system['details'] ?? ''));
+        $preview = BotLocale::text($locale, 'manual_buyer_instructions', [
+            'payment' => $system['title'],
+            'product' => $productTitle,
+            'tariff' => $tariffTitle,
+            'amount' => $amountText,
+            'details' => $details !== '' ? $details : $this->adminUi($user, 'pay_ps_none'),
+        ]);
+        $this->send($user, $preview, [
+            [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")],
+        ]);
     }
 
     private function deletePaymentSystemCurrency(int $user, int $id): void

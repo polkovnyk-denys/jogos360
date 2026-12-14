@@ -679,4 +679,6 @@ return [
     'manual_order_already_rejected' => '⛔ Оплату за замовленням #:id вже відхилено.',
     'manual_order_approved_alert' => '✅ Оплату за замовленням #:id підтверджено. Доступ відкрито клієнту.',
     'manual_order_rejected_alert' => '⛔ Оплату за замовленням #:id відхилено.',
+    'pay_ps_preview_product' => 'Приклад продукту',
+    'pay_ps_preview_tariff' => 'Тарифний план',
 ];
