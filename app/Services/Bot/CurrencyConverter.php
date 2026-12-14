@@ -13,6 +13,9 @@ final class CurrencyConverter
 {
     public const ENDPOINT = 'https://api.currencyapi.com/v3/latest';
 
+    /** @var int Default USD value (scaled x100) for 1,000 Telegram Stars (1300 = $13.00). */
+    public const DEFAULT_STARS_USD_RATE_X1000 = 1300;
+
     /** @var list<string> */
     public const FEATURED_CURRENCIES = [
         'USD', 'EUR', 'UAH', 'RUB', 'GEL', 'PLN', 'KZT', 'BYN', 'TRY', 'GBP',
@@ -146,5 +149,63 @@ final class CurrencyConverter
         }
 
         return (int) round(((float) $minorAmount) * ($toRate / $fromRate));
+    }
+
+    /** Resolve USD price of 1,000 Telegram Stars scaled by 1,000 (1300 = $13.00 per 1,000 Stars). */
+    public static function starsUsdRateX1000(?int $override = null): int
+    {
+        if ($override !== null && $override > 0) {
+            return $override;
+        }
+        $raw = config('bot.stars_usd_sell_rate_x1000', self::DEFAULT_STARS_USD_RATE_X1000);
+        $parsed = is_numeric($raw) ? (int) $raw : 0;
+
+        return $parsed > 0 ? $parsed : self::DEFAULT_STARS_USD_RATE_X1000;
+    }
+
+    /**
+     * Convert a tariff minor-unit price (cents) to whole Telegram Stars via stored USD-based FX rates.
+     */
+    public static function convertMinorToStars(int $minorAmount, string $fromCurrency, ?int $rateX1000 = null): ?int
+    {
+        if ($minorAmount <= 0) {
+            return $minorAmount === 0 ? 0 : null;
+        }
+        $from = strtoupper(trim($fromCurrency));
+        if ($from === '' || $from === 'FREE') {
+            return null;
+        }
+        if ($from === 'XTR') {
+            return $minorAmount;
+        }
+        $starsRate = self::starsUsdRateX1000($rateX1000);
+        $fromRate = $from === 'USD'
+            ? 1.0
+            : (float) (DB::table('bot_currency_rates')->where('code', $from)->value('rate_per_usd') ?? 0.0);
+        if ($fromRate <= 0.0 || ! is_finite($fromRate)) {
+            return null;
+        }
+
+        $exactStars = ((float) $minorAmount * 1000.0) / ($fromRate * (float) $starsRate);
+        if (! is_finite($exactStars) || $exactStars <= 0.0 || $exactStars > 10_000_000.0) {
+            return null;
+        }
+
+        return max(1, (int) ceil(round($exactStars, 6)));
+    }
+
+    /** Format rate_x1000 (USD cents per 1,000 Stars) as "$13.00". */
+    public static function formatStarsRateUsd(int $rateX1000): string
+    {
+        return '$'.number_format(max(1, $rateX1000) / 100, 2, '.', '');
+    }
+
+    /** Format per-Star USD value from rate_x1000 as "$0.013". */
+    public static function formatPerStarUsd(int $rateX1000): string
+    {
+        $formatted = number_format(max(1, $rateX1000) / 100000, 5, '.', '');
+        $trimmed = preg_replace('/(\.\d{2,}?)0+$/', '$1', $formatted);
+
+        return '$'.($trimmed ?? $formatted);
     }
 }

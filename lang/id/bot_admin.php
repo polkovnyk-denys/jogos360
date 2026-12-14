@@ -700,4 +700,11 @@ return [
     'tariff_payments_currency_hint' => 'Menampilkan metode pembayaran untuk mata uang :currency.',
     'tariff_payments_free_note' => 'Paket gratis tidak memerlukan pengaturan metode pembayaran.',
     'tariff_payments_empty' => 'Tidak ada metode pembayaran aktif untuk :currency. Tambahkan atau aktifkan :currency di “💳 Sistem pembayaran”.',
+    'pay_ps_stars_card' => "💳 Sistem pembayaran: :type\n\nInfo:\n\n— ID: :public_id\n— Nama: :title\n— Mata uang default: :default_currency\n— Kurs konversi: :stars_rate\n\nMata uang yang didukung:\n\n:currencies",
+    'pay_stars_rate_system' => 'default sistem',
+    'pay_stars_rate_custom' => 'kustom',
+    'btn_ps_stars_rate' => '💱 Kurs ⭐',
+    'btn_ps_stars_rate_reset' => '🔄 Default (:rate)',
+    'pay_stars_rate_prompt' => "💱 Kurs konversi Telegram Stars ⭐\n\nKurs saat ini: :rate / 1000 ⭐ (:per_star per ⭐)\n\nMasukkan harga 1000 ⭐ dalam USD (dari 1 hingga 1000, mis. 13 atau 14.10) untuk mengonversi tarif mata uang lain:",
+    'pay_stars_rate_invalid' => 'Masukkan harga USD per 1000 ⭐ antara 1 dan 1000 (maksimal 2 desimal, mis. 13 atau 14.10).',
 ];

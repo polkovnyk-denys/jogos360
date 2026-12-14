@@ -247,8 +247,11 @@ trait ProductStorefront
             $starsAdded = false;
             foreach ($this->tariffAllowedPaymentSystems($tariff) as $system) {
                 if ($system['provider'] === 'stars' && ! $starsAdded) {
-                    $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $amount]), "buy_tariff:{$tariffId}{$suffix}")];
-                    $starsAdded = true;
+                    $starsAmount = $this->tariffStarsAmount($tariff, $promo, $system);
+                    if ($starsAmount !== null && $starsAmount > 0) {
+                        $buttons[] = [$this->button($this->ui($user, 'buy', ['amount' => $starsAmount]), "buy_tariff:{$tariffId}{$suffix}")];
+                        $starsAdded = true;
+                    }
                 } elseif ($system['provider'] === 'manual') {
                     $buttons[] = [$this->button($system['title'], "buy_manual:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'crypto') {
@@ -300,13 +303,10 @@ trait ProductStorefront
         }
 
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
-        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
-        $amount = ($promo !== null && $baseAmount > 0 && $tariff['currency'] === 'XTR')
-            ? CheckoutService::discountedAmount($baseAmount, (int) $promo['percent'])
-            : $baseAmount;
+        $sourceAmount = $this->tariffFinalAmount($tariff, $promo);
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
 
-        if ($amount <= 0 || $tariff['currency'] === 'FREE') {
+        if ($sourceAmount <= 0 || $tariff['currency'] === 'FREE') {
             $this->transaction(function () use ($user, $product, $tariff, $days, $promo): void {
                 $now = time();
                 if ($promo !== null) {
@@ -319,7 +319,9 @@ trait ProductStorefront
             return;
         }
 
-        if ($tariff['currency'] !== 'XTR' || ! $this->tariffAllowsStars($tariff)) {
+        $starsSystem = $this->tariffStarsPaymentSystem($tariff);
+        $amount = $this->tariffStarsAmount($tariff, $promo, $starsSystem);
+        if ($starsSystem === null || $amount === null || $amount <= 0) {
             $this->customerTariff($user, $argument);
 
             return;
@@ -341,9 +343,22 @@ trait ProductStorefront
         $firstCourse = $this->tariffEffectiveCourseIds((int) $product['id'], (int) $tariff['id'])[0] ?? 0;
         $payload = bin2hex(random_bytes(16));
         $this->query(
-            'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, days, issued_at, promo_id, promo_code)
-             VALUES ({{store}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$payload, $user, $firstCourse, $product['id'], $tariff['id'], $amount, $days, time(), $promo['id'] ?? null, $promo['code'] ?? null],
+            'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, quote_currency, quote_amount, days, issued_at, promo_id, promo_code)
+             VALUES ({{store}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+                $payload,
+                $user,
+                $firstCourse,
+                $product['id'],
+                $tariff['id'],
+                $amount,
+                $tariff['currency'] !== 'XTR' ? $tariff['currency'] : null,
+                $tariff['currency'] !== 'XTR' ? $sourceAmount : null,
+                $days,
+                time(),
+                $promo['id'] ?? null,
+                $promo['code'] ?? null,
+            ],
         );
         $this->invoice($user, $payload);
     }

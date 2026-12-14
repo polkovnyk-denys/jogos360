@@ -539,7 +539,8 @@ trait ProductTariffs
         if ($isFreeTariff) {
             $paymentsLabel = $this->adminUi($user, 'tariff_pay_not_required');
         } else {
-            $compatibleCount = count($this->activePaymentSystemsForCurrency((string) $tariff['currency']));
+            $payable = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+            $compatibleCount = count($this->activePaymentSystemsForCurrency((string) $tariff['currency'], $payable > 0 ? $payable : 100));
             $allowedCount = count($this->tariffAllowedPaymentSystems($tariff));
             if ($compatibleCount === 0) {
                 $paymentsLabel = $this->adminUi($user, 'tariff_pay_none');
@@ -964,7 +965,8 @@ trait ProductTariffs
             return;
         }
 
-        $compatible = $this->activePaymentSystemsForCurrency((string) $tariff['currency']);
+        $payable = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+        $compatible = $this->activePaymentSystemsForCurrency((string) $tariff['currency'], $payable > 0 ? $payable : 100);
         if ($compatible === []) {
             $text = $header."\n\n".$this->adminUi($user, 'tariff_payments_empty', ['currency' => $tariff['currency']]);
             $this->send($user, $text, [
@@ -1145,6 +1147,19 @@ trait ProductTariffs
             }
         } else {
             $items = [];
+            foreach ($this->query(
+                'SELECT p.id, p.paid_at, p.refunded_at, o.user_id, o.stars FROM {{read:payments:p}}
+                 JOIN {{read:orders:o}} USING (payload) WHERE o.tariff_id = ?',
+                [$tariffId],
+            )->fetchAll() as $p) {
+                $status = $p['refunded_at'] ? $this->adminUi($user, 'sales_refunded_tag') : "{$p['stars']} ⭐";
+                $items[] = [
+                    'ts' => (int) ($p['paid_at'] ?? 0),
+                    'sort_id' => (int) $p['id'],
+                    'label' => "#{$p['id']} · {$p['user_id']} · {$status}",
+                    'action' => "refund_info:{$p['id']}",
+                ];
+            }
             foreach ($this->query('SELECT * FROM {{read:manual_orders}} WHERE tariff_id = ?', [$tariffId])->fetchAll() as $o) {
                 $state = $o['state'] === 'pending'
                     ? $this->adminUi($user, 'order_manual_review')

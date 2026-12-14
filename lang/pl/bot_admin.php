@@ -700,4 +700,11 @@ return [
     'tariff_payments_currency_hint' => 'Wyświetlane są metody płatności dla waluty :currency.',
     'tariff_payments_free_note' => 'Dla darmowego planu nie trzeba konfigurować metod płatności.',
     'tariff_payments_empty' => 'Brak aktywnych metod płatności dla waluty :currency. Dodaj metodę lub włącz :currency w sekcji „💳 Systemy płatności”.',
+    'pay_ps_stars_card' => "💳 System płatności: :type\n\nInformacje:\n\n— ID: :public_id\n— Nazwa: :title\n— Domyślna waluta: :default_currency\n— Kurs konwersji: :stars_rate\n\nObsługiwane waluty:\n\n:currencies",
+    'pay_stars_rate_system' => 'systemowy',
+    'pay_stars_rate_custom' => 'własny',
+    'btn_ps_stars_rate' => '💱 Kurs ⭐',
+    'btn_ps_stars_rate_reset' => '🔄 Domyślny (:rate)',
+    'pay_stars_rate_prompt' => "💱 Kurs konwersji Telegram Stars ⭐\n\nObecny kurs: :rate / 1000 ⭐ (:per_star za 1 ⭐)\n\nWpisz cenę 1000 ⭐ w USD (od 1 do 1000, np. 13 lub 14.10) do przeliczania taryf w innych walutach:",
+    'pay_stars_rate_invalid' => 'Wpisz kwotę w USD za 1000 ⭐ od 1 do 1000 (maks. 2 miejsca po przecinku, np. 13 lub 14.10).',
 ];

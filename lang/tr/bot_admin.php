@@ -709,4 +709,11 @@ return [
     'tariff_payments_currency_hint' => ':currency para birimini destekleyen ödeme yöntemleri gösteriliyor.',
     'tariff_payments_free_note' => 'Ücretsiz tarifeler için ödeme yöntemi seçmek gerekmez.',
     'tariff_payments_empty' => ':currency için aktif ödeme yöntemi yok. “💳 Ödeme sistemleri” bölümünden ekleyin veya etkinleştirin.',
+    'pay_ps_stars_card' => "💳 Ödeme sistemi: :type\n\nBilgi:\n\n— ID: :public_id\n— Ad: :title\n— Varsayılan para birimi: :default_currency\n— Dönüşüm kuru: :stars_rate\n\nDesteklenen para birimleri:\n\n:currencies",
+    'pay_stars_rate_system' => 'sistem',
+    'pay_stars_rate_custom' => 'özel',
+    'btn_ps_stars_rate' => '💱 Kur ⭐',
+    'btn_ps_stars_rate_reset' => '🔄 Sistem (:rate)',
+    'pay_stars_rate_prompt' => "💱 Telegram Stars ⭐ dönüşüm kuru\n\nMevcut kur: :rate / 1000 ⭐ (1 ⭐ = :per_star)\n\nDiğer para birimlerindeki tarifeleri dönüştürmek için 1000 ⭐ fiyatını USD olarak girin (1–1000, örn. 13 veya 14.10):",
+    'pay_stars_rate_invalid' => '1000 ⭐ için 1 ile 1000 arasında bir USD tutarı girin (en fazla 2 ondalık basamak, örn. 13 veya 14.10).',
 ];

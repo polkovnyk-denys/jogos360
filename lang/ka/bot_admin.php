@@ -709,4 +709,11 @@ return [
     'tariff_payments_currency_hint' => 'Showing payment methods supporting :currency.',
     'tariff_payments_free_note' => 'Free tariffs do not require configuring payment methods.',
     'tariff_payments_empty' => 'No active payment methods support :currency. Add a payment system or enable :currency in “💳 Payment systems”.',
+    'pay_ps_stars_card' => "💳 Payment system: :type\n\nInfo:\n\n— ID: :public_id\n— Title: :title\n— Default currency: :default_currency\n— Conversion rate: :stars_rate\n\nSupported currencies:\n\n:currencies",
+    'pay_stars_rate_system' => 'system default',
+    'pay_stars_rate_custom' => 'custom',
+    'btn_ps_stars_rate' => '💱 ⭐ Rate',
+    'btn_ps_stars_rate_reset' => '🔄 System default (:rate)',
+    'pay_stars_rate_prompt' => "💱 Telegram Stars ⭐ conversion rate\n\nCurrent rate: :rate / 1000 ⭐ (:per_star per ⭐)\n\nEnter the price of 1000 ⭐ in USD (from 1 to 1000, e.g. 13 or 14.10) used to convert non-XTR tariffs:",
+    'pay_stars_rate_invalid' => 'Enter a USD price per 1000 ⭐ between 1 and 1000 (up to 2 decimal places, e.g. 13 or 14.10).',
 ];

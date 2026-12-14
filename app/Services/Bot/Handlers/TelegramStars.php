@@ -117,24 +117,44 @@ trait TelegramStars
         if ($raw['product_id'] !== null) {
             $product = $this->getProduct((int) $raw['product_id']);
             $tariff = ! empty($raw['tariff_id']) ? $this->getTariff((int) $raw['tariff_id']) : null;
-            if (! $product || ! $product['published'] || ! $tariff || ! $tariff['enabled'] || $tariff['currency'] !== 'XTR') {
+            if (! $product || ! $product['published'] || ! $tariff || ! $tariff['enabled'] || ! $this->tariffAllowsStars($tariff)) {
                 return null;
             }
             $expectedDays = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-            $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
             if ($expectedDays !== (int) $raw['days']) {
                 return null;
             }
-            $order = $raw + ['title' => $product['title'], 'course_stars' => $baseAmount];
-            if ($raw['promo_id'] === null) {
-                return $baseAmount === (int) $raw['stars'] ? $order : null;
+            $promo = null;
+            if ($raw['promo_id'] !== null) {
+                $promo = $this->findValidProductPromo((string) $raw['promo_code'], (int) $raw['product_id']);
+                if (! $promo || (int) $promo['id'] !== (int) $raw['promo_id']) {
+                    return null;
+                }
             }
-            $promo = $this->findValidProductPromo((string) $raw['promo_code'], (int) $raw['product_id']);
-            if (! $promo || (int) $promo['id'] !== (int) $raw['promo_id']) {
-                return null;
+            $order = $raw + ['title' => $product['title']];
+            if ($tariff['currency'] === 'XTR') {
+                $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+                $expectedStars = $promo !== null ? self::discountedAmount($baseAmount, (int) $promo['percent']) : $baseAmount;
+
+                return $expectedStars > 0 && $expectedStars === (int) $raw['stars']
+                    ? ($order + ['course_stars' => $baseAmount])
+                    : null;
             }
 
-            return self::discountedAmount($baseAmount, (int) $promo['percent']) === (int) $raw['stars'] ? $order : null;
+            $expectedSource = $this->tariffFinalAmount($tariff, $promo);
+            if ($expectedSource <= 0) {
+                return null;
+            }
+            if ($raw['quote_currency'] !== null && $raw['quote_amount'] !== null) {
+                return $raw['quote_currency'] === $tariff['currency']
+                    && (int) $raw['quote_amount'] === $expectedSource
+                    && (int) $raw['stars'] > 0
+                    ? $order
+                    : null;
+            }
+            $expectedStars = $this->tariffStarsAmount($tariff, $promo);
+
+            return $expectedStars !== null && $expectedStars > 0 && $expectedStars === (int) $raw['stars'] ? $order : null;
         }
 
         $order = $this->row(

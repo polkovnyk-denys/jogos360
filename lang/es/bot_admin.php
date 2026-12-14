@@ -700,4 +700,11 @@ return [
     'tariff_payments_currency_hint' => 'Se muestran los métodos compatibles con :currency.',
     'tariff_payments_free_note' => 'Los planes gratuitos no requieren configurar métodos de pago.',
     'tariff_payments_empty' => 'No hay métodos de pago activos compatibles con :currency. Añade o habilita :currency en «💳 Sistemas de pago».',
+    'pay_ps_stars_card' => "💳 Sistema de pago: :type\n\nInformación:\n\n— ID: :public_id\n— Nombre: :title\n— Moneda predeterminada: :default_currency\n— Tasa de conversión: :stars_rate\n\nMonedas compatibles:\n\n:currencies",
+    'pay_stars_rate_system' => 'por defecto',
+    'pay_stars_rate_custom' => 'personalizada',
+    'btn_ps_stars_rate' => '💱 Tasa ⭐',
+    'btn_ps_stars_rate_reset' => '🔄 Por defecto (:rate)',
+    'pay_stars_rate_prompt' => "💱 Tasa de conversión de Telegram Stars ⭐\n\nTasa actual: :rate / 1000 ⭐ (:per_star por 1 ⭐)\n\nIntroduce el precio de 1000 ⭐ en USD (de 1 a 1000, ej.: 13 o 14.10) para convertir tarifas de otras monedas:",
+    'pay_stars_rate_invalid' => 'Introduce un importe en USD por 1000 ⭐ entre 1 y 1000 (hasta 2 decimales, ej.: 13 o 14.10).',
 ];

@@ -700,4 +700,11 @@ return [
     'tariff_payments_currency_hint' => 'Показано способи оплати для валюти :currency.',
     'tariff_payments_free_note' => 'Для безкоштовного тарифу налаштування способів оплати не потрібне.',
     'tariff_payments_empty' => 'Немає активних способів оплати для валюти :currency. Додайте платіжну систему або увімкніть валюту :currency у розділі «💳 Платіжні системи».',
+    'pay_ps_stars_card' => "💳 Платіжна система: :type\n\nІнформація:\n\n— ID: :public_id\n— Назва: :title\n— Валюта за замовчуванням: :default_currency\n— Курс для конвертації: :stars_rate\n\nПідтримувані валюти:\n\n:currencies",
+    'pay_stars_rate_system' => 'системний',
+    'pay_stars_rate_custom' => 'свій',
+    'btn_ps_stars_rate' => '💱 Курс ⭐',
+    'btn_ps_stars_rate_reset' => '🔄 Системний (:rate)',
+    'pay_stars_rate_prompt' => "💱 Налаштування курсу Telegram Stars ⭐\n\nПоточний курс: :rate / 1000 ⭐ (:per_star за 1 ⭐)\n\nВведіть вартість 1000 ⭐ у USD (від 1 до 1000, наприклад: 13 або 14.10) для конвертації тарифів з інших валют:",
+    'pay_stars_rate_invalid' => 'Введіть суму в USD за 1000 ⭐ від 1 до 1000 (до 2 знаків після коми, наприклад: 13 або 14.10).',
 ];

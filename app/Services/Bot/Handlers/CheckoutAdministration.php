@@ -368,6 +368,44 @@ trait CheckoutAdministration
 
             return;
         }
+        if ($system['provider'] === 'stars') {
+            $customRate = isset($system['stars_usd_rate_x1000']) && (int) $system['stars_usd_rate_x1000'] > 0
+                ? (int) $system['stars_usd_rate_x1000']
+                : null;
+            $effectiveRate = CurrencyConverter::starsUsdRateX1000($customRate);
+            $rateMode = $this->adminUi($user, $customRate !== null ? 'pay_stars_rate_custom' : 'pay_stars_rate_system');
+            $starsRateLabel = CurrencyConverter::formatStarsRateUsd($effectiveRate).' / 1000 ⭐ ('.$rateMode.')';
+            $text = $header.$this->adminUi($user, 'pay_ps_stars_card', [
+                'type' => $typeName,
+                'public_id' => $system['public_id'],
+                'title' => $system['title'],
+                'default_currency' => $defaultLabel,
+                'stars_rate' => $starsRateLabel,
+                'currencies' => $currenciesBlock,
+            ]);
+            $entities = $this->boldEntitiesForLines($text, [
+                '🗂',
+                '📁',
+                '💳',
+                $this->adminUi($user, 'product_info_heading'),
+                $this->adminUi($user, 'pay_ps_currencies_hdr'),
+            ]);
+            $buttons = [
+                [
+                    $this->button($this->adminUi($user, 'btn_prod_rename'), "ps_rename:{$id}"),
+                    $this->button($this->adminUi($user, 'btn_ps_stars_rate'), "ps_stars_rate:{$id}"),
+                ],
+            ];
+            $currencyRow = $this->paymentSystemCurrencyRow($user, $id, $active, $missing);
+            if ($currencyRow !== []) {
+                $buttons[] = $currencyRow;
+            }
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
+            $this->send($user, $text, $buttons, entities: $entities ?: null);
+
+            return;
+        }
         $text = $header.$this->adminUi($user, 'pay_ps_card', [
             'type' => $typeName,
             'public_id' => $system['public_id'],
@@ -430,6 +468,71 @@ trait CheckoutAdministration
             return;
         }
         $this->query('UPDATE bot_payment_systems SET title = ? WHERE {{store}} = store_id AND id = ?', [$text, $id]);
+        $this->paymentSystemCard($user, $id);
+    }
+
+    private function beginPaymentSystemStarsRate(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'stars') {
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_stars_rate', 'id' => $id]);
+        $customRate = isset($system['stars_usd_rate_x1000']) && (int) $system['stars_usd_rate_x1000'] > 0
+            ? (int) $system['stars_usd_rate_x1000']
+            : null;
+        $effectiveRate = CurrencyConverter::starsUsdRateX1000($customRate);
+        $systemRate = CurrencyConverter::starsUsdRateX1000();
+        $buttons = [];
+        if ($customRate !== null) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_ps_stars_rate_reset', [
+                'rate' => CurrencyConverter::formatStarsRateUsd($systemRate),
+            ]), "ps_stars_rate_reset:{$id}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel'), "ps_view:{$id}")];
+        $this->send($user, $this->adminUi($user, 'pay_stars_rate_prompt', [
+            'rate' => CurrencyConverter::formatStarsRateUsd($effectiveRate),
+            'per_star' => CurrencyConverter::formatPerStarUsd($effectiveRate),
+        ]), $buttons);
+    }
+
+    private function savePaymentSystemStarsRate(int $user, array $session, string $text): void
+    {
+        $id = (int) ($session['id'] ?? 0);
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'stars') {
+            $this->saveSession($user, null);
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        $rateX1000 = CheckoutService::cents($text);
+        if ($rateX1000 === null || $rateX1000 < 100 || $rateX1000 > 100000) {
+            $this->send($user, $this->adminUi($user, 'pay_stars_rate_invalid'));
+
+            return;
+        }
+        $this->query(
+            'UPDATE bot_payment_systems SET stars_usd_rate_x1000 = ? WHERE {{store}} = store_id AND id = ?',
+            [$rateX1000, $id],
+        );
+        $this->paymentSystemCard($user, $id);
+    }
+
+    private function resetPaymentSystemStarsRate(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'stars') {
+            $this->checkoutSettings($user);
+
+            return;
+        }
+        $this->query(
+            'UPDATE bot_payment_systems SET stars_usd_rate_x1000 = NULL WHERE {{store}} = store_id AND id = ?',
+            [$id],
+        );
         $this->paymentSystemCard($user, $id);
     }
 
@@ -864,9 +967,31 @@ trait CheckoutAdministration
         return match ($system['provider']) {
             'manual' => $this->manualPaymentChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'crypto' => $this->unsealPaymentSystemToken($system) !== null && in_array($currency, self::CRYPTO_CURRENCIES, true),
-            'stars' => $currency === 'XTR' && in_array('XTR', $currencies, true),
+            'stars' => $this->starsPaymentAmountForTariffCurrency($system, $currency, max(1, $referenceAmount)) !== null,
             default => in_array($currency, $currencies, true),
         };
+    }
+
+    private function starsRateX1000(?array $system = null): int
+    {
+        $override = is_array($system) && isset($system['stars_usd_rate_x1000']) && (int) $system['stars_usd_rate_x1000'] > 0
+            ? (int) $system['stars_usd_rate_x1000']
+            : null;
+
+        return CurrencyConverter::starsUsdRateX1000($override);
+    }
+
+    private function starsPaymentAmountForTariffCurrency(array $system, string $tariffCurrency, int $tariffAmount): ?int
+    {
+        $currencies = $this->paymentSystemCurrencies($system);
+        if ($tariffAmount <= 0 || $tariffCurrency === '' || $tariffCurrency === 'FREE' || ! in_array('XTR', $currencies, true)) {
+            return null;
+        }
+        if ($tariffCurrency === 'XTR') {
+            return $tariffAmount;
+        }
+
+        return CurrencyConverter::convertMinorToStars($tariffAmount, $tariffCurrency, $this->starsRateX1000($system));
     }
 
     /** Return all configured payment systems compatible with the given tariff currency. */
@@ -934,18 +1059,34 @@ trait CheckoutAdministration
         return false;
     }
 
-    private function tariffAllowsStars(array $tariff): bool
+    private function tariffStarsPaymentSystem(array $tariff): ?array
     {
-        if ((string) ($tariff['currency'] ?? '') !== 'XTR') {
-            return false;
-        }
         foreach ($this->tariffAllowedPaymentSystems($tariff) as $system) {
             if ($system['provider'] === 'stars') {
-                return true;
+                return $system;
             }
         }
 
-        return false;
+        return null;
+    }
+
+    private function tariffAllowsStars(array $tariff): bool
+    {
+        return $this->tariffStarsPaymentSystem($tariff) !== null;
+    }
+
+    private function tariffStarsAmount(array $tariff, ?array $promo = null, ?array $starsSystem = null): ?int
+    {
+        $sourceAmount = $this->tariffFinalAmount($tariff, $promo);
+        if ($sourceAmount <= 0 || ($tariff['currency'] ?? '') === 'FREE') {
+            return 0;
+        }
+        $starsSystem ??= $this->tariffStarsPaymentSystem($tariff);
+        if ($starsSystem === null) {
+            return null;
+        }
+
+        return $this->starsPaymentAmountForTariffCurrency($starsSystem, (string) ($tariff['currency'] ?? ''), $sourceAmount);
     }
 
     private function cryptoProjectKey(): ?string

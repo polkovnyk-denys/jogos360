@@ -272,15 +272,18 @@ trait GiftsAndDonations
             $amount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
             $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
             $term = BotLocale::duration($locale, $days);
-            if ($tariff['currency'] === 'XTR' && $amount > 0 && $this->tariffAllowsStars($tariff)) {
-                $buttons[] = [$this->button("🎁 {$tariff['title']} · {$term} ({$amount} ⭐)", "gift_tariff_stars:{$tariff['id']}")];
-            } elseif ($this->checkout !== null && ! in_array($tariff['currency'], ['XTR', 'FREE'], true) && $amount > 0
-                && $this->checkout->availableForTariff((int) $tariff['id'], $tariff['currency'], $amount)) {
+            $starsAmount = $amount > 0 ? $this->tariffStarsAmount($tariff) : null;
+            $hasWebCheckout = $this->checkout !== null && ! in_array($tariff['currency'], ['XTR', 'FREE'], true) && $amount > 0
+                && $this->checkout->availableForTariff((int) $tariff['id'], $tariff['currency'], $amount);
+            if ($starsAmount !== null && $starsAmount > 0) {
+                $buttons[] = [$this->button("🎁 {$tariff['title']} · {$term} ({$starsAmount} ⭐)", "gift_tariff_stars:{$tariff['id']}")];
+            }
+            if ($hasWebCheckout) {
                 $price = $this->formatMoneyAmount($tariff['currency'], $amount);
                 $buttons[] = [['text' => "🎁 {$tariff['title']} · {$term} ({$price})", 'url' => $this->checkout->link('product', [
                     'product' => $productId, 'tariff' => $tariff['id'], 'gift' => 1, 'lang' => $locale,
                 ])]];
-            } elseif ($this->isTestPaymentEnabled()) {
+            } elseif (($starsAmount === null || $starsAmount <= 0) && $this->isTestPaymentEnabled()) {
                 $buttons[] = [$this->button("🧪 🎁 {$tariff['title']} · {$term}", "gift_tariff_test:{$tariff['id']}")];
             }
         }
@@ -299,16 +302,17 @@ trait GiftsAndDonations
     {
         $tariff = $this->getTariff($tariffId);
         $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        $amount = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount']) : 0;
+        $sourceAmount = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount']) : 0;
+        $starsAmount = $tariff ? $this->tariffStarsAmount($tariff) : null;
         $days = $tariff ? ($tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days']) : 0;
-        if (! $product || ! $product['published'] || ! $tariff['enabled'] || $tariff['currency'] !== 'XTR' || $amount <= 0
-            || ! $this->giftsEnabled() || ! $this->tariffAllowsStars($tariff)) {
+        if (! $product || ! $product['published'] || ! $tariff['enabled'] || $starsAmount === null || $starsAmount <= 0
+            || ! $this->giftsEnabled()) {
             return;
         }
         $courseIds = $this->tariffEffectiveCourseIds((int) $product['id'], $tariffId);
         $firstCourse = $courseIds[0] ?? 0;
         $payload = bin2hex(random_bytes(16));
-        $this->transaction(function () use ($user, $product, $tariff, $firstCourse, $amount, $days, $payload): void {
+        $this->transaction(function () use ($user, $product, $tariff, $firstCourse, $starsAmount, $sourceAmount, $days, $payload): void {
             $token = bin2hex(random_bytes(12));
             $this->query(
                 "INSERT INTO bot_gifts (store_id, id, token, course_id, product_id, tariff_id, days, buyer_user_id, source, state, created_at)
@@ -317,9 +321,21 @@ trait GiftsAndDonations
             );
             $giftId = (int) $this->database->lastInsertId();
             $this->query(
-                'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, days, issued_at, gift_id)
-                 VALUES ({{store}}, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [$payload, $user, $firstCourse, $product['id'], $tariff['id'], $amount, $days, time(), $giftId],
+                'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, quote_currency, quote_amount, days, issued_at, gift_id)
+                 VALUES ({{store}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [
+                    $payload,
+                    $user,
+                    $firstCourse,
+                    $product['id'],
+                    $tariff['id'],
+                    $starsAmount,
+                    $tariff['currency'] !== 'XTR' ? $tariff['currency'] : null,
+                    $tariff['currency'] !== 'XTR' ? $sourceAmount : null,
+                    $days,
+                    time(),
+                    $giftId,
+                ],
             );
         });
         $this->invoice($user, $payload);
