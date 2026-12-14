@@ -658,7 +658,7 @@ return [
     'btn_ps_manual' => 'Pago semiautomático',
     'btn_ps_details' => '💳 Datos de pago',
     'pay_ps_details_hdr' => 'Datos de pago:',
-    'pay_ps_manual_card' => "💳 Sistema de pago: :type\n\nInformación:\n\n— ID: :public_id\n— Nombre: :title\n— Moneda predeterminada: :default_currency\n\nDatos de pago:\n:details\n\nMonedas compatibles:\n\n:currencies",
+    'pay_ps_manual_card' => "💳 Sistema de pago: :type\n\nInformación:\n\n— ID: :public_id\n— Nombre: :title\n— Moneda predeterminada: :default_currency\n— Multimedia: :media\n\nDatos de pago:\n:details\n\nMonedas compatibles:\n\n:currencies",
     'pay_manual_ex_card_hdr' => 'Ejemplo (tarjeta):',
     'pay_manual_ex_crypto_hdr' => 'Ejemplo (criptomoneda):',
     'pay_manual_step_details' => "🆕 Añadir sistema de pago: Manual Pay\n\nCómo funcionan los pagos semiautomáticos:\n\n1. El bot envía los datos de pago al cliente y espera el comprobante.\n2. El bot reenvía el comprobante al administrador, quien verifica y confirma el pago.\n3. Tras la confirmación, el cliente obtiene acceso a la suscripción.\n\nRevisa cuidadosamente los datos antes de continuar.\n\nEjemplo (tarjeta):\n\nDestinatario:\n— Banco: Banco Ejemplo\n— Número de tarjeta: 1000 1001 1010 1100\n— Caducidad: 12/24\n— Titular: Juan Pérez\n\nEjemplo (criptomoneda):\n\nDestinatario:\n— Criptomoneda: USDT\n— Red: TRC20\n— Dirección: 1BvBMS2YstWet2TFn5Au4m4GFg7xJaNVN2\n\nIntroduce los datos para realizar el pago:",
@@ -681,4 +681,5 @@ return [
     'manual_order_rejected_alert' => '⛔ Pago #:id rechazado.',
     'pay_ps_preview_product' => 'Producto de ejemplo',
     'pay_ps_preview_tariff' => 'Plan tarifario',
+    'pay_ps_media_prompt' => 'Envía una foto, video, animación, audio o documento para la pantalla de pago.',
 ];

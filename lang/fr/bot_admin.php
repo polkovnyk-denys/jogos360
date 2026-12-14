@@ -667,7 +667,7 @@ return [
     'btn_ps_manual' => 'Paiement semi-automatique',
     'btn_ps_details' => '💳 Coordonnées',
     'pay_ps_details_hdr' => 'Coordonnées :',
-    'pay_ps_manual_card' => "💳 Système de paiement : :type\n\nInformations :\n\n— ID : :public_id\n— Nom : :title\n— Devise par défaut : :default_currency\n\nCoordonnées :\n:details\n\nDevises prises en charge :\n\n:currencies",
+    'pay_ps_manual_card' => "💳 Système de paiement : :type\n\nInformations :\n\n— ID : :public_id\n— Nom : :title\n— Devise par défaut : :default_currency\n— Média : :media\n\nCoordonnées :\n:details\n\nDevises prises en charge :\n\n:currencies",
     'pay_manual_ex_card_hdr' => 'Exemple (carte) :',
     'pay_manual_ex_crypto_hdr' => 'Exemple (crypto) :',
     'pay_manual_step_details' => "🆕 Ajout d’un moyen de paiement : Manual Pay\n\nFonctionnement des paiements semi-automatiques :\n\n1. Le bot envoie les coordonnées au client et attend un justificatif.\n2. Le bot transmet le justificatif à l’administrateur qui vérifie et valide.\n3. Une fois validé, le client reçoit son accès.\n\nVérifiez attentivement vos coordonnées avant de valider.\n\nExemple (carte) :\n\nBénéficiaire :\n— Banque : Banque Exemple\n— Numéro de carte : 1000 1001 1010 1100\n— Expiration : 12/24\n— Nom : Jean Dupont\n\nExemple (crypto) :\n\nBénéficiaire :\n— Cryptomonnaie : USDT\n— Réseau : TRC20\n— Adresse : 1BvBMS2YstWet2TFn5Au4m4GFg7xJaNVN2\n\nSaisissez les coordonnées de paiement :",
@@ -690,4 +690,5 @@ return [
     'manual_order_rejected_alert' => '⛔ Paiement #:id refusé.',
     'pay_ps_preview_product' => 'Exemple de produit',
     'pay_ps_preview_tariff' => 'Offre tarifaire',
+    'pay_ps_media_prompt' => 'Envoyez une photo, une vidéo, une animation, un audio ou un document pour l’écran de paiement.',
 ];

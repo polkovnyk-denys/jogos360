@@ -667,7 +667,7 @@ return [
     'btn_ps_manual' => 'Yarı otomatik ödeme',
     'btn_ps_details' => '💳 Ödeme bilgileri',
     'pay_ps_details_hdr' => 'Ödeme bilgileri:',
-    'pay_ps_manual_card' => "💳 Ödeme sistemi: :type\n\nBilgiler:\n\n— ID: :public_id\n— Ad: :title\n— Varsayılan para birimi: :default_currency\n\nÖdeme bilgileri:\n:details\n\nDesteklenen para birimleri:\n\n:currencies",
+    'pay_ps_manual_card' => "💳 Ödeme sistemi: :type\n\nBilgiler:\n\n— ID: :public_id\n— Ad: :title\n— Varsayılan para birimi: :default_currency\n— Medya: :media\n\nÖdeme bilgileri:\n:details\n\nDesteklenen para birimleri:\n\n:currencies",
     'pay_manual_ex_card_hdr' => 'Örnek (kart):',
     'pay_manual_ex_crypto_hdr' => 'Örnek (kripto):',
     'pay_manual_step_details' => "🆕 Ödeme sistemi ekleme: Manual Pay\n\nYarı otomatik ödemeler nasıl çalışır:\n\n1. Bot müşteriye ödeme bilgilerini gönderir ve dekont bekler.\n2. Bot dekontu yöneticiye iletir; yönetici kontrol edip onaylar.\n3. Onaylandıktan sonra müşteriye abonelik erişimi açılır.\n\nBilgileri girerken doğruluğundan emin olun.\n\nÖrnek (kart):\n\nAlıcı:\n— Banka: Örnek Banka\n— Kart numarası: 1000 1001 1010 1100\n— Son kullanma: 12/24\n— Ad Soyad: Ahmet Yılmaz\n\nÖrnek (kripto):\n\nAlıcı:\n— Kripto: USDT\n— Ağ: TRC20\n— Cüzdan: 1BvBMS2YstWet2TFn5Au4m4GFg7xJaNVN2\n\nÖdeme bilgilerini girin:",
@@ -690,4 +690,5 @@ return [
     'manual_order_rejected_alert' => '⛔ #:id numaralı ödeme reddedildi.',
     'pay_ps_preview_product' => 'Örnek Ürün',
     'pay_ps_preview_tariff' => 'Tarife Planı',
+    'pay_ps_media_prompt' => 'Ödeme ekranı için fotoğraf, video, animasyon, ses veya belge gönderin.',
 ];

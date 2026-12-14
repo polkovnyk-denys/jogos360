@@ -267,11 +267,13 @@ trait CheckoutAdministration
             : '';
         if ($system['provider'] === 'manual') {
             $details = trim((string) ($system['details'] ?? ''));
+            $hasMedia = ($system['media_kind'] ?? '') !== '' && ($system['file_id'] ?? '') !== '';
             $text = $header.$this->adminUi($user, 'pay_ps_manual_card', [
                 'type' => $typeName,
                 'public_id' => $system['public_id'],
                 'title' => $system['title'],
                 'default_currency' => $defaultLabel,
+                'media' => $this->adminUi($user, $hasMedia ? 'product_desc_added' : 'product_desc_none'),
                 'details' => $details !== '' ? $details : $this->adminUi($user, 'pay_ps_none'),
                 'currencies' => $currenciesBlock,
             ]);
@@ -298,6 +300,11 @@ trait CheckoutAdministration
             if ($currencyRow !== []) {
                 $buttons[] = $currencyRow;
             }
+            $buttons[] = [
+                $hasMedia
+                    ? $this->button($this->adminUi($user, 'btn_prod_media_del'), "ps_media_del:{$id}")
+                    : $this->button($this->adminUi($user, 'btn_prod_media_add'), "ps_media_add:{$id}"),
+            ];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_preview'), "ps_preview:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "ps_del:{$id}")];
             $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ext_cfg')];
@@ -507,6 +514,58 @@ trait CheckoutAdministration
         $this->paymentSystemCard($user, $id);
     }
 
+    private function beginPaymentSystemMedia(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'manual') {
+            return;
+        }
+        if (! $this->hasBot()) {
+            $this->sendBotRequired($user, "ps_view:{$id}");
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_media', 'id' => $id]);
+        $this->send($user, $this->adminUi($user, 'pay_ps_media_prompt'), [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "ps_view:{$id}")],
+        ]);
+    }
+
+    private function savePaymentSystemMedia(int $user, array $session, array $message, ?array $content = null): void
+    {
+        $id = (int) ($session['id'] ?? 0);
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'manual') {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        $content ??= $this->lessonContent($message);
+        if ($content === null || $content[0] === 'text') {
+            $this->send($user, $this->adminUi($user, 'prod_media_invalid'));
+
+            return;
+        }
+        [$kind, $fileId] = $content;
+        if (! is_string($fileId) || $fileId === '') {
+            $this->send($user, $this->adminUi($user, 'prod_media_invalid'));
+
+            return;
+        }
+        $this->query('UPDATE bot_payment_systems SET media_kind = ?, file_id = ? WHERE {{store}} = store_id AND id = ?', [$kind, $fileId, $id]);
+        $this->paymentSystemCard($user, $id);
+    }
+
+    private function deletePaymentSystemMedia(int $user, int $id): void
+    {
+        $system = $this->paymentSystemById($id);
+        if (! $system || $system['provider'] !== 'manual') {
+            return;
+        }
+        $this->query('UPDATE bot_payment_systems SET media_kind = NULL, file_id = NULL WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->paymentSystemCard($user, $id);
+    }
+
     private function previewPaymentSystem(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
@@ -554,9 +613,18 @@ trait CheckoutAdministration
             'amount' => $amountText,
             'details' => $details !== '' ? $details : $this->adminUi($user, 'pay_ps_none'),
         ]);
-        $this->send($user, $preview, [
-            [$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")],
-        ]);
+        $buttons = [[$this->button($this->adminUi($user, 'btn_back'), "ps_view:{$id}")]];
+        $mediaKind = (string) ($system['media_kind'] ?? '');
+        $fileId = (string) ($system['file_id'] ?? '');
+        if ($mediaKind !== '' && $fileId !== '' && $this->hasBot()) {
+            if ($mediaKind !== 'video_note' && mb_strlen($preview) <= 1024) {
+                $this->sendPreviewMaterial($user, $mediaKind, $fileId, $preview, $buttons);
+
+                return;
+            }
+            $this->sendPreviewMaterial($user, $mediaKind, $fileId, '', []);
+        }
+        $this->send($user, $preview, $buttons);
     }
 
     private function deletePaymentSystemCurrency(int $user, int $id): void

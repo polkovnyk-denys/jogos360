@@ -658,7 +658,7 @@ return [
     'btn_ps_manual' => 'Manual payment',
     'btn_ps_details' => '💳 Payment details',
     'pay_ps_details_hdr' => 'Payment details:',
-    'pay_ps_manual_card' => "💳 Payment system: :type\n\nInfo:\n\n— ID: :public_id\n— Title: :title\n— Default currency: :default_currency\n\nPayment details:\n:details\n\nSupported currencies:\n\n:currencies",
+    'pay_ps_manual_card' => "💳 Payment system: :type\n\nInfo:\n\n— ID: :public_id\n— Title: :title\n— Default currency: :default_currency\n— Media: :media\n\nPayment details:\n:details\n\nSupported currencies:\n\n:currencies",
     'pay_manual_ex_card_hdr' => 'Example (card):',
     'pay_manual_ex_crypto_hdr' => 'Example (crypto):',
     'pay_manual_step_details' => "🆕 Adding payment system: Manual Pay\n\nHow semi-automatic payments work:\n\n1. The bot sends your payment details to the buyer and asks for a receipt.\n2. The bot forwards the receipt to the administrator to verify and confirm payment.\n3. Once confirmed, the buyer receives subscription access.\n\nPlease make sure the payment details you enter are accurate.\n\nExample (card):\n\nRecipient:\n— Bank: Example Bank\n— Card number: 1000 1001 1010 1100\n— Expiry: 12/24\n— Name: John Doe\n\nExample (crypto):\n\nRecipient:\n— Cryptocurrency: USDT\n— Network: TRC20\n— Wallet: 1BvBMS2YstWet2TFn5Au4m4GFg7xJaNVN2\n\nEnter the payment details:",
@@ -681,4 +681,5 @@ return [
     'manual_order_rejected_alert' => '⛔ Order #:id payment declined.',
     'pay_ps_preview_product' => 'Sample Product',
     'pay_ps_preview_tariff' => 'Tariff Plan',
+    'pay_ps_media_prompt' => 'Send a photo, video, animation, audio, or document for the payment screen.',
 ];

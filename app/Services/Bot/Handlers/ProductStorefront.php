@@ -452,15 +452,27 @@ trait ProductStorefront
 
         $cancelAction = "buy_manual_cancel:{$tariffId}".($promo !== null ? ".{$promo['code']}" : '');
         $priceText = $this->formatMoneyAmount($tariff['currency'], $amount);
-        $this->send($user, $this->ui($user, 'manual_buyer_instructions', [
+        $instructionsText = $this->ui($user, 'manual_buyer_instructions', [
             'payment' => $system['title'],
             'product' => $product['title'],
             'tariff' => $tariff['title'],
             'amount' => $priceText,
             'details' => $details,
-        ]), [
-            [$this->button($this->ui($user, 'manual_btn_cancel'), $cancelAction)],
         ]);
+        $buttons = [
+            [$this->button($this->ui($user, 'manual_btn_cancel'), $cancelAction)],
+        ];
+        $mediaKind = (string) ($system['media_kind'] ?? '');
+        $fileId = (string) ($system['file_id'] ?? '');
+        if ($mediaKind !== '' && $fileId !== '' && $this->hasBot()) {
+            if ($mediaKind !== 'video_note' && mb_strlen($instructionsText) <= 1024) {
+                $this->sendMaterial($user, $mediaKind, $fileId, $instructionsText, $buttons, protected: false);
+
+                return;
+            }
+            $this->withVanishingAnchor(fn () => $this->sendMaterial($user, $mediaKind, $fileId, '', [], protected: false));
+        }
+        $this->send($user, $instructionsText, $buttons);
     }
 
     private function submitManualReceipt(int $user, array $message, int $updateId): bool

@@ -3135,6 +3135,17 @@ final class BotTest extends TestCase
         Http::fake([
             'api.telegram.org/bot996:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 996, 'username' => 'manual_wizard_bot']]),
             'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/qr.jpg', 'file_size' => 20],
+            ]),
+            'api.telegram.org/file/bot123:example_key/photos/qr.jpg' => Http::response('qr-bytes', 200),
+            'api.telegram.org/bot996:*/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/qr.jpg', 'file_size' => 20],
+            ]),
+            'api.telegram.org/file/bot996:manual_wizard_secret_token/photos/qr.jpg' => Http::response('qr-bytes', 200),
+            'api.telegram.org/bot996:*/sendPhoto' => Http::response([
+                'ok' => true, 'result' => ['message_id' => 601, 'photo' => [['file_id' => 'project_qr_photo_id']]],
+            ]),
             'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
         ]);
         $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
@@ -3206,12 +3217,14 @@ final class BotTest extends TestCase
         $card = $lastFor(540);
         $this->assertStringContainsString('💳 Платёжная система: Manual Pay', $card['text']);
         $this->assertStringContainsString('— Название: Оплатить Укр. картой', $card['text']);
+        $this->assertStringContainsString('— Медиа: Отсутствует', $card['text']);
         $this->assertStringContainsString("Реквизиты:\nБанк: ПриватБанк\nКарта: 4149 0000 1111 2222", $card['text']);
         $this->assertSame([
             "p{$projectId}|ps_rename:{$ps->id}",
             "p{$projectId}|ps_details:{$ps->id}",
             "p{$projectId}|ps_cur_add:{$ps->id}",
             "p{$projectId}|ps_cur_del:{$ps->id}",
+            "p{$projectId}|ps_media_add:{$ps->id}",
             "p{$projectId}|ps_preview:{$ps->id}",
             "p{$projectId}|ps_del:{$ps->id}",
             "p{$projectId}|ext_cfg",
@@ -3274,6 +3287,45 @@ final class BotTest extends TestCase
         $pushProject($this->telegramCallback(810, 'set_language:ru', 2));
         $pushProject($this->telegramCallback(810, 'tariff:2', 3));
         $this->assertSame(["buy_manual:2.{$ps->id}", 'product:1'], $callbacks($lastFor(810)));
+
+        // Attach media (QR photo) to Manual Pay -> transfers to project bot, previews with photo, delivers photo to buyer & deletes cleanly
+        $push($this->telegramCallback(540, "p{$projectId}|ps_media_add:{$ps->id}", 41));
+        $push([
+            'update_id' => 42,
+            'message' => [
+                'message_id' => 42,
+                'photo' => [['file_id' => 'ctrl_qr_photo']],
+                'chat' => ['id' => 540, 'type' => 'private'],
+                'date' => time(),
+            ],
+        ]);
+        $this->assertDatabaseHas('bot_payment_systems', [
+            'store_id' => $projectId, 'id' => $ps->id, 'media_kind' => 'photo', 'file_id' => 'project_qr_photo_id',
+        ]);
+        $mediaCard = $lastFor(540);
+        $this->assertStringContainsString('— Медиа: Добавлено', $mediaCard['text']);
+        $this->assertContains("p{$projectId}|ps_media_del:{$ps->id}", $callbacks($mediaCard));
+
+        $push($this->telegramCallback(540, "p{$projectId}|ps_preview:{$ps->id}", 43));
+        $previewPhotos = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot123:example_key/sendPhoto') && $r->isMultipart());
+        $this->assertCount(1, $previewPhotos);
+        $previewParts = collect($previewPhotos->first()[0]->data())->keyBy('name');
+        $this->assertSame('540', (string) $previewParts['chat_id']['contents']);
+        $this->assertStringContainsString('Оплатить Укр. картой', (string) $previewParts['caption']['contents']);
+        $this->assertStringContainsString('250 ⭐', (string) $previewParts['caption']['contents']);
+
+        $pushProject($this->telegramCallback(810, "buy_manual:2.{$ps->id}", 4));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot996:manual_wizard_secret_token/sendPhoto')
+            && ! $r->isMultipart()
+            && ($r->data()['chat_id'] ?? null) === 810
+            && ($r->data()['photo'] ?? '') === 'project_qr_photo_id'
+            && str_contains((string) ($r->data()['caption'] ?? ''), '5375 4111 2222 3333'));
+
+        $push($this->telegramCallback(540, "p{$projectId}|ps_media_del:{$ps->id}", 44));
+        $this->assertDatabaseHas('bot_payment_systems', [
+            'store_id' => $projectId, 'id' => $ps->id, 'media_kind' => null, 'file_id' => null,
+        ]);
+        $this->assertContains("p{$projectId}|ps_media_add:{$ps->id}", $callbacks($lastFor(540)));
     }
 
     public function test_connected_project_manual_pay_checkout_receipt_approval_and_rejection(): void

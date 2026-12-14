@@ -658,7 +658,7 @@ return [
     'btn_ps_manual' => 'Płatność półautomatyczna',
     'btn_ps_details' => '💳 Dane płatności',
     'pay_ps_details_hdr' => 'Dane do przelewu:',
-    'pay_ps_manual_card' => "💳 System płatności: :type\n\nInformacje:\n\n— ID: :public_id\n— Nazwa: :title\n— Domyślna waluta: :default_currency\n\nDane do przelewu:\n:details\n\nObsługiwane waluty:\n\n:currencies",
+    'pay_ps_manual_card' => "💳 System płatności: :type\n\nInformacje:\n\n— ID: :public_id\n— Nazwa: :title\n— Domyślna waluta: :default_currency\n— Media: :media\n\nDane do przelewu:\n:details\n\nObsługiwane waluty:\n\n:currencies",
     'pay_manual_ex_card_hdr' => 'Przykład (karta):',
     'pay_manual_ex_crypto_hdr' => 'Przykład (kryptowaluta):',
     'pay_manual_step_details' => "🆕 Dodawanie systemu płatności: Manual Pay\n\nJak działają płatności półautomatyczne:\n\n1. Bot wysyła klientowi dane do przelewu i czeka na potwierdzenie.\n2. Bot przekazuje potwierdzenie administratorowi, który je weryfikuje i zatwierdza.\n3. Po zatwierdzeniu klient otrzymuje dostęp do subskrypcji.\n\nUpewnij się, że podane dane do płatności są poprawne.\n\nPrzykład (karta):\n\nOdbiorca:\n— Bank: Przykładowy Bank\n— Numer karty: 1000 1001 1010 1100\n— Data ważności: 12/24\n— Imię i nazwisko: Jan Kowalski\n\nPrzykład (kryptowaluta):\n\nOdbiorca:\n— Kryptowaluta: USDT\n— Sieć: TRC20\n— Adres portfela: 1BvBMS2YstWet2TFn5Au4m4GFg7xJaNVN2\n\nWpisz dane do dokonania płatności:",
@@ -681,4 +681,5 @@ return [
     'manual_order_rejected_alert' => '⛔ Płatność #:id odrzucona.',
     'pay_ps_preview_product' => 'Przykładowy produkt',
     'pay_ps_preview_tariff' => 'Plan taryfowy',
+    'pay_ps_media_prompt' => 'Wyślij zdjęcie, wideo, animację, audio lub dokument dla ekranu płatności.',
 ];

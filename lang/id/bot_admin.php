@@ -658,7 +658,7 @@ return [
     'btn_ps_manual' => 'Pembayaran semi-otomatis',
     'btn_ps_details' => '💳 Detail pembayaran',
     'pay_ps_details_hdr' => 'Detail pembayaran:',
-    'pay_ps_manual_card' => "💳 Sistem pembayaran: :type\n\nInformasi:\n\n— ID: :public_id\n— Nama: :title\n— Mata uang default: :default_currency\n\nDetail pembayaran:\n:details\n\nMata uang yang didukung:\n\n:currencies",
+    'pay_ps_manual_card' => "💳 Sistem pembayaran: :type\n\nInformasi:\n\n— ID: :public_id\n— Nama: :title\n— Mata uang default: :default_currency\n— Media: :media\n\nDetail pembayaran:\n:details\n\nMata uang yang didukung:\n\n:currencies",
     'pay_manual_ex_card_hdr' => 'Contoh (kartu):',
     'pay_manual_ex_crypto_hdr' => 'Contoh (kripto):',
     'pay_manual_step_details' => "🆕 Tambah sistem pembayaran: Manual Pay\n\nCara kerja pembayaran semi-otomatis:\n\n1. Bot mengirim detail pembayaran ke pembeli dan menunggu bukti transfer.\n2. Bot meneruskan bukti ke admin untuk diverifikasi dan dikonfirmasi.\n3. Setelah dikonfirmasi, pembeli langsung mendapat akses langganan.\n\nPastikan detail pembayaran yang Anda masukkan benar.\n\nContoh (kartu):\n\nPenerima:\n— Bank: Bank Contoh\n— Nomor kartu: 1000 1001 1010 1100\n— Berlaku s/d: 12/24\n— Nama: Budi Santoso\n\nContoh (kripto):\n\nPenerima:\n— Kripto: USDT\n— Jaringan: TRC20\n— Alamat dompet: 1BvBMS2YstWet2TFn5Au4m4GFg7xJaNVN2\n\nMasukkan detail pembayaran:",
@@ -681,4 +681,5 @@ return [
     'manual_order_rejected_alert' => '⛔ Pesanan #:id ditolak.',
     'pay_ps_preview_product' => 'Contoh Produk',
     'pay_ps_preview_tariff' => 'Paket Tarif',
+    'pay_ps_media_prompt' => 'Kirim foto, video, animasi, audio, atau dokumen untuk layar pembayaran.',
 ];
