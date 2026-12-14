@@ -3954,6 +3954,8 @@ final class BotTest extends TestCase
         $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
         $this->assertContains('Developers', $bolds);
         $this->assertContains('Signing secret', $bolds);
+        $this->assertContains('Пример сообщения:', $bolds);
+        $this->assertStringContainsString("Пример сообщения:\nsk_live_51ExampleKey1234567890\nwhsec_ExampleSecret1234567890", $guide['text']);
 
         // Reject test key & invalid line format; accept live key + whsec
         $push($this->message(561, "sk_test_1234567890\nwhsec_abcdef123456", 13));
@@ -3984,7 +3986,9 @@ final class BotTest extends TestCase
 
         // Update keys via ps_keys preserves system record and rotates webhook secret
         $push($this->telegramCallback(561, "p{$projectId}|ps_keys:{$ps->id}", 15));
-        $this->assertStringContainsString('🔑 Обновление ключей: Stripe', $lastFor(561)['text']);
+        $editGuide = $lastFor(561);
+        $this->assertStringContainsString('🔑 Обновление ключей: Stripe', $editGuide['text']);
+        $this->assertStringContainsString("Пример сообщения:\nsk_live_51ExampleKey1234567890\nwhsec_ExampleSecret1234567890", $editGuide['text']);
         $push($this->message(561, "rk_live_rotated999\nwhsec_rotatedsecret88", 16));
         $this->assertSame($ps->id, (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'stripe')->value('id'));
 
