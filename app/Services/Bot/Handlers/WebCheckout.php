@@ -12,6 +12,7 @@ use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
+use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\PaymentGateways;
 use App\Services\Bot\Telegram\TelegramError;
 use Closure;
@@ -127,6 +128,25 @@ trait WebCheckout
         );
     }
 
+    public function handleWayForPayWebhook(Request $request): Response
+    {
+        return $this->dispatchProviderPaymentWebhook(
+            'wayforpay',
+            $request->getContent(),
+            'body',
+            function (array $system, string $raw): ?array {
+                $keys = $this->unsealWayForPayCredentials($system);
+
+                return $keys !== null ? WayForPayGateway::verifyServiceCallback($raw, $keys) : null;
+            },
+            static fn (array $event): array => WayForPayGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedWayForPaySignal($signal),
+            requireSignatureHeader: false,
+            server: $request->server->all(),
+            query: $request->query->all(),
+        );
+    }
+
     private function dispatchProviderPaymentWebhook(
         string $provider,
         string $raw,
@@ -134,27 +154,32 @@ trait WebCheckout
         Closure $verifySystem,
         Closure $extractSignal,
         Closure $applySignal,
+        bool $requireSignatureHeader = true,
+        array $server = [],
+        array $query = [],
     ): Response {
-        if ($signature === '') {
+        if ($requireSignatureHeader && $signature === '') {
             return response('', 400);
         }
 
-        $verifiedEvent = null;
+        $verified = null;
         foreach ($this->query('SELECT * FROM {{read:payment_systems}} WHERE provider = ?', [$provider])->fetchAll() as $system) {
             try {
-                $verifiedEvent = $verifySystem($system, $raw, $signature);
-                if ($verifiedEvent !== null) {
+                $verified = $verifySystem($system, $raw, $signature);
+                if ($verified !== null) {
                     break;
                 }
             } catch (CheckoutError) {
             }
         }
 
-        if ($verifiedEvent === null) {
+        if ($verified === null) {
             try {
-                $this->handleExternalWebhook($provider, $raw, $signature);
+                $reply = $this->handleExternalWebhook($provider, $raw, $signature, $server, $query);
 
-                return response('OK', 200);
+                return is_array($reply)
+                    ? response($reply['ack'], 200)->header('Content-Type', $reply['type'])
+                    : response('OK', 200);
             } catch (CheckoutError $exception) {
                 $status = $exception->getCode();
 
@@ -162,20 +187,27 @@ trait WebCheckout
             }
         }
 
-        $signal = $extractSignal($verifiedEvent);
+        $event = is_array($verified['event'] ?? null) && array_key_exists('ack', $verified) ? $verified['event'] : $verified;
+        $ackBody = is_string($verified['ack'] ?? null) ? $verified['ack'] : 'OK';
+        $ackType = is_string($verified['type'] ?? null) ? $verified['type'] : 'text/plain';
+
+        $signal = $extractSignal($event);
         if ($signal !== []) {
             $result = $applySignal($signal);
             if ($result['status'] === 'paid') {
                 $this->notifyBuyerPaymentReceived((int) $result['order']['user_id']);
             } elseif ($result['status'] === 'missing' && $this->checkout !== null) {
                 try {
-                    $this->handleExternalWebhook($provider, $raw, $signature);
+                    $reply = $this->handleExternalWebhook($provider, $raw, $signature, $server, $query);
+                    if (is_array($reply)) {
+                        return response($reply['ack'], 200)->header('Content-Type', $reply['type']);
+                    }
                 } catch (CheckoutError) {
                 }
             }
         }
 
-        return response('OK', 200);
+        return response($ackBody, 200)->header('Content-Type', $ackType);
     }
 
     public function handleExternalWebhook(string $provider, string $raw, string $signature, array $server = [], array $query = []): ?array

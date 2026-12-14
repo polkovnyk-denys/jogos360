@@ -247,4 +247,11 @@ return [
     'stripe_invoice_failed' => '⚠️ Şu anda Stripe ödeme oturumu oluşturulamadı. Daha sonra tekrar deneyin veya desteğe yazın.',
     'stripe_order_expired' => '⏳ Bu ödeme oturumunun süresi doldu. Tarife sayfasından yeni bir ödeme başlatın.',
     'stripe_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
+    'wayforpay_buyer_invoice' => "💳 :payment ile ödeme\n\nÜrün: :product\nTarife: :tariff\nTutar: :amount\n\nÖdemeyi tamamlamak için aşağıdaki düğmeye dokunun, ardından onay bekleyin veya «Ödemeyi kontrol et» düğmesine basın.",
+    'wayforpay_btn_pay' => '💳 :amount öde',
+    'wayforpay_btn_check' => '🔄 Ödemeyi kontrol et',
+    'wayforpay_payment_pending' => 'Ödeme henüz ulaşmadı. WayForPay üzerinden ödemeyi tamamlayıp birkaç saniye içinde yeniden kontrol edin.',
+    'wayforpay_invoice_failed' => '⚠️ Şu anda WayForPay faturası oluşturulamadı. Daha sonra tekrar deneyin veya desteğe yazın.',
+    'wayforpay_order_expired' => '⏳ Bu faturanın süresi doldu. Tarife sayfasından yeni bir ödeme başlatın.',
+    'wayforpay_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
 ];

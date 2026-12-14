@@ -247,4 +247,11 @@ return [
     'stripe_invoice_failed' => '⚠️ Gagal membuat sesi pembayaran Stripe saat ini. Silakan coba lagi nanti atau hubungi dukungan.',
     'stripe_order_expired' => '⏳ Sesi pembayaran ini telah kedaluwarsa. Buat pembayaran baru dari halaman paket.',
     'stripe_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'wayforpay_buyer_invoice' => "💳 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nJumlah: :amount\n\nKetuk tombol di bawah untuk membayar, lalu tunggu konfirmasi atau tekan «Periksa pembayaran».",
+    'wayforpay_btn_pay' => '💳 Bayar :amount',
+    'wayforpay_btn_check' => '🔄 Periksa pembayaran',
+    'wayforpay_payment_pending' => 'Pembayaran belum diterima. Selesaikan pembayaran di WayForPay lalu coba periksa lagi beberapa detik kemudian.',
+    'wayforpay_invoice_failed' => '⚠️ Gagal membuat faktur WayForPay saat ini. Silakan coba lagi nanti atau hubungi dukungan.',
+    'wayforpay_order_expired' => '⏳ Masa berlaku faktur ini telah berakhir. Buat pembayaran baru dari halaman paket.',
+    'wayforpay_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
 ];

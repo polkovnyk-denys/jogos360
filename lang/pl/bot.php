@@ -247,4 +247,11 @@ return [
     'stripe_invoice_failed' => '⚠️ Nie udało się utworzyć sesji płatności Stripe. Spróbuj później lub napisz do wsparcia.',
     'stripe_order_expired' => '⏳ Ta sesja płatności wygasła. Rozpocznij nową płatność na stronie planu.',
     'stripe_order_refunded' => '↩️ To zamówienie zostało zwrócone.',
+    'wayforpay_buyer_invoice' => "💳 Płatność przez :payment\n\nProdukt: :product\nPlan: :tariff\nKwota: :amount\n\nKliknij przycisk poniżej, aby zapłacić, a następnie poczekaj na potwierdzenie lub kliknij „Sprawdź płatność”.",
+    'wayforpay_btn_pay' => '💳 Zapłać :amount',
+    'wayforpay_btn_check' => '🔄 Sprawdź płatność',
+    'wayforpay_payment_pending' => 'Płatność jeszcze nie dotarła. Dokończ płatność w WayForPay i sprawdź ponownie za kilka sekund.',
+    'wayforpay_invoice_failed' => '⚠️ Nie udało się utworzyć faktury w WayForPay. Spróbuj później lub napisz do wsparcia.',
+    'wayforpay_order_expired' => '⏳ Ta faktura wygasła. Rozpocznij nową płatność na stronie planu.',
+    'wayforpay_order_refunded' => '↩️ To zamówienie zostało zwrócone.',
 ];

@@ -247,4 +247,11 @@ return [
     'stripe_invoice_failed' => '⚠️ Could not create a Stripe payment session right now. Please try again later or contact support.',
     'stripe_order_expired' => '⏳ This payment session has expired. Start a new payment on the tariff page.',
     'stripe_order_refunded' => '↩️ This order was refunded.',
+    'wayforpay_buyer_invoice' => "💳 Payment via :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nTap the button below to pay by card, then wait for confirmation or tap “Check payment”.",
+    'wayforpay_btn_pay' => '💳 Pay :amount',
+    'wayforpay_btn_check' => '🔄 Check payment',
+    'wayforpay_payment_pending' => 'Payment has not arrived yet. Finish paying in WayForPay and tap Check payment again in a few seconds.',
+    'wayforpay_invoice_failed' => '⚠️ Could not create a WayForPay invoice right now. Please try again later or contact support.',
+    'wayforpay_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
+    'wayforpay_order_refunded' => '↩️ This order was refunded.',
 ];

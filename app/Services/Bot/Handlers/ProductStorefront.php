@@ -10,6 +10,7 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
+use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Telegram\TelegramError;
 
 trait ProductStorefront
@@ -260,6 +261,8 @@ trait ProductStorefront
                     $buttons[] = [$this->button($system['title'], "buy_crypto:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'stripe') {
                     $buttons[] = [$this->button($system['title'], "buy_stripe:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'wayforpay') {
+                    $buttons[] = [$this->button($system['title'], "buy_wayforpay:{$tariffId}.{$system['id']}{$suffix}")];
                 }
             }
             if ($tariff['currency'] !== 'XTR' && $this->checkout !== null) {
@@ -269,8 +272,10 @@ trait ProductStorefront
                 if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
-                if ($this->hasStripeSystemForCurrency($tariff['currency'], $payable > 0 ? $payable : 100)) {
-                    unset($available['stripe']);
+                foreach (['stripe', 'wayforpay'] as $hostedProvider) {
+                    if ($this->hasProviderSystemForCurrency($hostedProvider, $tariff['currency'], $payable > 0 ? $payable : 100)) {
+                        unset($available[$hostedProvider]);
+                    }
                 }
                 if ($available !== []) {
                     $urlParams = ['product' => $product['id'], 'tariff' => $tariffId, 'lang' => $locale];
@@ -684,9 +689,9 @@ trait ProductStorefront
         return true;
     }
 
-    private function hasStripeSystemForCurrency(string $currency, int $referenceAmount): bool
+    private function hasProviderSystemForCurrency(string $provider, string $currency, int $referenceAmount): bool
     {
-        foreach ($this->query('SELECT * FROM {{read:payment_systems}} WHERE provider = ?', ['stripe'])->fetchAll() as $system) {
+        foreach ($this->query('SELECT * FROM {{read:payment_systems}} WHERE provider = ?', [$provider])->fetchAll() as $system) {
             if ($this->isPaymentSystemReadyForTariffCurrency($system, $currency, $referenceAmount)) {
                 return true;
             }
@@ -872,44 +877,48 @@ trait ProductStorefront
         ]);
     }
 
-    /** Create a Stripe Checkout session for the selected tariff and show pay/verify buttons to the buyer. */
-    private function beginStripeTariffCheckout(int $user, string $argument): void
-    {
-        $ctx = $this->resolveProviderTariffContext($user, $argument, 'stripe');
+    /** Launch hosted checkout for Stripe or WayForPay using shared tariff context, FX conversion, and invoice card rendering. */
+    private function beginHostedProviderCheckout(
+        int $user,
+        string $argument,
+        string $provider,
+        string $table,
+        string $refPrefix,
+        callable $resolveCredentials,
+        callable $resolveCharge,
+        callable $createInvoice,
+        string $checkPrefix,
+        string $invoiceKey,
+        string $payButtonKey,
+        string $checkButtonKey,
+        string $failedKey,
+    ): void {
+        $ctx = $this->resolveProviderTariffContext($user, $argument, $provider);
         if ($ctx === null) {
             return;
         }
         ['tariff' => $tariff, 'product' => $product, 'system' => $system, 'promo' => $promo, 'amount' => $amount, 'days' => $days, 'suffix' => $suffix] = $ctx;
-        $keys = $this->unsealStripeCredentials($system);
-        $charge = $keys !== null ? $this->stripeChargeForTariff($system, (string) $tariff['currency'], $amount) : null;
+        $tariffId = (int) $tariff['id'];
+        $keys = $resolveCredentials($system);
+        $charge = $keys !== null ? $resolveCharge($system, (string) $tariff['currency'], $amount) : null;
         if ($keys === null || $charge === null) {
-            $this->send($user, $this->ui($user, 'stripe_invoice_failed'), [
-                [$this->button($this->ui($user, 'back'), "tariff:{$tariff['id']}{$suffix}")],
+            $this->send($user, $this->ui($user, $failedKey), [
+                [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
             ]);
 
             return;
         }
-        $tariffId = (int) $tariff['id'];
-        $reference = 'strp_'.bin2hex(random_bytes(8));
-        $botUser = $this->botUsername();
-        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
-        $gateway = StripeGateway::create(
-            'stripe',
-            $keys,
-            [
-                'cents' => $charge['amount'],
-                'currency' => $charge['currency'],
-                'title' => mb_substr("{$product['title']} — {$tariff['title']}", 0, 128),
-                'reference' => $reference,
-            ],
-            $this->paymentHttpRequest(),
-            ['status' => $returnUrl, 'cancel' => $returnUrl],
-            [],
-        );
+        $reference = $refPrefix.bin2hex(random_bytes(8));
+        $gateway = $createInvoice($keys, [
+            'cents' => $charge['amount'],
+            'currency' => $charge['currency'],
+            'title' => mb_substr("{$product['title']} — {$tariff['title']}", 0, 128),
+            'reference' => $reference,
+        ]);
         $gatewayId = (string) ($gateway['id'] ?? '');
         $payUrl = (string) ($gateway['url'] ?? '');
         if ($gatewayId === '' || $payUrl === '') {
-            $this->send($user, $this->ui($user, 'stripe_invoice_failed'), [
+            $this->send($user, $this->ui($user, $failedKey), [
                 [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
             ]);
 
@@ -917,22 +926,83 @@ trait ProductStorefront
         }
 
         $orderId = $this->recordPendingProviderOrder(
-            'stripe_orders', $user, $product, $tariff, $system, $reference, $charge['currency'], $charge['amount'],
+            $table, $user, $product, $tariff, $system, $reference, $charge['currency'], $charge['amount'],
             $days, $promo, $gatewayId, $payUrl, (string) $tariff['currency'], $amount,
         );
         $payPriceText = $this->formatMoneyAmount($charge['currency'], $charge['amount']);
         $displayAmount = $this->formatConvertedChargeLabel($charge, (string) $tariff['currency'], $amount);
-        $text = $this->ui($user, 'stripe_buyer_invoice', [
+        $text = $this->ui($user, $invoiceKey, [
             'payment' => (string) $system['title'],
             'product' => (string) $product['title'],
             'tariff' => (string) $tariff['title'],
             'amount' => $displayAmount,
         ]);
         $this->send($user, $text, [
-            [['text' => $this->ui($user, 'stripe_btn_pay', ['amount' => $payPriceText]), 'url' => $payUrl]],
-            [$this->button($this->ui($user, 'stripe_btn_check'), "stripe_check:{$orderId}")],
+            [['text' => $this->ui($user, $payButtonKey, ['amount' => $payPriceText]), 'url' => $payUrl]],
+            [$this->button($this->ui($user, $checkButtonKey), "{$checkPrefix}:{$orderId}")],
             [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
         ]);
+    }
+
+    /** Create a Stripe Checkout session for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginStripeTariffCheckout(int $user, string $argument): void
+    {
+        $botUser = $this->botUsername();
+        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
+
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'stripe',
+            'stripe_orders',
+            'strp_',
+            fn (array $system): ?array => $this->unsealStripeCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->stripeChargeForTariff($system, $currency, $amount),
+            fn (array $keys, array $order): array => StripeGateway::create(
+                'stripe',
+                $keys,
+                $order,
+                $this->paymentHttpRequest(),
+                ['status' => $returnUrl, 'cancel' => $returnUrl],
+                [],
+            ),
+            'stripe_check',
+            'stripe_buyer_invoice',
+            'stripe_btn_pay',
+            'stripe_btn_check',
+            'stripe_invoice_failed',
+        );
+    }
+
+    /** Create a WayForPay invoice for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginWayForPayTariffCheckout(int $user, string $argument): void
+    {
+        $botUser = $this->botUsername();
+        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : '';
+        $locale = $this->language($user);
+
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'wayforpay',
+            'wayforpay_orders',
+            'wfp_',
+            fn (array $system): ?array => $this->unsealWayForPayCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->wayforpayChargeForTariff($system, $currency, $amount),
+            fn (array $keys, array $order): array => WayForPayGateway::createInvoice(
+                $keys,
+                $order,
+                $this->paymentHttpRequest(),
+                $this->wayforpayWebhookUrl(),
+                $returnUrl,
+                $locale,
+            ),
+            'wayforpay_check',
+            'wayforpay_buyer_invoice',
+            'wayforpay_btn_pay',
+            'wayforpay_btn_check',
+            'wayforpay_invoice_failed',
+        );
     }
 
     private function checkProviderOrder(
@@ -1028,6 +1098,24 @@ trait ProductStorefront
         );
     }
 
+    private function checkWayForPayOrder(int $user, int $orderId): void
+    {
+        $this->checkProviderOrder(
+            $user,
+            $orderId,
+            'wayforpay_orders',
+            function (array $system, string $gatewayId): ?array {
+                $keys = $this->unsealWayForPayCredentials($system);
+
+                return $keys !== null ? WayForPayGateway::invoiceStatus($keys, $gatewayId, $this->paymentHttpRequest()) : null;
+            },
+            fn (array $signal): array => $this->applyVerifiedWayForPaySignal($signal),
+            'wayforpay_payment_pending',
+            'wayforpay_order_expired',
+            'wayforpay_order_refunded',
+        );
+    }
+
     private function applyVerifiedCryptoSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('crypto_orders', 'crypto_order', 'crypto_purchase', 'crypto', 'crypto_bot', $signal);
@@ -1036,6 +1124,11 @@ trait ProductStorefront
     private function applyVerifiedStripeSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('stripe_orders', 'stripe_order', 'stripe_purchase', 'stripe', 'stripe_bot', $signal);
+    }
+
+    private function applyVerifiedWayForPaySignal(array $signal): array
+    {
+        return $this->applyVerifiedProviderSignal('wayforpay_orders', 'wayforpay_order', 'wayforpay_purchase', 'wayforpay', 'wayforpay_bot', $signal);
     }
 
     /** Atomically settle a verified provider payment, expiration, or refund signal for an in-bot order. */
@@ -1049,12 +1142,13 @@ trait ProductStorefront
     ): array {
         $kind = (string) ($signal['kind'] ?? '');
         $ref = (string) ($signal['ref'] ?? '');
-        $allowedKinds = $table === 'stripe_orders' ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
+        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders'], true);
+        $allowedKinds = $supportsFullLifecycle ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
         if ($ref === '' || ! in_array($kind, $allowedKinds, true)) {
             return ['status' => 'ignored'];
         }
 
-        return $this->transaction(function () use ($table, $sourcePrefix, $eventPrefix, $providerName, $accountId, $signal, $kind, $ref): array {
+        return $this->transaction(function () use ($table, $sourcePrefix, $eventPrefix, $providerName, $accountId, $signal, $kind, $ref, $supportsFullLifecycle): array {
             $order = $this->row("SELECT * FROM {{read:{$table}}} WHERE reference = ?", [$ref]);
             if (! $order) {
                 return ['status' => 'missing'];
@@ -1119,9 +1213,9 @@ trait ProductStorefront
             }
 
             $now = time();
-            if ($table === 'stripe_orders') {
+            if ($supportsFullLifecycle) {
                 $updated = $this->query(
-                    "UPDATE bot_stripe_orders SET state = 'paid', paid_at = ?, gateway_payment = COALESCE(?, gateway_payment)
+                    "UPDATE bot_{$table} SET state = 'paid', paid_at = ?, gateway_payment = COALESCE(?, gateway_payment)
                      WHERE {{store}} = store_id AND id = ? AND state = 'pending'",
                     [$now, ! empty($signal['payment']) ? (string) $signal['payment'] : null, $orderId],
                 );
@@ -1136,7 +1230,7 @@ trait ProductStorefront
             }
             $order['state'] = 'paid';
             $order['paid_at'] = $now;
-            if ($table === 'stripe_orders' && ! empty($signal['payment'])) {
+            if ($supportsFullLifecycle && ! empty($signal['payment'])) {
                 $order['gateway_payment'] = (string) $signal['payment'];
             }
 

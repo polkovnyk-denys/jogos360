@@ -3926,7 +3926,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(561, "p{$projectId}|ps_cat:services", 11));
         $catMenu = $lastFor(561);
         $this->assertStringContainsString('🆕 Добавление платёжной системы: Платёжные сервисы', $catMenu['text']);
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_add"], $callbacks($catMenu));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_add"], $callbacks($catMenu));
 
         $push($this->telegramCallback(561, "p{$projectId}|ps_create:stripe", 12));
         $guide = $lastFor(561);
@@ -4145,6 +4145,319 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(561, "p{$projectId}|ps_del_yes:{$ps->id}", 41));
         $this->assertDatabaseMissing('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id]);
         $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'stripe', 'enabled' => 0]);
+    }
+
+    public function test_wayforpay_payment_system_wizard_multi_currency_checkout_and_webhook_and_refund(): void
+    {
+        config([
+            'app.url' => 'https://bot.test',
+            'bot.webhook_url' => 'https://bot.test/api/bot/telegram',
+            'bot.checkout_url' => '',
+            'bot.currency_api_key' => 'cur_fx_secret',
+        ]);
+        Http::swap(new Factory);
+        $statusChecks = 0;
+        $invoiceRequests = [];
+        Http::fake([
+            'api.currencyapi.com/v3/latest*' => Http::response([
+                'data' => [
+                    'EUR' => ['code' => 'EUR', 'value' => 0.90],
+                    'UAH' => ['code' => 'UAH', 'value' => 40.50],
+                ],
+            ]),
+            'api.telegram.org/bot991:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 991, 'is_bot' => true, 'username' => 'wfpproj_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+            'api.wayforpay.com/api' => function ($request) use (&$statusChecks, &$invoiceRequests) {
+                $body = json_decode((string) $request->body(), true);
+                if (($body['transactionType'] ?? '') === 'CREATE_INVOICE') {
+                    $invoiceRequests[] = $body;
+                    $n = count($invoiceRequests);
+
+                    return Http::response([
+                        'reason' => 'Ok',
+                        'reasonCode' => 1100,
+                        'invoiceUrl' => "https://secure.wayforpay.com/invoice/wfp_{$n}",
+                        'qrCode' => 'https://secure.wayforpay.com/qr',
+                    ]);
+                }
+                if (($body['transactionType'] ?? '') === 'CHECK_STATUS') {
+                    $statusChecks++;
+                    $ref = (string) ($body['orderReference'] ?? '');
+                    $secret = 'wfp_rotated_secret_key_99';
+                    if ($statusChecks === 1) {
+                        $parts = ['shop_example_ua', $ref, '450.00', 'UAH', '', '', 'InProcessing', '1100'];
+
+                        return Http::response([
+                            'merchantAccount' => 'shop_example_ua',
+                            'orderReference' => $ref,
+                            'amount' => '450.00',
+                            'currency' => 'UAH',
+                            'authCode' => '',
+                            'cardPan' => '',
+                            'transactionStatus' => 'InProcessing',
+                            'reasonCode' => 1100,
+                            'merchantSignature' => hash_hmac('md5', implode(';', $parts), $secret),
+                        ]);
+                    }
+                    $parts = ['shop_example_ua', $ref, '450.00', 'UAH', 'WFP123', '4149****2222', 'Approved', '1100'];
+
+                    return Http::response([
+                        'merchantAccount' => 'shop_example_ua',
+                        'orderReference' => $ref,
+                        'amount' => '450.00',
+                        'currency' => 'UAH',
+                        'authCode' => 'WFP123',
+                        'cardPan' => '4149****2222',
+                        'transactionStatus' => 'Approved',
+                        'reasonCode' => 1100,
+                        'merchantSignature' => hash_hmac('md5', implode(';', $parts), $secret),
+                    ]);
+                }
+
+                return Http::response([], 400);
+            },
+        ]);
+
+        $this->artisan('bot:sync-currencies')->assertSuccessful();
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = static function (int $chatId): array {
+            $last = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last();
+
+            return $last ? $last[0]->data() : [];
+        };
+        $callbacks = static fn (array $payload): array => array_merge(...array_map(
+            static fn (array $row): array => array_values(array_filter(array_map(static fn (array $b): ?string => $b['callback_data'] ?? null, $row))),
+            $payload['reply_markup']['inline_keyboard'] ?? [],
+        ));
+
+        // Create author & project with connected bot
+        $push($this->message(17, '/add_author 562', 1));
+        $push($this->message(562, '/start', 2));
+        $push($this->telegramCallback(562, 'set_language:ru', 3));
+        $push($this->telegramCallback(562, 'connect_project', 4));
+        $push($this->message(562, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(562, "p{$projectId}|connect_bot", 6));
+        $push($this->message(562, '991:wfp_project_bot_secret', 7));
+
+        // Payment services -> WayForPay guide & entity verification
+        $push($this->telegramCallback(562, "p{$projectId}|ps_cat:services", 10));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_add"], $callbacks($lastFor(562)));
+
+        $push($this->telegramCallback(562, "p{$projectId}|ps_create:wayforpay", 11));
+        $guide = $lastFor(562);
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: WayForPay', $guide['text']);
+        $this->assertStringContainsString('8. Отправьте в данный чат скопированные параметры через двоеточие', $guide['text']);
+        $expectedExample = 'fitness24x7.ua:fitness24x7_ua:4e0568fbdc8c87ed2a8a464c771bc3e3e39c290d';
+        $this->assertStringContainsString($expectedExample, $guide['text']);
+        $this->assertSame(["p{$projectId}|ps_cat:services"], $callbacks($guide));
+
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
+        $links = [];
+        $bolds = [];
+        $quotes = [];
+        foreach ($guide['entities'] as $entity) {
+            $piece = $entitySub($guide['text'], $entity);
+            if ($entity['type'] === 'text_link') {
+                $links[$piece] = $entity['url'];
+            } elseif ($entity['type'] === 'bold') {
+                $bolds[] = $piece;
+            } elseif ($entity['type'] === 'blockquote') {
+                $quotes[] = $piece;
+            }
+        }
+        $this->assertSame('https://wayforpay.com', $links['WayForPay'] ?? null);
+        $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
+        $this->assertContains('Настройки магазина', $bolds);
+        $this->assertContains('Инфо', $bolds);
+        $this->assertContains('Реквизиты мерчанта', $bolds);
+        $this->assertContains('Merchant login', $bolds);
+        $this->assertContains('Merchant secret key', $bolds);
+        $this->assertContains($expectedExample, $quotes);
+
+        // Reject invalid credentials, then accept colon-separated domain:login:secret & auto-delete message
+        $push($this->message(562, 'invalid:pair', 12));
+        $this->assertStringContainsString('Некорректный формат данных', $lastFor(562)['text']);
+        $push($this->message(562, $expectedExample, 13));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 13);
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'wayforpay')->first();
+        $this->assertNotNull($ps);
+        $this->assertStringNotContainsString('fitness24x7_ua', (string) $ps->credentials);
+        $this->assertStringNotContainsString('4e0568fbdc8c87ed2a8a464c771bc3e3e39c290d', (string) $ps->credentials);
+        $this->assertSame('WayForPay', $ps->title);
+        $this->assertSame('UAH', $ps->default_currency);
+        $this->assertSame(['UAH'], json_decode((string) $ps->currencies, true));
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'wayforpay', 'enabled' => 1]);
+
+        $expectedWebhook = "https://bot.test/api/webhooks/wayforpay/{$projectId}";
+        $card = $lastFor(562);
+        $this->assertStringContainsString("— Вебхук: {$expectedWebhook}", $card['text']);
+        $this->assertStringContainsString('— 🇺🇦 UAH', $card['text']);
+        $this->assertSame([
+            "p{$projectId}|ps_rename:{$ps->id}",
+            "p{$projectId}|ps_keys:{$ps->id}",
+            "p{$projectId}|ps_cur_add:{$ps->id}",
+            "p{$projectId}|ps_cur_del:{$ps->id}",
+            "p{$projectId}|ps_del:{$ps->id}",
+            "p{$projectId}|ext_cfg",
+        ], $callbacks($card));
+
+        // Update keys via ps_keys (also accepts scheme prefix normalization)
+        $push($this->telegramCallback(562, "p{$projectId}|ps_keys:{$ps->id}", 14));
+        $editGuide = $lastFor(562);
+        $this->assertStringContainsString('🔑 Обновление ключей: WayForPay', $editGuide['text']);
+        $this->assertStringContainsString($expectedExample, $editGuide['text']);
+        $push($this->message(562, 'https://shop.example.ua:shop_example_ua:wfp_rotated_secret_key_99', 15));
+        $this->assertSame($ps->id, (int) DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'wayforpay')->value('id'));
+
+        // Product + resource + EUR tariff (10 EUR -> 450 UAH via FX rate) + refund automation rule
+        $push($this->telegramCallback(562, "p{$projectId}|new_product", 16));
+        $push($this->message(562, 'Фитнес PRO', 17));
+        $push($this->telegramCallback(562, "p{$projectId}|prod_res_quick:1", 18));
+        $push($this->message(562, 'План тренировок', 19));
+        $push($this->message(562, '0', 20));
+        $push($this->message(562, 'Материалы программы', 21));
+        $push($this->telegramCallback(562, "p{$projectId}|prod_tariff_new:1.0", 22));
+        $push($this->telegramCallback(562, "p{$projectId}|prod_tariff_kind:1.0.regular", 23));
+        $push($this->message(562, 'Месячный', 24));
+        $push($this->telegramCallback(562, "p{$projectId}|prod_tariff_cur:EUR", 25));
+        $push($this->message(562, '10', 26));
+        $push($this->telegramCallback(562, "p{$projectId}|prod_tariff_days:30", 27));
+        $push($this->telegramCallback(562, "p{$projectId}|prod_toggle:1", 28));
+
+        $push($this->telegramCallback(562, "p{$projectId}|new_rule:1", 29));
+        $push($this->telegramCallback(562, "p{$projectId}|rule_event:refund", 30));
+        $push($this->message(562, '0', 31));
+        $push($this->telegramCallback(562, "p{$projectId}|rule_step:message", 32));
+        $push($this->message(562, 'Доступ закрыт из-за возврата.', 33));
+        $push($this->telegramCallback(562, "p{$projectId}|rule_step:*", 34));
+
+        // Buyer creates WayForPay invoice (EUR -> UAH) and completes payment via CHECK_STATUS
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(840, '/start', 40));
+        $buyerBot($this->telegramCallback(840, 'set_language:ru', 41));
+        $buyerBot($this->telegramCallback(840, 'tariff:1', 42));
+        $this->assertContains("buy_wayforpay:1.{$ps->id}", $callbacks($lastFor(840)));
+
+        $buyerBot($this->telegramCallback(840, "buy_wayforpay:1.{$ps->id}", 43));
+        $this->assertCount(1, $invoiceRequests);
+        $this->assertSame('CREATE_INVOICE', $invoiceRequests[0]['transactionType'] ?? null);
+        $this->assertSame('shop_example_ua', $invoiceRequests[0]['merchantAccount'] ?? null);
+        $this->assertSame('shop.example.ua', $invoiceRequests[0]['merchantDomainName'] ?? null);
+        $this->assertSame('450.00', $invoiceRequests[0]['amount'] ?? null);
+        $this->assertSame('UAH', $invoiceRequests[0]['currency'] ?? null);
+        $this->assertSame($expectedWebhook, $invoiceRequests[0]['serviceUrl'] ?? null);
+
+        $order = DB::table('bot_wayforpay_orders')->where('store_id', $projectId)->where('user_id', 840)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('UAH', $order->currency);
+        $this->assertSame(45000, (int) $order->amount);
+        $this->assertSame('EUR', $order->source_currency);
+        $this->assertSame(1000, (int) $order->source_amount);
+
+        $invoiceMsg = $lastFor(840);
+        $this->assertStringContainsString('450 UAH (10 EUR)', $invoiceMsg['text']);
+        $this->assertSame('https://secure.wayforpay.com/invoice/wfp_1', $invoiceMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+        $this->assertContains("wayforpay_check:{$order->id}", $callbacks($invoiceMsg));
+
+        $buyerBot($this->telegramCallback(840, "wayforpay_check:{$order->id}", 44));
+        $this->assertDatabaseHas('bot_wayforpay_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'pending']);
+
+        $buyerBot($this->telegramCallback(840, "wayforpay_check:{$order->id}", 45));
+        $this->assertDatabaseHas('bot_wayforpay_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => 'WFP123']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 840, 'product_id' => 1, 'revoked' => 0]);
+
+        // Second buyer pays via signed WayForPay serviceUrl webhook & verifies refund webhook
+        $buyerBot($this->message(841, '/start', 46));
+        $buyerBot($this->telegramCallback(841, 'set_language:ru', 47));
+        $buyerBot($this->telegramCallback(841, "buy_wayforpay:1.{$ps->id}", 48));
+        $order2 = DB::table('bot_wayforpay_orders')->where('store_id', $projectId)->where('user_id', 841)->first();
+        $this->assertNotNull($order2);
+
+        $signWfp = static function (array $payload, string $secret): string {
+            $parts = [];
+            foreach (['merchantAccount', 'orderReference', 'amount', 'currency', 'authCode', 'cardPan', 'transactionStatus', 'reasonCode'] as $field) {
+                $parts[] = (string) ($payload[$field] ?? '');
+            }
+
+            return json_encode($payload + ['merchantSignature' => hash_hmac('md5', implode(';', $parts), $secret)], JSON_THROW_ON_ERROR);
+        };
+
+        $badPayload = $signWfp([
+            'merchantAccount' => 'shop_example_ua',
+            'orderReference' => $order2->reference,
+            'amount' => '450.00',
+            'currency' => 'UAH',
+            'authCode' => 'WFP_BAD',
+            'cardPan' => '4149****0000',
+            'transactionStatus' => 'Approved',
+            'reasonCode' => 1100,
+        ], 'wrong_secret');
+        $this->call('POST', "/api/webhooks/wayforpay/{$projectId}", [], [], [], ['CONTENT_TYPE' => 'application/json'], $badPayload)->assertStatus(403);
+
+        $paidPayload = $signWfp([
+            'merchantAccount' => 'shop_example_ua',
+            'orderReference' => $order2->reference,
+            'amount' => '450.00',
+            'currency' => 'UAH',
+            'authCode' => 'WFP999',
+            'cardPan' => '4149****9999',
+            'transactionStatus' => 'Approved',
+            'reasonCode' => 1100,
+        ], 'wfp_rotated_secret_key_99');
+        $ackRes = $this->call('POST', "/api/webhooks/wayforpay/{$projectId}", [], [], [], ['CONTENT_TYPE' => 'application/json'], $paidPayload);
+        $ackRes->assertStatus(200);
+        $ackJson = $ackRes->json();
+        $this->assertSame($order2->reference, $ackJson['orderReference'] ?? null);
+        $this->assertSame('accept', $ackJson['status'] ?? null);
+        $this->assertSame(
+            hash_hmac('md5', "{$order2->reference};accept;{$ackJson['time']}", 'wfp_rotated_secret_key_99'),
+            $ackJson['signature'] ?? null,
+        );
+        $this->assertDatabaseHas('bot_wayforpay_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'paid', 'gateway_payment' => 'WFP999']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 841, 'product_id' => 1, 'revoked' => 0]);
+        $this->assertStringContainsString('Вам открыт доступ!', $lastFor(841)['text']);
+
+        // Refund webhook revokes access and enqueues refund job
+        $refundPayload = $signWfp([
+            'merchantAccount' => 'shop_example_ua',
+            'orderReference' => $order2->reference,
+            'amount' => '450.00',
+            'currency' => 'UAH',
+            'authCode' => 'WFP999',
+            'cardPan' => '4149****9999',
+            'transactionStatus' => 'Refunded',
+            'reasonCode' => 1100,
+        ], 'wfp_rotated_secret_key_99');
+        $this->call('POST', "/api/webhooks/wayforpay/{$projectId}", [], [], [], ['CONTENT_TYPE' => 'application/json'], $refundPayload)->assertStatus(200);
+        $this->assertDatabaseHas('bot_wayforpay_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'refunded']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 841, 'product_id' => 1, 'revoked' => 1]);
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => $projectId, 'user_id' => 841, 'source' => "wayforpay_order:{$order2->id}"]);
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => $projectId, 'user_id' => 841, 'course_id' => 1, 'value' => 'Доступ закрыт из-за возврата.', 'state' => 'pending']);
+
+        // Admin views tariff orders & WayForPay order card, then deletes system
+        $push($this->telegramCallback(562, "p{$projectId}|tariff_orders:1.0", 50));
+        $this->assertSame(["p{$projectId}|wayforpay_order:{$order2->id}", "p{$projectId}|wayforpay_order:{$order->id}", "p{$projectId}|prod_tariff:1"], $callbacks($lastFor(562)));
+        $push($this->telegramCallback(562, "p{$projectId}|wayforpay_order:{$order2->id}", 51));
+        $orderCard = $lastFor(562);
+        $this->assertStringContainsString("#{$order2->id}", $orderCard['text']);
+        $this->assertStringContainsString('WayForPay · 450 UAH (10 EUR)', $orderCard['text']);
+
+        $push($this->telegramCallback(562, "p{$projectId}|ps_del_yes:{$ps->id}", 52));
+        $this->assertDatabaseMissing('bot_payment_systems', ['store_id' => $projectId, 'id' => $ps->id]);
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'wayforpay', 'enabled' => 0]);
     }
 
     public function test_tariff_payment_methods_configuration_filters_buyer_checkout_options(): void

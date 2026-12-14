@@ -247,4 +247,11 @@ return [
     'stripe_invoice_failed' => '⚠️ Impossible de créer une session de paiement Stripe pour le moment. Réessayez plus tard ou contactez le support.',
     'stripe_order_expired' => '⏳ Cette session de paiement a expiré. Lancez un nouveau paiement depuis la page de l’offre.',
     'stripe_order_refunded' => '↩️ Cette commande a été remboursée.',
+    'wayforpay_buyer_invoice' => "💳 Paiement via :payment\n\nProduit : :product\nOffre : :tariff\nMontant : :amount\n\nAppuyez sur le bouton ci-dessous pour payer, puis attendez la confirmation ou appuyez sur « Vérifier le paiement ».",
+    'wayforpay_btn_pay' => '💳 Payer :amount',
+    'wayforpay_btn_check' => '🔄 Vérifier le paiement',
+    'wayforpay_payment_pending' => 'Le paiement n’a pas encore été reçu. Finalisez le paiement sur WayForPay et réessayez dans quelques secondes.',
+    'wayforpay_invoice_failed' => '⚠️ Impossible de créer la facture WayForPay pour le moment. Réessayez plus tard ou contactez le support.',
+    'wayforpay_order_expired' => '⏳ Cette facture a expiré. Lancez un nouveau paiement depuis la page de l’offre.',
+    'wayforpay_order_refunded' => '↩️ Cette commande a été remboursée.',
 ];

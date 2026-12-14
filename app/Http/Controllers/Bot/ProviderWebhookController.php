@@ -25,6 +25,13 @@ final class ProviderWebhookController
         return $bot !== null ? $bot->handleStripeWebhook($request) : response('', 404);
     }
 
+    public function wayforpay(Request $request, string $store, BotApplication $application): Response
+    {
+        $bot = $this->resolveBot($store, $application);
+
+        return $bot !== null ? $bot->handleWayForPayWebhook($request) : response('', 404);
+    }
+
     private function resolveBot(string $store, BotApplication $application): ?CourseBot
     {
         if ($store === 'main') {

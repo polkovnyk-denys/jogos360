@@ -11,6 +11,7 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
+use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
 use Closure;
@@ -42,6 +43,8 @@ trait CheckoutAdministration
 
     private const STRIPE_CURRENCIES = StripeGateway::CURRENCIES;
 
+    private const WAYFORPAY_CURRENCIES = WayForPayGateway::CURRENCIES;
+
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
             'name' => 'Telegram Stars',
@@ -66,6 +69,12 @@ trait CheckoutAdministration
             'default_title' => 'Stripe',
             'default_currency' => 'USD',
             'currencies' => self::STRIPE_CURRENCIES,
+        ],
+        'wayforpay' => [
+            'name' => 'WayForPay',
+            'default_title' => 'WayForPay',
+            'default_currency' => 'UAH',
+            'currencies' => self::WAYFORPAY_CURRENCIES,
         ],
     ];
 
@@ -239,7 +248,7 @@ trait CheckoutAdministration
         $this->saveSession($user, null);
         $providers = match ($category) {
             'crypto' => ['crypto'],
-            'services' => ['stripe'],
+            'services' => ['stripe', 'wayforpay'],
             default => [],
         };
         if ($providers === []) {
@@ -275,6 +284,11 @@ trait CheckoutAdministration
         }
         if ($provider === 'stripe') {
             $this->beginStripeCreate($user);
+
+            return;
+        }
+        if ($provider === 'wayforpay') {
+            $this->beginWayForPayCreate($user);
 
             return;
         }
@@ -368,14 +382,14 @@ trait CheckoutAdministration
 
             return;
         }
-        if (in_array($system['provider'], ['crypto', 'stripe'], true)) {
-            $isStripe = $system['provider'] === 'stripe';
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay'], true)) {
+            $webhookSegment = $system['provider'] === 'crypto' ? 'cryptobot' : $system['provider'];
             $text = $header.$this->adminUi($user, 'pay_ps_crypto_card', [
                 'type' => $typeName,
                 'public_id' => $system['public_id'],
                 'title' => $system['title'],
                 'default_currency' => $defaultLabel,
-                'webhook_url' => $isStripe ? $this->stripeWebhookUrl() : $this->cryptoBotWebhookUrl(),
+                'webhook_url' => $this->providerWebhookUrl($webhookSegment),
                 'currencies' => $currenciesBlock,
             ]);
             $entities = $this->boldEntitiesForLines($text, [
@@ -385,9 +399,9 @@ trait CheckoutAdministration
                 $this->adminUi($user, 'product_info_heading'),
                 $this->adminUi($user, 'pay_ps_currencies_hdr'),
             ]);
-            $credButton = $isStripe
-                ? $this->button($this->adminUi($user, 'btn_provider_keys'), "ps_keys:{$id}")
-                : $this->button($this->adminUi($user, 'btn_ps_token'), "ps_token:{$id}");
+            $credButton = $system['provider'] === 'crypto'
+                ? $this->button($this->adminUi($user, 'btn_ps_token'), "ps_token:{$id}")
+                : $this->button($this->adminUi($user, 'btn_provider_keys'), "ps_keys:{$id}");
             $buttons = [
                 [
                     $this->button($this->adminUi($user, 'btn_prod_rename'), "ps_rename:{$id}"),
@@ -831,7 +845,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe'], true)) {
+        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay'], true)) {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -874,7 +888,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe'], true)) {
+        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay'], true)) {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -932,7 +946,7 @@ trait CheckoutAdministration
             $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND payment_system_id = ?', [$id]);
             $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
         });
-        if (in_array($system['provider'], ['crypto', 'stripe'], true)
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay'], true)
             && $this->checkout !== null
             && ! $this->hasAnyPaymentSystem($system['provider'])) {
             $this->checkout->setProviderEnabled($system['provider'], false);
@@ -1007,6 +1021,16 @@ trait CheckoutAdministration
         return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount, 50);
     }
 
+    /** @return ?array{currency: string, amount: int, converted: bool} */
+    private function wayforpayChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
+    {
+        if ($this->unsealWayForPayCredentials($system) === null) {
+            return null;
+        }
+
+        return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
+    }
+
     private function formatConvertedChargeLabel(array $charge, string $sourceCurrency, int $sourceAmount): string
     {
         $payableText = $this->formatMoneyAmount($charge['currency'], $charge['amount']);
@@ -1028,6 +1052,7 @@ trait CheckoutAdministration
             'manual' => $this->manualPaymentChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'crypto' => $this->unsealPaymentSystemToken($system) !== null && in_array($currency, self::CRYPTO_CURRENCIES, true),
             'stripe' => $this->stripeChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
+            'wayforpay' => $this->wayforpayChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'stars' => $this->starsPaymentAmountForTariffCurrency($system, $currency, max(1, $referenceAmount)) !== null,
             default => in_array($currency, $currencies, true),
         };
@@ -1192,32 +1217,67 @@ trait CheckoutAdministration
         return is_string($plain) && $plain !== '' ? $plain : null;
     }
 
-    /** @param array{apiKey: string, secret: string} $credentials */
-    private function sealStripeCredentials(array $credentials): string
+    private function sealJsonCredentials(array $credentials): string
     {
-        return $this->sealPaymentSystemToken(json_encode([
-            'apiKey' => $credentials['apiKey'],
-            'secret' => $credentials['secret'],
-        ], JSON_THROW_ON_ERROR));
+        return $this->sealPaymentSystemToken(json_encode($credentials, JSON_THROW_ON_ERROR));
     }
 
-    /** @return ?array{apiKey: string, secret: string} */
-    private function unsealStripeCredentials(array $system): ?array
+    /**
+     * @param list<string> $requiredKeys
+     *
+     * @return ?array<string, string>
+     */
+    private function unsealJsonCredentials(array $system, array $requiredKeys): ?array
     {
         $raw = $this->unsealPaymentSystemToken($system);
         if ($raw === null) {
             return null;
         }
         $decoded = json_decode($raw, true);
-        if (! is_array($decoded)
-            || ! is_string($decoded['apiKey'] ?? null)
-            || ! is_string($decoded['secret'] ?? null)
-            || $decoded['apiKey'] === ''
-            || $decoded['secret'] === '') {
+        if (! is_array($decoded)) {
             return null;
         }
+        $result = [];
+        foreach ($requiredKeys as $field) {
+            $value = $decoded[$field] ?? null;
+            if (! is_string($value) || $value === '') {
+                return null;
+            }
+            $result[$field] = $value;
+        }
 
-        return ['apiKey' => $decoded['apiKey'], 'secret' => $decoded['secret']];
+        return $result;
+    }
+
+    /** @param array{apiKey: string, secret: string} $credentials */
+    private function sealStripeCredentials(array $credentials): string
+    {
+        return $this->sealJsonCredentials([
+            'apiKey' => $credentials['apiKey'],
+            'secret' => $credentials['secret'],
+        ]);
+    }
+
+    /** @return ?array{apiKey: string, secret: string} */
+    private function unsealStripeCredentials(array $system): ?array
+    {
+        return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
+    }
+
+    /** @param array{apiKey: string, secret: string, domain: string} $credentials */
+    private function sealWayForPayCredentials(array $credentials): string
+    {
+        return $this->sealJsonCredentials([
+            'apiKey' => $credentials['apiKey'],
+            'secret' => $credentials['secret'],
+            'domain' => $credentials['domain'],
+        ]);
+    }
+
+    /** @return ?array{apiKey: string, secret: string, domain: string} */
+    private function unsealWayForPayCredentials(array $system): ?array
+    {
+        return $this->unsealJsonCredentials($system, ['apiKey', 'secret', 'domain']);
     }
 
     private function providerWebhookUrl(string $segment): string
@@ -1228,7 +1288,10 @@ trait CheckoutAdministration
             return '';
         }
         $port = isset($parts['port']) ? ':'.$parts['port'] : '';
-        $store = $this->project !== null ? (string) $this->project : 'main';
+        $storeId = $this->project ?? ($this->projectMeta['id'] ?? ($this->database->storeId > 0 ? $this->database->storeId : null));
+        $store = $storeId !== null && (string) $storeId !== '' && (string) $storeId !== '0'
+            ? (string) $storeId
+            : 'main';
 
         return "{$parts['scheme']}://{$parts['host']}{$port}/api/webhooks/{$segment}/{$store}";
     }
@@ -1241,6 +1304,11 @@ trait CheckoutAdministration
     private function stripeWebhookUrl(): string
     {
         return $this->providerWebhookUrl('stripe');
+    }
+
+    private function wayforpayWebhookUrl(): string
+    {
+        return $this->providerWebhookUrl('wayforpay');
     }
 
     private function cryptoSupportUrl(): string
@@ -1394,6 +1462,7 @@ trait CheckoutAdministration
         string $sealed,
         string $checkoutKey,
         string $checkoutSecret = '',
+        array $checkoutExtra = [],
     ): void {
         if (($session['mode'] ?? 'create') === 'edit') {
             $id = (int) ($session['id'] ?? 0);
@@ -1427,7 +1496,7 @@ trait CheckoutAdministration
             });
         }
         if ($this->checkout !== null) {
-            $this->checkout->saveProvider($provider, $checkoutKey, $checkoutSecret);
+            $this->checkout->saveProvider($provider, $checkoutKey, $checkoutSecret, $checkoutExtra);
         }
         $this->paymentSystemCard($user, $id);
     }
@@ -1455,19 +1524,10 @@ trait CheckoutAdministration
         $this->persistEncryptedPaymentSystem($user, $session, 'crypto', $this->sealPaymentSystemToken($token), $token);
     }
 
-    private function beginStripeCreate(int $user): void
-    {
-        if (! $this->requireProjectKey($user, 'ps_cat:services')) {
-            return;
-        }
-        $this->saveSession($user, ['type' => 'ps_stripe_keys', 'mode' => 'create']);
-        $this->sendStripeInstructionPrompt($user, 0, 'ps_cat:services');
-    }
-
-    private function beginStripeKeysEdit(int $user, int $id): void
+    private function beginProviderKeysEdit(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
-        if (! $system || $system['provider'] !== 'stripe') {
+        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay'], true)) {
             $this->checkoutSettings($user);
 
             return;
@@ -1475,8 +1535,23 @@ trait CheckoutAdministration
         if (! $this->requireProjectKey($user, "ps_view:{$id}")) {
             return;
         }
+        if ($system['provider'] === 'wayforpay') {
+            $this->saveSession($user, ['type' => 'ps_wayforpay_keys', 'mode' => 'edit', 'id' => $id]);
+            $this->sendWayForPayInstructionPrompt($user, $id, "ps_view:{$id}");
+
+            return;
+        }
         $this->saveSession($user, ['type' => 'ps_stripe_keys', 'mode' => 'edit', 'id' => $id]);
         $this->sendStripeInstructionPrompt($user, $id, "ps_view:{$id}");
+    }
+
+    private function beginStripeCreate(int $user): void
+    {
+        if (! $this->requireProjectKey($user, 'ps_cat:services')) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_stripe_keys', 'mode' => 'create']);
+        $this->sendStripeInstructionPrompt($user, 0, 'ps_cat:services');
     }
 
     private function sendStripeInstructionPrompt(int $user, int $id, string $cancelAction): void
@@ -1519,6 +1594,64 @@ trait CheckoutAdministration
         }
         $sealed = $this->sealStripeCredentials(['apiKey' => $apiKey, 'secret' => $whsec]);
         $this->persistEncryptedPaymentSystem($user, $session, 'stripe', $sealed, $apiKey, $whsec);
+    }
+
+    private function beginWayForPayCreate(int $user): void
+    {
+        if (! $this->requireProjectKey($user, 'ps_cat:services')) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_wayforpay_keys', 'mode' => 'create']);
+        $this->sendWayForPayInstructionPrompt($user, 0, 'ps_cat:services');
+    }
+
+    private function sendWayForPayInstructionPrompt(int $user, int $id, string $cancelAction): void
+    {
+        $this->sendProviderGuide(
+            $user,
+            $id > 0 ? 'pay_wayforpay_step_keys_edit' : 'pay_wayforpay_step_keys',
+            'pay_wayforpay_bold_terms',
+            $this->wayforpayWebhookUrl(),
+            'WayForPay',
+            'https://wayforpay.com',
+            $cancelAction,
+            'fitness24x7.ua:fitness24x7_ua:4e0568fbdc8c87ed2a8a464c771bc3e3e39c290d',
+        );
+    }
+
+    private function saveWayForPayCredentials(int $user, array $session, array $message, string $text): void
+    {
+        $this->deleteAdminCredentialMessage($user, $message, $text);
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'));
+
+            return;
+        }
+        $raw = trim($text);
+        if (preg_match('/^https?:\/\/([^\/:\s]+)(?:\/[^:\s]*)?:(.+)$/iD', $raw, $schemeMatch)) {
+            $raw = $schemeMatch[1].':'.$schemeMatch[2];
+        }
+        $parts = explode(':', $raw);
+        $domain = isset($parts[0]) ? strtolower(trim($parts[0], "/ \t\n\r")) : '';
+        $login = isset($parts[1]) ? trim($parts[1]) : '';
+        $secret = isset($parts[2]) ? trim($parts[2]) : '';
+        if (count($parts) !== 3
+            || str_contains($raw, "\n")
+            || ! preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/iD', $domain)
+            || ! preg_match('/^[A-Za-z0-9._-]{3,128}$/D', $login)
+            || ! preg_match('/^[A-Za-z0-9_-]{8,255}$/D', $secret)) {
+            $cancelAction = ($session['mode'] ?? 'create') === 'edit' && ! empty($session['id'])
+                ? 'ps_view:'.(int) $session['id']
+                : 'ps_cat:services';
+            $this->send($user, $this->adminUi($user, 'pay_wayforpay_keys_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+        $sealed = $this->sealWayForPayCredentials(['apiKey' => $login, 'secret' => $secret, 'domain' => $domain]);
+        $this->persistEncryptedPaymentSystem($user, $session, 'wayforpay', $sealed, $login, $secret, ['domain' => $domain]);
     }
 
     private function manualOpenChatButton(int $adminUser, int $buyerId, ?string $username): array
@@ -1763,6 +1896,11 @@ trait CheckoutAdministration
     private function stripeOrderCard(int $user, int $orderId): void
     {
         $this->providerOrderCard($user, 'stripe_orders', $orderId);
+    }
+
+    private function wayforpayOrderCard(int $user, int $orderId): void
+    {
+        $this->providerOrderCard($user, 'wayforpay_orders', $orderId);
     }
 
     private function externalState(int $user, string $state): string

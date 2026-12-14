@@ -247,4 +247,11 @@ return [
     'stripe_invoice_failed' => '⚠️ No se pudo crear la sesión de pago en Stripe. Inténtalo más tarde o contacta con soporte.',
     'stripe_order_expired' => '⏳ Esta sesión de pago ha caducado. Crea un nuevo pago en la página del plan.',
     'stripe_order_refunded' => '↩️ Este pedido fue reembolsado.',
+    'wayforpay_buyer_invoice' => "💳 Pago mediante :payment\n\nProducto: :product\nPlan: :tariff\nImporte: :amount\n\nPulsa el botón inferior para pagar y luego espera la confirmación o pulsa «Verificar pago».",
+    'wayforpay_btn_pay' => '💳 Pagar :amount',
+    'wayforpay_btn_check' => '🔄 Verificar pago',
+    'wayforpay_payment_pending' => 'El pago aún no ha llegado. Completa el pago en WayForPay y vuelve a comprobarlo en unos segundos.',
+    'wayforpay_invoice_failed' => '⚠️ No se pudo crear la factura en WayForPay. Inténtalo más tarde o contacta con soporte.',
+    'wayforpay_order_expired' => '⏳ Esta factura ha caducado. Crea un nuevo pago en la página del plan.',
+    'wayforpay_order_refunded' => '↩️ Este pedido fue reembolsado.',
 ];
