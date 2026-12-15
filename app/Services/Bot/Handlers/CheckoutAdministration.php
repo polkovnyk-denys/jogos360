@@ -311,10 +311,10 @@ trait CheckoutAdministration
 
             return;
         }
-        $buttons = array_map(
-            fn (string $provider): array => [$this->button(self::PAYMENT_SYSTEM_TYPES[$provider]['default_title'], "ps_create:{$provider}")],
+        $buttons = array_chunk(array_map(
+            fn (string $provider): array => $this->button(self::PAYMENT_SYSTEM_TYPES[$provider]['default_title'], "ps_create:{$provider}"),
             $providers,
-        );
+        ), 2);
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'ps_add')];
 
         $header = $this->project !== null

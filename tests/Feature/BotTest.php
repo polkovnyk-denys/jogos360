@@ -4118,6 +4118,11 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(561, "p{$projectId}|ps_cat:services", 11));
         $catMenu = $lastFor(561);
         $this->assertStringContainsString('🆕 Добавление платёжной системы: Платёжные сервисы', $catMenu['text']);
+        $this->assertSame(['Stripe', 'WayForPay'], array_column($catMenu['reply_markup']['inline_keyboard'][0], 'text'));
+        $this->assertSame(['PayPal', 'FreedomPay KZ'], array_column($catMenu['reply_markup']['inline_keyboard'][1], 'text'));
+        $this->assertSame(['FreedomPay KG', 'FreedomPay UZ'], array_column($catMenu['reply_markup']['inline_keyboard'][2], 'text'));
+        $this->assertSame(['ЮMoney', 'Robokassa KZ'], array_column($catMenu['reply_markup']['inline_keyboard'][3], 'text'));
+        $this->assertSame(['← Назад'], array_column($catMenu['reply_markup']['inline_keyboard'][4], 'text'));
         $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($catMenu));
 
         $push($this->telegramCallback(561, "p{$projectId}|ps_create:stripe", 12));
