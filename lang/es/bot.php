@@ -254,4 +254,6 @@ return [
     'wayforpay_invoice_failed' => '⚠️ No se pudo crear la factura en WayForPay. Inténtalo más tarde o contacta con soporte.',
     'wayforpay_order_expired' => '⏳ Esta factura ha caducado. Crea un nuevo pago en la página del plan.',
     'wayforpay_order_refunded' => '↩️ Este pedido fue reembolsado.',
+    'tariff_visibility_unavailable' => "🔒 Este plan tarifario no está disponible actualmente.\n\nEstá oculto para tu cuenta según la configuración de visibilidad. Consulta otros planes disponibles o contacta con soporte.",
+    'no_visible_tariffs' => 'ℹ️ Actualmente no hay planes tarifarios disponibles para tu cuenta en este producto.',
 ];

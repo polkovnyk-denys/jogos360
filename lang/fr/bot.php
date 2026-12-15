@@ -254,4 +254,6 @@ return [
     'wayforpay_invoice_failed' => '⚠️ Impossible de créer la facture WayForPay pour le moment. Réessayez plus tard ou contactez le support.',
     'wayforpay_order_expired' => '⏳ Cette facture a expiré. Lancez un nouveau paiement depuis la page de l’offre.',
     'wayforpay_order_refunded' => '↩️ Cette commande a été remboursée.',
+    'tariff_visibility_unavailable' => "🔒 Cette offre tarifaire est actuellement indisponible.\n\nElle est masquée pour votre compte selon les paramètres de visibilité. Consultez les autres offres disponibles ou contactez le support.",
+    'no_visible_tariffs' => 'ℹ️ Aucune offre tarifaire n’est actuellement disponible pour votre compte sur ce produit.',
 ];

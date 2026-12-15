@@ -11,6 +11,8 @@ use App\Services\Bot\Payments\PaymentGateways;
 
 trait ProductTariffs
 {
+    private const TARIFF_VISIBILITIES = ['all', 'new', 'purchased', 'active', 'inactive', 'tag'];
+
     private const TARIFF_CURRENCIES = [
         'USD', 'EUR', 'UAH', 'KZT',
         'BYN', 'KGS', 'BGN', 'AZN',
@@ -566,6 +568,7 @@ trait ProductTariffs
                 'resources' => $resourcesLabel,
                 'payments' => $paymentsLabel,
                 'folder' => $folder,
+                'visibility' => $this->tariffVisibilityLabel($user, $tariff, includeTag: true),
                 'status' => $statusLabel,
                 'trial' => $trialLine,
             ]);
@@ -594,6 +597,9 @@ trait ProductTariffs
         $buttons[] = [
             $this->button($this->adminUi($user, 'btn_tariff_payment_methods'), "tariff_pay:{$id}.0"),
             $this->button($this->adminUi($user, 'btn_tariff_orders'), "tariff_orders:{$id}.0"),
+        ];
+        $buttons[] = [
+            $this->button($this->adminUi($user, 'btn_tariff_visibility', ['mode' => $this->tariffVisibilityLabel($user, $tariff)]), "tariff_vis:{$id}"),
         ];
         if ($this->checkout !== null && $tariff['currency'] === 'USD') {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_tariff_ext_catalog'), "tariff_ext:{$id}")];
@@ -813,6 +819,179 @@ trait ProductTariffs
             }
         }
         $this->query('UPDATE bot_tariffs SET folder_id = ? WHERE {{store}} = store_id AND id = ?', [$folderId > 0 ? $folderId : null, $id]);
+        $this->tariffCard($user, $id);
+    }
+
+    private function tariffVisibilityMode(array $tariff): string
+    {
+        $mode = (string) ($tariff['visibility'] ?? 'all');
+
+        return in_array($mode, self::TARIFF_VISIBILITIES, true) ? $mode : 'all';
+    }
+
+    private function tariffVisibilityLabel(int $user, array $tariff, bool $includeTag = false): string
+    {
+        $mode = $this->tariffVisibilityMode($tariff);
+        $tag = trim((string) ($tariff['visibility_tag'] ?? ''));
+        if ($mode === 'tag' && $includeTag && $tag !== '') {
+            return $this->adminUi($user, 'tariff_vis_tag_with_name', ['tag' => $tag]);
+        }
+
+        return $this->adminUi($user, 'tariff_vis_'.$mode);
+    }
+
+    private function tariffVisibilityMenu(int $user, int $id): void
+    {
+        $this->saveSession($user, null);
+        $tariff = $this->getTariff($id);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        if (! $tariff || ! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $currentMode = $this->tariffVisibilityMode($tariff);
+        $currentLabel = $this->tariffVisibilityLabel($user, $tariff, includeTag: true);
+        $text = $this->productHeader($user, $product)
+            ."\n".$this->adminUi($user, 'tariff_heading_line', ['title' => $tariff['title']])
+            ."\n\n".$this->adminUi($user, 'tariff_vis_choose', ['current' => $currentLabel]);
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '🗓']);
+
+        $modeButtons = [];
+        foreach (self::TARIFF_VISIBILITIES as $mode) {
+            $prefix = $currentMode === $mode ? '● ' : '';
+            $modeButtons[] = $this->button($prefix.$this->adminUi($user, 'tariff_vis_'.$mode), "tariff_vis_set:{$id}.{$mode}");
+        }
+        $buttons = array_chunk($modeButtons, 2);
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "prod_tariff:{$id}")];
+
+        $this->send($user, $text, $buttons, entities: $entities ?: null);
+    }
+
+    private function setTariffVisibility(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([a-z]+)$/D', $argument, $match)) {
+            return;
+        }
+        $id = (int) $match[1];
+        $mode = $match[2];
+        if (! in_array($mode, self::TARIFF_VISIBILITIES, true)) {
+            return;
+        }
+        $tariff = $this->getTariff($id);
+        if (! $tariff) {
+            return;
+        }
+        if ($mode === 'tag') {
+            $this->promptTariffVisibilityTag($user, $tariff);
+
+            return;
+        }
+        $this->query('UPDATE bot_tariffs SET visibility = ?, visibility_tag = NULL WHERE {{store}} = store_id AND id = ?', [$mode, $id]);
+        $this->tariffCard($user, $id);
+    }
+
+    private function collectStoreSubscriberTags(): array
+    {
+        $subTags = $this->query("SELECT DISTINCT tag FROM {{read:subscriber_tags}} WHERE tag <> ''")->fetchAll(\PDO::FETCH_COLUMN);
+        $ruleTags = $this->query("SELECT DISTINCT value FROM {{read:automation_rules}} WHERE kind = ? AND value <> ''", ['tag'])->fetchAll(\PDO::FETCH_COLUMN);
+        $unique = [];
+        foreach (array_merge($subTags, $ruleTags) as $raw) {
+            $tag = trim((string) $raw);
+            if ($tag !== '') {
+                $unique[$tag] = true;
+            }
+        }
+        $tags = array_keys($unique);
+        sort($tags, SORT_STRING);
+
+        return array_slice($tags, 0, 24);
+    }
+
+    private function promptTariffVisibilityTag(int $user, array $tariff): void
+    {
+        $id = (int) $tariff['id'];
+        $product = $this->getProduct((int) $tariff['product_id']);
+        if (! $product) {
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $tags = $this->collectStoreSubscriberTags();
+        $this->saveSession($user, [
+            'type' => 'tariff_vis_tag',
+            'tariff_id' => $id,
+            'tags' => $tags,
+        ]);
+
+        $currentTag = trim((string) ($tariff['visibility_tag'] ?? ''));
+        $prompt = $tags !== []
+            ? $this->adminUi($user, 'tariff_vis_tag_pick_prompt')
+            : $this->adminUi($user, 'tariff_vis_tag_prompt');
+        if ($currentTag !== '') {
+            $prompt .= "\n\n".$this->adminUi($user, 'tariff_vis_tag_current', ['tag' => $currentTag]);
+        }
+
+        $text = $this->productHeader($user, $product)
+            ."\n".$this->adminUi($user, 'tariff_heading_line', ['title' => $tariff['title']])
+            ."\n\n".$prompt;
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '📚', '🗓']);
+
+        $tagButtons = [];
+        foreach ($tags as $index => $tag) {
+            $prefix = $currentTag === $tag ? '● ' : '';
+            $tagButtons[] = $this->button($prefix.$tag, "tariff_vis_tag:{$id}.{$index}");
+        }
+        $buttons = array_chunk($tagButtons, 2);
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "tariff_vis:{$id}")];
+
+        $this->send($user, $text, $buttons, entities: $entities ?: null);
+    }
+
+    private function selectTariffVisibilityTag(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,4})$/D', $argument, $match)) {
+            return;
+        }
+        $id = (int) $match[1];
+        $index = (int) $match[2];
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'tariff_vis_tag' || (int) ($session['tariff_id'] ?? 0) !== $id) {
+            return;
+        }
+        $tags = $session['tags'] ?? [];
+        $tag = is_array($tags) && isset($tags[$index]) ? trim((string) $tags[$index]) : '';
+        if ($tag === '' || ! $this->getTariff($id)) {
+            return;
+        }
+        $this->applyTariffVisibilityTag($user, $id, $tag);
+    }
+
+    private function saveTariffVisibilityTagInput(int $user, array $session, string $text): void
+    {
+        $id = (int) ($session['tariff_id'] ?? 0);
+        if (! $this->getTariff($id)) {
+            $this->saveSession($user, null);
+            $this->productsList($user, 0);
+
+            return;
+        }
+        $tag = trim($text);
+        if ($tag === '' || mb_strlen($tag) > 64 || str_contains($tag, "\n")) {
+            $this->send($user, $this->adminUi($user, 'tariff_vis_tag_invalid'));
+
+            return;
+        }
+        $this->applyTariffVisibilityTag($user, $id, $tag);
+    }
+
+    private function applyTariffVisibilityTag(int $user, int $id, string $tag): void
+    {
+        $this->query(
+            'UPDATE bot_tariffs SET visibility = ?, visibility_tag = ? WHERE {{store}} = store_id AND id = ?',
+            ['tag', $tag, $id],
+        );
+        $this->saveSession($user, null);
         $this->tariffCard($user, $id);
     }
 

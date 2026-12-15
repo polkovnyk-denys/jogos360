@@ -100,30 +100,51 @@ trait ProductStorefront
             $text .= "\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
         }
 
+        $bypassVisibility = $preview || $this->isPreviewingProduct($user, $id);
+        $allEnabledTariffs = $this->query(
+            'SELECT * FROM {{read:tariffs}} WHERE product_id = ? AND enabled = 1 ORDER BY sort_order, id DESC',
+            [$id],
+        )->fetchAll();
+        $visibleTariffs = $this->filterVisibleTariffsForBuyer($user, $id, $allEnabledTariffs, $bypassVisibility);
+
         $buttons = [];
+        $visibleFolderCount = 0;
         if ($folderId === 0) {
+            $folderHasVisible = [];
+            foreach ($visibleTariffs as $visibleTariff) {
+                if ($visibleTariff['folder_id'] !== null) {
+                    $folderHasVisible[(int) $visibleTariff['folder_id']] = true;
+                }
+            }
             $folders = $this->query(
-                'SELECT DISTINCT f.id, f.title, f.sort_order FROM {{read:tariff_folders:f}}
-                 JOIN {{read:tariffs:t}} ON t.folder_id = f.id AND t.enabled = 1
-                 WHERE f.product_id = ? ORDER BY f.sort_order, f.id',
+                'SELECT id, title FROM {{read:tariff_folders}} WHERE product_id = ? ORDER BY sort_order, id',
                 [$id],
             )->fetchAll();
             foreach ($folders as $folder) {
+                if (! isset($folderHasVisible[(int) $folder['id']])) {
+                    continue;
+                }
+                $visibleFolderCount++;
                 $buttons[] = [$this->button('📁 '.$folder['title'], "prod_folder:{$id}.{$folder['id']}")];
             }
-            $tariffs = $this->query(
-                'SELECT * FROM {{read:tariffs}} WHERE product_id = ? AND folder_id IS NULL AND enabled = 1 ORDER BY sort_order, id DESC',
-                [$id],
-            )->fetchAll();
+            $tariffs = array_values(array_filter(
+                $visibleTariffs,
+                static fn (array $tariff): bool => $tariff['folder_id'] === null,
+            ));
         } else {
             $folder = $this->getTariffFolder($folderId);
             if ($folder && (int) $folder['product_id'] === $id) {
                 $text .= "\n\n📁 ".$folder['title'];
             }
-            $tariffs = $this->query(
-                'SELECT * FROM {{read:tariffs}} WHERE product_id = ? AND folder_id = ? AND enabled = 1 ORDER BY sort_order, id DESC',
-                [$id, $folderId],
-            )->fetchAll();
+            $tariffs = array_values(array_filter(
+                $visibleTariffs,
+                static fn (array $tariff): bool => (int) ($tariff['folder_id'] ?? 0) === $folderId,
+            ));
+        }
+
+        $hasVisibleOptions = $visibleFolderCount > 0 || $tariffs !== [];
+        if (! $bypassVisibility && ! $hasVisibleOptions && ($folderId > 0 || $allEnabledTariffs !== [])) {
+            $text .= "\n\n".$this->ui($user, 'no_visible_tariffs');
         }
 
         foreach ($tariffs as $tariff) {
@@ -132,7 +153,7 @@ trait ProductStorefront
         }
 
         if (! $preview) {
-            if ($this->hasActiveProductPromos($id)) {
+            if ($hasVisibleOptions && $this->hasActiveProductPromos($id)) {
                 $buttons[] = [$this->button($this->ui($user, 'enter_promo'), "promo_prod:{$id}")];
             }
             if ($this->giftsEnabled()) {
@@ -172,6 +193,96 @@ trait ProductStorefront
         $this->send($user, $text, $buttons, protected: ! $preview && $this->protectContentEnabled(), boldHeading: ! $hasCustomBody);
     }
 
+    private function buyerProductSubscriptionStatus(int $user, int $productId, int $now): array
+    {
+        $hasPurchased = $this->row(
+            'SELECT 1 FROM {{read:product_subscriptions}} WHERE user_id = ? AND product_id = ? AND revoked = 0 LIMIT 1',
+            [$user, $productId],
+        ) !== null;
+        $hasActive = $hasPurchased && $this->row(
+            'SELECT 1 FROM {{read:product_subscriptions}} WHERE user_id = ? AND product_id = ? AND revoked = 0 AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
+            [$user, $productId, $now],
+        ) !== null;
+
+        return ['purchased' => $hasPurchased, 'active' => $hasActive];
+    }
+
+    private function isTariffVisibleToUser(int $user, array $tariff, ?array $subStatus = null, ?array $userTags = null): bool
+    {
+        $mode = $this->tariffVisibilityMode($tariff);
+        if ($mode === 'all') {
+            return true;
+        }
+        $productId = (int) $tariff['product_id'];
+        if ($mode === 'tag') {
+            $tag = trim((string) ($tariff['visibility_tag'] ?? ''));
+            if ($tag === '') {
+                return false;
+            }
+            if ($userTags !== null) {
+                return isset($userTags[$tag]);
+            }
+
+            return $this->row('SELECT 1 FROM {{read:subscriber_tags}} WHERE user_id = ? AND tag = ? LIMIT 1', [$user, $tag]) !== null;
+        }
+        $subStatus ??= $this->buyerProductSubscriptionStatus($user, $productId, time());
+
+        return match ($mode) {
+            'new' => ! $subStatus['purchased'],
+            'purchased' => $subStatus['purchased'],
+            'active' => $subStatus['active'],
+            'inactive' => $subStatus['purchased'] && ! $subStatus['active'],
+            default => true,
+        };
+    }
+
+    private function filterVisibleTariffsForBuyer(int $user, int $productId, array $tariffs, bool $bypassVisibility = false): array
+    {
+        if ($bypassVisibility || $tariffs === []) {
+            return $tariffs;
+        }
+        $subStatus = null;
+        $userTags = null;
+        $visible = [];
+        foreach ($tariffs as $tariff) {
+            $mode = $this->tariffVisibilityMode($tariff);
+            if ($mode === 'tag' && $userTags === null) {
+                $tags = $this->query('SELECT tag FROM {{read:subscriber_tags}} WHERE user_id = ?', [$user])->fetchAll(\PDO::FETCH_COLUMN);
+                $userTags = array_flip(array_map('strval', $tags));
+            } elseif (! in_array($mode, ['all', 'tag'], true) && $subStatus === null) {
+                $subStatus = $this->buyerProductSubscriptionStatus($user, $productId, time());
+            }
+            if ($this->isTariffVisibleToUser($user, $tariff, $subStatus, $userTags)) {
+                $visible[] = $tariff;
+            }
+        }
+
+        return $visible;
+    }
+
+    private function resolveAccessibleBuyerTariff(int $user, int $tariffId, bool $respectPreview = true): ?array
+    {
+        $tariff = $this->getTariff($tariffId);
+        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
+        $allowUnpublished = $respectPreview && $product && $this->isPreviewingProduct($user, (int) $product['id']);
+        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
+            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
+                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
+            ]);
+
+            return null;
+        }
+        if (! $allowUnpublished && ! $this->isTariffVisibleToUser($user, $tariff)) {
+            $this->send($user, $this->ui($user, 'tariff_visibility_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "product:{$product['id']}")],
+            ]);
+
+            return null;
+        }
+
+        return ['tariff' => $tariff, 'product' => $product];
+    }
+
     private function tariffFinalAmount(array $tariff, ?array $promo): int
     {
         $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
@@ -207,16 +318,11 @@ trait ProductStorefront
     private function customerTariff(int $user, string $argument): void
     {
         [$tariffId, $promoCode] = $this->parseTariffArgument($argument);
-        $tariff = $this->getTariff($tariffId);
-        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
-        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
-            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
-                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
-            ]);
-
+        $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId);
+        if ($resolved === null) {
             return;
         }
+        ['tariff' => $tariff, 'product' => $product] = $resolved;
 
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
         $locale = $this->language($user);
@@ -304,16 +410,11 @@ trait ProductStorefront
     private function tariffPurchaseTerms(int $user, string $argument, bool $accepted = false): void
     {
         [$tariffId, $promoCode] = $this->parseTariffArgument($argument);
-        $tariff = $this->getTariff($tariffId);
-        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
-        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
-            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
-                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
-            ]);
-
+        $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId);
+        if ($resolved === null) {
             return;
         }
+        ['tariff' => $tariff, 'product' => $product] = $resolved;
 
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
         $sourceAmount = $this->tariffFinalAmount($tariff, $promo);
@@ -383,11 +484,14 @@ trait ProductStorefront
 
     private function testTariffPurchase(int $user, int $tariffId): void
     {
-        $tariff = $this->getTariff($tariffId);
-        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        if (! $product || ! $product['published'] || ! $tariff['enabled'] || ! $this->isTestPaymentEnabled()) {
+        if (! $this->isTestPaymentEnabled()) {
             return;
         }
+        $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId, respectPreview: false);
+        if ($resolved === null) {
+            return;
+        }
+        ['tariff' => $tariff, 'product' => $product] = $resolved;
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
         $this->transaction(function () use ($user, $product, $tariff, $days): void {
             $now = time();
@@ -445,16 +549,11 @@ trait ProductStorefront
         $tariffId = (int) $match[1];
         $psId = (int) $match[2];
         $promoCode = $match[3] ?? '';
-        $tariff = $this->getTariff($tariffId);
-        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
-        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
-            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
-                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
-            ]);
-
+        $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId);
+        if ($resolved === null) {
             return;
         }
+        ['tariff' => $tariff, 'product' => $product] = $resolved;
         $system = $this->paymentSystemById($psId);
         $details = trim((string) ($system['details'] ?? ''));
         if (! $system
@@ -708,16 +807,11 @@ trait ProductStorefront
         $tariffId = (int) $match[1];
         $psId = (int) $match[2];
         $promoCode = $match[3] ?? '';
-        $tariff = $this->getTariff($tariffId);
-        $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
-        $allowUnpublished = $product && $this->isPreviewingProduct($user, (int) $product['id']);
-        if (! $product || (! $allowUnpublished && ! $product['published']) || ! $tariff['enabled']) {
-            $this->sendSlot($user, 'sales_unavailable', $this->ui($user, 'product_closed'), [
-                [$this->button($this->ui($user, 'catalog'), 'catalog:0')],
-            ]);
-
+        $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId);
+        if ($resolved === null) {
             return null;
         }
+        ['tariff' => $tariff, 'product' => $product] = $resolved;
         $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
         $amount = $this->tariffFinalAmount($tariff, $promo);
         if ($amount <= 0 || $tariff['currency'] === 'FREE') {

@@ -254,4 +254,6 @@ return [
     'wayforpay_invoice_failed' => '⚠️ Şu anda WayForPay faturası oluşturulamadı. Daha sonra tekrar deneyin veya desteğe yazın.',
     'wayforpay_order_expired' => '⏳ Bu faturanın süresi doldu. Tarife sayfasından yeni bir ödeme başlatın.',
     'wayforpay_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
+    'tariff_visibility_unavailable' => "🔒 Bu tarife planı şu anda kullanılamıyor.\n\nGörünürlük ayarları nedeniyle hesabınız için gizlenmiştir. Diğer uygun planlara göz atın veya desteğe yazın.",
+    'no_visible_tariffs' => 'ℹ️ Bu ürün için şu anda hesabınıza uygun bir tarife planı bulunmuyor.',
 ];

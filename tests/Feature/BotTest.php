@@ -4899,6 +4899,283 @@ final class BotTest extends TestCase
         $this->assertSame('🎁 Базовый (329 ⭐)', $lastFor(841)['reply_markup']['inline_keyboard'][0][0]['text']);
     }
 
+    public function test_tariff_visibility_modes_tag_picker_and_storefront_filtering(): void
+    {
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot994:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 994, 'is_bot' => true, 'username' => 'vis_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = static function (int $chatId): array {
+            $last = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last();
+
+            return $last ? $last[0]->data() : [];
+        };
+        $callbacks = static fn (array $payload): array => array_merge(...array_map(
+            static fn (array $row): array => array_values(array_filter(array_map(static fn (array $b): ?string => $b['callback_data'] ?? null, $row))),
+            $payload['reply_markup']['inline_keyboard'] ?? [],
+        ));
+
+        $push($this->message(17, '/add_author 595', 1));
+        $push($this->message(595, '/start', 2));
+        $push($this->telegramCallback(595, 'set_language:ru', 3));
+        $push($this->telegramCallback(595, 'connect_project', 4));
+        $push($this->message(595, 'Visibility Academy', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Visibility Academy')->value('id');
+        $push($this->telegramCallback(595, "p{$projectId}|connect_bot", 6));
+        $push($this->message(595, '994:vis_bot_secret_token', 7));
+        $push($this->telegramCallback(595, "p{$projectId}|ps_create:stars", 8));
+
+        // Product 1 with course resource + Folder 1
+        $push($this->telegramCallback(595, "p{$projectId}|new_product", 9));
+        $push($this->message(595, 'Курс по растяжке', 10));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_res_quick:1", 11));
+        $push($this->message(595, 'Урок 1', 12));
+        $push($this->message(595, '0', 13));
+        $push($this->message(595, 'Материалы', 14));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_folder_new:1", 15));
+        $push($this->message(595, 'VIP-папка', 16));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_toggle:1", 17));
+
+        // Product 2 (single product-scoped new-only tariff + promo)
+        $push($this->telegramCallback(595, "p{$projectId}|new_product", 18));
+        $push($this->message(595, 'Курс по питанию', 19));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_toggle:2", 20));
+
+        // Seed existing tags (subscriber tag + automation rule tag)
+        DB::table('bot_subscriber_tags')->insert([
+            'store_id' => $projectId,
+            'user_id' => 905,
+            'tag' => 'VIP',
+        ]);
+        DB::table('bot_automation_rules')->insert([
+            'store_id' => $projectId,
+            'id' => 1,
+            'event' => 'start',
+            'course_id' => 0,
+            'delay_minutes' => 0,
+            'kind' => 'tag',
+            'value' => 'EarlyBird',
+            'locale' => '*',
+            'enabled' => 1,
+        ]);
+
+        // Create 6 tariffs on Product 1 + 1 tariff on Product 2
+        $now = time();
+        $insertTariff = fn (int $id, int $productId, ?int $folderId, string $title, string $visibility = 'all', ?string $tag = null) => DB::table('bot_tariffs')->insert([
+            'store_id' => $projectId, 'id' => $id, 'product_id' => $productId, 'folder_id' => $folderId,
+            'kind' => 'regular', 'title' => $title, 'currency' => 'XTR', 'amount' => 50,
+            'days' => 30, 'trial_days' => 0, 'trial_amount' => 0, 'enabled' => 1, 'sort_order' => 0,
+            'visibility' => $visibility, 'visibility_tag' => $tag, 'created_at' => $now,
+        ]);
+        $insertTariff(1, 1, null, 'Старт');
+        $insertTariff(2, 1, null, 'Пробный');
+        $insertTariff(3, 1, null, 'Базовый повтор');
+        $insertTariff(4, 1, null, 'Продление');
+        $insertTariff(5, 1, null, 'Возврат');
+        $insertTariff(6, 1, 1, 'Закрытый VIP');
+        $insertTariff(7, 2, null, 'Питание Новым', 'new');
+
+        // Default visibility on tariff card is "Всем" with button p{projectId}|tariff_vis:1
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff:1", 21));
+        $card1 = $lastFor(595);
+        $this->assertStringContainsString('— Видимость: Всем', $card1['text']);
+        $this->assertContains("p{$projectId}|tariff_vis:1", $callbacks($card1));
+        $this->assertContains('🎟 Видимость: Всем', array_column(array_merge(...$card1['reply_markup']['inline_keyboard']), 'text'));
+
+        // Opening visibility sub-screen explains every mode above buttons
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis:2", 22));
+        $visScreen = $lastFor(595);
+        $this->assertStringContainsString('Всем —', $visScreen['text']);
+        $this->assertStringContainsString('Новым —', $visScreen['text']);
+        $this->assertStringContainsString('Купившим —', $visScreen['text']);
+        $this->assertStringContainsString('Активным —', $visScreen['text']);
+        $this->assertStringContainsString('Неактивным —', $visScreen['text']);
+        $this->assertStringContainsString('По тегу —', $visScreen['text']);
+        $this->assertSame([
+            "p{$projectId}|tariff_vis_set:2.all",
+            "p{$projectId}|tariff_vis_set:2.new",
+            "p{$projectId}|tariff_vis_set:2.purchased",
+            "p{$projectId}|tariff_vis_set:2.active",
+            "p{$projectId}|tariff_vis_set:2.inactive",
+            "p{$projectId}|tariff_vis_set:2.tag",
+            "p{$projectId}|prod_tariff:2",
+        ], $callbacks($visScreen));
+        $this->assertSame('● Всем', $visScreen['reply_markup']['inline_keyboard'][0][0]['text']);
+
+        // Configure visibility modes via admin callbacks
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis_set:2.new", 23));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 2, 'visibility' => 'new', 'visibility_tag' => null]);
+        $this->assertStringContainsString('— Видимость: Новым', $lastFor(595)['text']);
+
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis_set:3.purchased", 24));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 3, 'visibility' => 'purchased']);
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis_set:4.active", 25));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 4, 'visibility' => 'active']);
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis_set:5.inactive", 26));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 5, 'visibility' => 'inactive']);
+
+        // "By tag" screen shows existing store tags AND accepts text tag input
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis_set:6.tag", 27));
+        $tagPrompt = $lastFor(595);
+        $this->assertSame([
+            "p{$projectId}|tariff_vis_tag:6.0",
+            "p{$projectId}|tariff_vis_tag:6.1",
+            "p{$projectId}|tariff_vis:6",
+        ], $callbacks($tagPrompt));
+        $tagLabels = array_column(array_merge(...$tagPrompt['reply_markup']['inline_keyboard']), 'text');
+        $this->assertContains('EarlyBird', $tagLabels);
+        $this->assertContains('VIP', $tagLabels);
+
+        // Reject invalid (>64 chars) tag text, then accept valid text tag
+        $push($this->message(595, str_repeat('a', 65), 28));
+        $this->assertSame(BotLocale::adminText('ru', 'tariff_vis_tag_invalid'), $lastFor(595)['text']);
+        $push($this->message(595, 'Ambassador', 29));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 6, 'visibility' => 'tag', 'visibility_tag' => 'Ambassador']);
+        $this->assertStringContainsString('— Видимость: По тегу (Ambassador)', $lastFor(595)['text']);
+
+        // Switch tariff 6 to existing "VIP" tag via button
+        $push($this->telegramCallback(595, "p{$projectId}|tariff_vis_set:6.tag", 30));
+        $tagScreen2 = $lastFor(595);
+        $vipCallback = null;
+        foreach (array_merge(...$tagScreen2['reply_markup']['inline_keyboard']) as $btn) {
+            if (($btn['text'] ?? '') === 'VIP') {
+                $vipCallback = $btn['callback_data'];
+            }
+        }
+        $this->assertNotNull($vipCallback);
+        $push($this->telegramCallback(595, $vipCallback, 31));
+        $this->assertDatabaseHas('bot_tariffs', ['store_id' => $projectId, 'id' => 6, 'visibility' => 'tag', 'visibility_tag' => 'VIP']);
+        $this->assertStringContainsString('— Видимость: По тегу (VIP)', $lastFor(595)['text']);
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $prepBuyer = function (int $buyerId, int $seq) use ($buyerBot): void {
+            $buyerBot($this->message($buyerId, '/start', $seq));
+            $buyerBot($this->telegramCallback($buyerId, 'set_language:ru', $seq + 1));
+        };
+
+        // Seed buyer subscription states on Product 1:
+        // 901 = new (no subscription), 902 = active sub, 903 = expired sub, 904 = revoked-only sub, 905 = VIP tag only
+        DB::table('bot_product_subscriptions')->insert([
+            [
+                'store_id' => $projectId, 'id' => 1, 'user_id' => 902, 'product_id' => 1,
+                'tariff_id' => 1, 'source' => 'stars:902', 'started_at' => $now - 3600,
+                'expires_at' => $now + 86400, 'revoked' => 0,
+            ],
+            [
+                'store_id' => $projectId, 'id' => 2, 'user_id' => 903, 'product_id' => 1,
+                'tariff_id' => 1, 'source' => 'stars:903', 'started_at' => $now - 10 * 86400,
+                'expires_at' => $now - 60, 'revoked' => 0,
+            ],
+            [
+                'store_id' => $projectId, 'id' => 3, 'user_id' => 904, 'product_id' => 1,
+                'tariff_id' => 1, 'source' => 'stars:904', 'started_at' => $now - 10 * 86400,
+                'expires_at' => $now + 86400, 'revoked' => 1,
+            ],
+        ]);
+
+        // 901 (new): sees all (1) and new (2); VIP folder (6), purchased (3), active (4), inactive (5) hidden
+        $prepBuyer(901, 100);
+        $buyerBot($this->telegramCallback(901, 'product:1', 102));
+        $p1New = $lastFor(901);
+        $this->assertContains('tariff:1', $callbacks($p1New));
+        $this->assertContains('tariff:2', $callbacks($p1New));
+        $this->assertNotContains('tariff:3', $callbacks($p1New));
+        $this->assertNotContains('tariff:4', $callbacks($p1New));
+        $this->assertNotContains('tariff:5', $callbacks($p1New));
+        $this->assertNotContains('prod_folder:1.1', $callbacks($p1New));
+
+        // Direct callback to hidden tariff is blocked with tariff_visibility_unavailable
+        $buyerBot($this->telegramCallback(901, 'tariff:4', 103));
+        $this->assertSame(BotLocale::text('ru', 'tariff_visibility_unavailable'), $lastFor(901)['text']);
+        $buyerBot($this->telegramCallback(901, 'buy_tariff:4', 104));
+        $this->assertSame(BotLocale::text('ru', 'tariff_visibility_unavailable'), $lastFor(901)['text']);
+
+        // 902 (active on Product 1): sees all (1), purchased (3), active (4); STILL counts as "new" on Product 2!
+        $prepBuyer(902, 200);
+        $buyerBot($this->telegramCallback(902, 'product:1', 202));
+        $p1Active = $lastFor(902);
+        $this->assertContains('tariff:1', $callbacks($p1Active));
+        $this->assertContains('tariff:3', $callbacks($p1Active));
+        $this->assertContains('tariff:4', $callbacks($p1Active));
+        $this->assertNotContains('tariff:2', $callbacks($p1Active));
+        $this->assertNotContains('tariff:5', $callbacks($p1Active));
+        $this->assertNotContains('prod_folder:1.1', $callbacks($p1Active));
+
+        $buyerBot($this->telegramCallback(902, 'product:2', 203));
+        $this->assertContains('tariff:7', $callbacks($lastFor(902)));
+
+        // Once 902 gets Product 2 too, Product 2 has 0 visible tariffs -> shows notice and hides tariff:7
+        DB::table('bot_product_subscriptions')->insert([
+            'store_id' => $projectId, 'id' => 4, 'user_id' => 902, 'product_id' => 2,
+            'tariff_id' => 7, 'source' => 'stars:902-p2', 'started_at' => $now - 10,
+            'expires_at' => $now + 86400, 'revoked' => 0,
+        ]);
+        $buyerBot($this->telegramCallback(902, 'product:2', 204));
+        $p2After = $lastFor(902);
+        $this->assertNotContains('tariff:7', $callbacks($p2After));
+        $this->assertStringContainsString(BotLocale::text('ru', 'no_visible_tariffs'), $p2After['text']);
+
+        // 903 (expired on Product 1): sees all (1), purchased (3), inactive (5); does NOT see new (2) or active (4)
+        $prepBuyer(903, 300);
+        $buyerBot($this->telegramCallback(903, 'product:1', 302));
+        $p1Inactive = $lastFor(903);
+        $this->assertContains('tariff:1', $callbacks($p1Inactive));
+        $this->assertContains('tariff:3', $callbacks($p1Inactive));
+        $this->assertContains('tariff:5', $callbacks($p1Inactive));
+        $this->assertNotContains('tariff:2', $callbacks($p1Inactive));
+        $this->assertNotContains('tariff:4', $callbacks($p1Inactive));
+
+        // 904 (revoked-only on Product 1): treated as not purchased (sees new, not purchased/inactive)
+        $prepBuyer(904, 400);
+        $buyerBot($this->telegramCallback(904, 'product:1', 402));
+        $p1Revoked = $lastFor(904);
+        $this->assertContains('tariff:1', $callbacks($p1Revoked));
+        $this->assertContains('tariff:2', $callbacks($p1Revoked));
+        $this->assertNotContains('tariff:3', $callbacks($p1Revoked));
+        $this->assertNotContains('tariff:5', $callbacks($p1Revoked));
+
+        // 905 (carries 'VIP' tag): sees VIP folder and tariff 6 inside it, and can open tariff:6
+        $prepBuyer(905, 500);
+        $buyerBot($this->telegramCallback(905, 'product:1', 502));
+        $this->assertContains('prod_folder:1.1', $callbacks($lastFor(905)));
+        $buyerBot($this->telegramCallback(905, 'prod_folder:1.1', 503));
+        $this->assertContains('tariff:6', $callbacks($lastFor(905)));
+        $buyerBot($this->telegramCallback(905, 'tariff:6', 504));
+        $this->assertContains('buy_tariff:6', $callbacks($lastFor(905)));
+
+        // Pre-checkout rejects a stale "new"-only Stars invoice if the user gained a subscription mid-checkout
+        $buyerBot($this->telegramCallback(901, 'tariff_terms:2', 105));
+        $stalePayload = (string) DB::table('bot_orders')->where('store_id', $projectId)->where('user_id', 901)->value('payload');
+        DB::table('bot_product_subscriptions')->insert([
+            'store_id' => $projectId, 'id' => 5, 'user_id' => 901, 'product_id' => 1,
+            'tariff_id' => 1, 'source' => 'midcheckout', 'started_at' => $now, 'expires_at' => $now + 86400, 'revoked' => 0,
+        ]);
+        $buyerBot(['update_id' => 106, 'pre_checkout_query' => [
+            'id' => 'pre-vis-stale', 'from' => ['id' => 901], 'currency' => 'XTR', 'total_amount' => 50, 'invoice_payload' => $stalePayload,
+        ]]);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/answerPreCheckoutQuery')
+            && $r['pre_checkout_query_id'] === 'pre-vis-stale' && $r['ok'] === false);
+
+        // Seller product preview bypasses visibility filters and shows all tariffs + VIP folder
+        $product1PublicId = (string) DB::table('bot_products')->where('store_id', $projectId)->where('id', 1)->value('public_id');
+        $prepBuyer(595, 600);
+        $buyerBot($this->message(595, '/start preview_'.$product1PublicId, 602));
+        $previewScreen = $lastFor(595);
+        $this->assertContains('prod_folder:1.1', $callbacks($previewScreen));
+        $this->assertContains('tariff:2', $callbacks($previewScreen));
+        $this->assertContains('tariff:3', $callbacks($previewScreen));
+        $this->assertContains('tariff:4', $callbacks($previewScreen));
+        $this->assertContains('tariff:5', $callbacks($previewScreen));
+    }
+
     private function enableStarsPaymentSystem(int $storeId = 0): void
     {
         $nextId = 1 + (int) DB::table('bot_payment_systems')->where('store_id', $storeId)->max('id');

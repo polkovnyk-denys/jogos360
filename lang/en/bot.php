@@ -254,4 +254,6 @@ return [
     'wayforpay_invoice_failed' => '⚠️ Could not create a WayForPay invoice right now. Please try again later or contact support.',
     'wayforpay_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
     'wayforpay_order_refunded' => '↩️ This order was refunded.',
+    'tariff_visibility_unavailable' => "🔒 This tariff plan is currently unavailable.\n\nIt is hidden for your account by the visibility settings. Check other available plans or contact support.",
+    'no_visible_tariffs' => 'ℹ️ There are currently no tariff plans available for your account on this product.',
 ];

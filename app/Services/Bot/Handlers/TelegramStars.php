@@ -117,7 +117,8 @@ trait TelegramStars
         if ($raw['product_id'] !== null) {
             $product = $this->getProduct((int) $raw['product_id']);
             $tariff = ! empty($raw['tariff_id']) ? $this->getTariff((int) $raw['tariff_id']) : null;
-            if (! $product || ! $product['published'] || ! $tariff || ! $tariff['enabled'] || ! $this->tariffAllowsStars($tariff)) {
+            if (! $product || ! $product['published'] || ! $tariff || ! $tariff['enabled'] || ! $this->tariffAllowsStars($tariff)
+                || ($raw['gift_id'] === null && ! $this->isTariffVisibleToUser($user, $tariff))) {
                 return null;
             }
             $expectedDays = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
