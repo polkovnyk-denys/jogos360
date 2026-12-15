@@ -11,6 +11,7 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
@@ -185,6 +186,28 @@ trait WebCheckout
         }
 
         return response('OK', 200);
+    }
+
+    public function handleFreedomPayKzWebhook(Request $request): Response
+    {
+        $server = $request->server->all();
+        $query = $request->query->all();
+
+        return $this->dispatchProviderPaymentWebhook(
+            'freedompay_kz',
+            $request->getContent(),
+            'body',
+            function (array $system, string $raw) use ($server, $query): ?array {
+                $keys = $this->unsealFreedomPayKzCredentials($system);
+
+                return $keys !== null ? FreedomPayGateway::verifyCallback($keys, $raw, $server, $query) : null;
+            },
+            static fn (array $event): array => FreedomPayGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedFreedomPayKzSignal($signal),
+            requireSignatureHeader: false,
+            server: $server,
+            query: $query,
+        );
     }
 
     private function dispatchProviderPaymentWebhook(

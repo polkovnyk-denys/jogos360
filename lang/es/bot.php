@@ -262,6 +262,13 @@ return [
     'paypal_invoice_failed' => '⚠️ No se pudo crear la factura en PayPal. Inténtalo más tarde o escribe a soporte.',
     'paypal_order_expired' => '⏳ La factura ha caducado. Crea un nuevo pago en la página de la tarifa.',
     'paypal_order_refunded' => '↩️ Este pedido fue reembolsado.',
+    'freedompay_kz_buyer_invoice' => "💳 Pago mediante :payment\n\nProducto: :product\nTarifa: :tariff\nImporte: :amount\n\nPulsa el botón de abajo para pagar con FreedomPay KZ y espera la confirmación o pulsa «Comprobar pago».",
+    'freedompay_kz_btn_pay' => '💳 Pagar :amount',
+    'freedompay_kz_btn_check' => '🔄 Comprobar pago',
+    'freedompay_kz_payment_pending' => 'El pago aún no ha llegado. Completa el pago en FreedomPay KZ y vuelve a intentarlo en unos segundos.',
+    'freedompay_kz_invoice_failed' => '⚠️ No se pudo crear la factura en FreedomPay KZ. Inténtalo más tarde o escribe a soporte.',
+    'freedompay_kz_order_expired' => '⏳ La factura ha caducado. Crea un nuevo pago en la página de la tarifa.',
+    'freedompay_kz_order_refunded' => '↩️ Este pedido fue reembolsado.',
     'tariff_visibility_unavailable' => "🔒 Este plan tarifario no está disponible actualmente.\n\nEstá oculto para tu cuenta según la configuración de visibilidad. Consulta otros planes disponibles o contacta con soporte.",
     'no_visible_tariffs' => 'ℹ️ Actualmente no hay planes tarifarios disponibles para tu cuenta en este producto.',
 ];

@@ -262,6 +262,13 @@ return [
     'paypal_invoice_failed' => '⚠️ Tidak dapat membuat tagihan PayPal saat ini. Coba lagi nanti atau hubungi dukungan.',
     'paypal_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'paypal_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'freedompay_kz_buyer_invoice' => "💳 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nTotal bayar: :amount\n\nKetuk tombol di bawah untuk membayar via FreedomPay KZ, lalu tunggu konfirmasi atau ketuk “Periksa pembayaran”.",
+    'freedompay_kz_btn_pay' => '💳 Bayar :amount',
+    'freedompay_kz_btn_check' => '🔄 Periksa pembayaran',
+    'freedompay_kz_payment_pending' => 'Pembayaran belum masuk. Selesaikan pembayaran di FreedomPay KZ lalu coba lagi beberapa detik kemudian.',
+    'freedompay_kz_invoice_failed' => '⚠️ Tidak dapat membuat tagihan FreedomPay KZ saat ini. Coba lagi nanti atau hubungi dukungan.',
+    'freedompay_kz_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
+    'freedompay_kz_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
 ];

@@ -9,6 +9,7 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
@@ -374,6 +375,8 @@ trait ProductStorefront
                     $buttons[] = [$this->button($system['title'], "buy_wayforpay:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'paypal') {
                     $buttons[] = [$this->button($system['title'], "buy_paypal:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'freedompay_kz') {
+                    $buttons[] = [$this->button($system['title'], "buy_freedompay_kz:{$tariffId}.{$system['id']}{$suffix}")];
                 }
             }
             if ($tariff['currency'] !== 'XTR' && $this->checkout !== null) {
@@ -383,7 +386,7 @@ trait ProductStorefront
                 if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
-                foreach (['stripe', 'wayforpay', 'paypal'] as $hostedProvider) {
+                foreach (['stripe', 'wayforpay', 'paypal', 'freedompay_kz'] as $hostedProvider) {
                     if ($this->hasProviderSystemForCurrency($hostedProvider, $tariff['currency'], $payable > 0 ? $payable : 100)) {
                         unset($available[$hostedProvider]);
                     }
@@ -1195,6 +1198,37 @@ trait ProductStorefront
         );
     }
 
+    /** Create a FreedomPay KZ payment for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginFreedomPayKzTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
+    {
+        $botUser = $this->botUsername();
+        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
+
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'freedompay_kz',
+            'freedompay_kz_orders',
+            'fpkz_',
+            fn (array $system): ?array => $this->unsealFreedomPayKzCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->freedompayKzChargeForTariff($system, $currency, $amount),
+            fn (array $keys, array $order): array => FreedomPayGateway::createPayment(
+                'freedompay_kz',
+                $keys,
+                $order,
+                $this->paymentHttpRequest(),
+                $this->freedompayKzWebhookUrl(),
+                $returnUrl,
+            ),
+            'freedompay_kz_check',
+            'freedompay_kz_buyer_invoice',
+            'freedompay_kz_btn_pay',
+            'freedompay_kz_btn_check',
+            'freedompay_kz_invoice_failed',
+            $skipEmail,
+        );
+    }
+
     private function checkProviderOrder(
         int $user,
         int $orderId,
@@ -1328,6 +1362,28 @@ trait ProductStorefront
         );
     }
 
+    private function checkFreedomPayKzOrder(int $user, int $orderId): void
+    {
+        $order = $this->row('SELECT * FROM {{read:freedompay_kz_orders}} WHERE id = ? AND user_id = ?', [$orderId, $user]);
+        if (! $order) {
+            return;
+        }
+        $this->checkProviderOrder(
+            $user,
+            $orderId,
+            'freedompay_kz_orders',
+            function (array $system) use ($order): ?array {
+                $keys = $this->unsealFreedomPayKzCredentials($system);
+
+                return $keys !== null ? FreedomPayGateway::paymentStatus('freedompay_kz', $keys, $order, $this->paymentHttpRequest()) : null;
+            },
+            fn (array $signal): array => $this->applyVerifiedFreedomPayKzSignal($signal),
+            'freedompay_kz_payment_pending',
+            'freedompay_kz_order_expired',
+            'freedompay_kz_order_refunded',
+        );
+    }
+
     private function applyVerifiedCryptoSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('crypto_orders', 'crypto_order', 'crypto_purchase', 'crypto', 'crypto_bot', $signal);
@@ -1348,6 +1404,11 @@ trait ProductStorefront
         return $this->applyVerifiedProviderSignal('paypal_orders', 'paypal_order', 'paypal_purchase', 'paypal', 'paypal_bot', $signal);
     }
 
+    private function applyVerifiedFreedomPayKzSignal(array $signal): array
+    {
+        return $this->applyVerifiedProviderSignal('freedompay_kz_orders', 'freedompay_kz_order', 'freedompay_kz_purchase', 'freedompay_kz', 'freedompay_kz_bot', $signal);
+    }
+
     /** Atomically settle a verified provider payment, expiration, or refund signal for an in-bot order. */
     private function applyVerifiedProviderSignal(
         string $table,
@@ -1359,7 +1420,7 @@ trait ProductStorefront
     ): array {
         $kind = (string) ($signal['kind'] ?? '');
         $ref = (string) ($signal['ref'] ?? '');
-        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders'], true);
+        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders'], true);
         $allowedKinds = $supportsFullLifecycle ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
         if ($ref === '' || ! in_array($kind, $allowedKinds, true)) {
             return ['status' => 'ignored'];
