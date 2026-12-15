@@ -13,6 +13,7 @@ use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
+use App\Services\Bot\Payments\Gateways\RobokassaGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
@@ -268,6 +269,25 @@ trait WebCheckout
             },
             static fn (array $event): array => YooMoneyGateway::event($event),
             fn (array $signal): array => $this->applyVerifiedYooMoneySignal($signal),
+            requireSignatureHeader: false,
+            server: $request->server->all(),
+            query: $request->query->all(),
+        );
+    }
+
+    public function handleRobokassaKzWebhook(Request $request): Response
+    {
+        return $this->dispatchProviderPaymentWebhook(
+            'robokassa_kz',
+            $request->getContent(),
+            'body',
+            function (array $system, string $raw): ?array {
+                $keys = $this->unsealRobokassaKzCredentials($system);
+
+                return $keys !== null ? RobokassaGateway::verifyCallback($keys, $raw) : null;
+            },
+            static fn (array $event): array => RobokassaGateway::event('robokassa_kz', $event),
+            fn (array $signal): array => $this->applyVerifiedRobokassaKzSignal($signal),
             requireSignatureHeader: false,
             server: $request->server->all(),
             query: $request->query->all(),

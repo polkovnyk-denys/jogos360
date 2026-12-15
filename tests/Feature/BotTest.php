@@ -4118,7 +4118,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(561, "p{$projectId}|ps_cat:services", 11));
         $catMenu = $lastFor(561);
         $this->assertStringContainsString('🆕 Добавление платёжной системы: Платёжные сервисы', $catMenu['text']);
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($catMenu));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($catMenu));
 
         $push($this->telegramCallback(561, "p{$projectId}|ps_create:stripe", 12));
         $guide = $lastFor(561);
@@ -4440,7 +4440,7 @@ final class BotTest extends TestCase
 
         // Payment services -> WayForPay guide & entity verification
         $push($this->telegramCallback(562, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($lastFor(562)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(562)));
 
         $push($this->telegramCallback(562, "p{$projectId}|ps_create:wayforpay", 11));
         $guide = $lastFor(562);
@@ -5486,7 +5486,7 @@ final class BotTest extends TestCase
 
         // Payment services -> PayPal guide & entity verification (including blockquote)
         $push($this->telegramCallback(563, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($lastFor(563)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(563)));
 
         $push($this->telegramCallback(563, "p{$projectId}|ps_create:paypal", 11));
         $guide = $lastFor(563);
@@ -5697,7 +5697,7 @@ final class BotTest extends TestCase
 
         // Payment services -> FreedomPay KZ guide & entity verification (including blockquote)
         $push($this->telegramCallback(564, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($lastFor(564)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(564)));
 
         $push($this->telegramCallback(564, "p{$projectId}|ps_create:freedompay_kz", 11));
         $guide = $lastFor(564);
@@ -5898,7 +5898,7 @@ final class BotTest extends TestCase
 
         // Payment services -> FreedomPay KG guide & entity verification (including blockquote)
         $push($this->telegramCallback(565, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($lastFor(565)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(565)));
 
         $push($this->telegramCallback(565, "p{$projectId}|ps_create:freedompay_kg", 11));
         $guide = $lastFor(565);
@@ -6098,7 +6098,7 @@ final class BotTest extends TestCase
 
         // Payment services -> FreedomPay UZ guide & entity verification (including blockquote)
         $push($this->telegramCallback(566, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($lastFor(566)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(566)));
 
         $push($this->telegramCallback(566, "p{$projectId}|ps_create:freedompay_uz", 11));
         $guide = $lastFor(566);
@@ -6269,7 +6269,7 @@ final class BotTest extends TestCase
 
         // Payment services -> ЮMoney guide & entity verification (including extra link & blockquote)
         $push($this->telegramCallback(567, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_add"], $callbacks($lastFor(567)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(567)));
 
         $push($this->telegramCallback(567, "p{$projectId}|ps_create:yoomoney", 11));
         $guide = $lastFor(567);
@@ -6409,6 +6409,190 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_yoomoney_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => 'op_ym_555']);
         $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 805, 'product_id' => 1, 'revoked' => 0]);
         $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 805, 'course_id' => 1]);
+    }
+
+    public function test_robokassa_kz_payment_system_wizard_multi_currency_checkout_and_webhook(): void
+    {
+        $password1 = 'mWEE8kjUMQSI6Ts9b92L';
+        $password2 = 't1rjI0YUCGX01FA5eXaZ';
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request) {
+            $url = $request->url();
+            if (str_ends_with($url, '/getMe')) {
+                return Http::response(['ok' => true, 'result' => ['id' => 998, 'username' => 'rk_project_bot', 'is_bot' => true]]);
+            }
+            if (str_ends_with($url, '/getWebhookInfo')) {
+                return Http::response(['ok' => true, 'result' => ['url' => '']]);
+            }
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 1]]);
+        });
+
+        config(['bot.admin_id' => 1]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $callbacks = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $out[] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $out;
+        };
+
+        // Seller creates project & connects bot
+        $push($this->message(568, '/start', 1));
+        $push($this->telegramCallback(568, 'set_language:ru', 2));
+        $push($this->message(568, '🗂️ Мои проекты', 3));
+        $push($this->telegramCallback(568, 'connect_project', 4));
+        $push($this->message(568, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(568, "p{$projectId}|connect_bot", 6));
+        $push($this->message(568, '998:rk_project_bot_secret', 7));
+
+        // Payment services -> Robokassa KZ guide & entity verification (including webhook, bot_url & blockquote)
+        $push($this->telegramCallback(568, "p{$projectId}|ps_cat:services", 10));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_create:freedompay_kz", "p{$projectId}|ps_create:freedompay_kg", "p{$projectId}|ps_create:freedompay_uz", "p{$projectId}|ps_create:yoomoney", "p{$projectId}|ps_create:robokassa_kz", "p{$projectId}|ps_add"], $callbacks($lastFor(568)));
+
+        $push($this->telegramCallback(568, "p{$projectId}|ps_create:robokassa_kz", 11));
+        $guide = $lastFor(568);
+        $expectedWebhook = "https://bot.test/api/webhooks/robokassa_kz/{$projectId}";
+        $expectedExample = "fitness24x7:{$password1}:{$password2}";
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: Robokassa KZ', $guide['text']);
+        $this->assertStringContainsString($expectedWebhook, $guide['text']);
+        $botUsername = (string) DB::table('bot_projects')->where('id', $projectId)->value('username');
+        $this->assertNotSame('', $botUsername);
+        $this->assertStringContainsString("https://t.me/{$botUsername}", $guide['text']);
+        $this->assertStringContainsString($expectedExample, $guide['text']);
+        $this->assertSame(["p{$projectId}|ps_cat:services"], $callbacks($guide));
+
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
+        $links = [];
+        $bolds = [];
+        $quotes = [];
+        foreach ($guide['entities'] as $entity) {
+            $piece = $entitySub($guide['text'], $entity);
+            if ($entity['type'] === 'text_link') {
+                $links[$piece] = $entity['url'];
+            } elseif ($entity['type'] === 'bold') {
+                $bolds[] = $piece;
+            } elseif ($entity['type'] === 'blockquote') {
+                $quotes[] = $piece;
+            }
+        }
+        $this->assertSame('https://robokassa.kz', $links['Robokassa KZ'] ?? null);
+        $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
+        $this->assertContains('Технические настройки', $bolds);
+        $this->assertContains('Идентификатор магазина', $bolds);
+        $this->assertContains('Алгоритм расчета хеша', $bolds);
+        $this->assertContains('MD5', $bolds);
+        $this->assertContains('Пароль #1', $bolds);
+        $this->assertContains('Пароль #2', $bolds);
+        $this->assertContains('Result Url', $bolds);
+        $this->assertContains('POST', $bolds);
+        $this->assertContains('Success Url', $bolds);
+        $this->assertContains('Fail Url', $bolds);
+        $this->assertContains($expectedExample, $quotes);
+
+        // Reject invalid credentials, then accept Login:Pass1:Pass2 & auto-delete message
+        $push($this->message(568, 'only:two', 12));
+        $this->assertStringContainsString('Некорректный формат данных', $lastFor(568)['text']);
+        $push($this->message(568, $expectedExample, 13));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 13);
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'robokassa_kz')->first();
+        $this->assertNotNull($ps);
+        $this->assertStringNotContainsString($password1, (string) $ps->credentials);
+        $this->assertStringNotContainsString($password2, (string) $ps->credentials);
+        $this->assertSame('Robokassa KZ', $ps->title);
+        $this->assertSame('KZT', $ps->default_currency);
+        $this->assertSame(['KZT'], json_decode((string) $ps->currencies, true));
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'robokassa_kz', 'enabled' => 1]);
+
+        $card = $lastFor(568);
+        $this->assertStringContainsString("— Вебхук: {$expectedWebhook}", $card['text']);
+        $this->assertStringContainsString('— 🇰🇿 KZT', $card['text']);
+
+        // Create product + USD tariff (converted to KZT via stored FX rate)
+        DB::table('bot_currency_rates')->upsert([
+            ['code' => 'USD', 'rate_per_usd' => 1.0, 'updated_at' => time()],
+            ['code' => 'KZT', 'rate_per_usd' => 500.0, 'updated_at' => time()],
+        ], ['code'], ['rate_per_usd', 'updated_at']);
+
+        DB::table('bot_courses')->insert([
+            'store_id' => $projectId, 'id' => 1, 'title' => 'Stretch Course', 'description' => 'Desc', 'stars' => 0, 'days' => 30, 'published' => 1,
+        ]);
+        DB::table('bot_products')->insert([
+            'store_id' => $projectId, 'id' => 1, 'public_id' => 'prt_rk1', 'title' => 'Stretch Pack', 'published' => 1, 'created_at' => time(),
+        ]);
+        DB::table('bot_product_resources')->insert([
+            'store_id' => $projectId, 'product_id' => 1, 'course_id' => 1,
+        ]);
+        DB::table('bot_tariffs')->insert([
+            'store_id' => $projectId, 'id' => 1, 'product_id' => 1,
+            'title' => 'Pro USD', 'currency' => 'USD', 'amount' => 1000, 'days' => 30, 'enabled' => 1, 'created_at' => time(),
+        ]);
+        DB::table('bot_bot_settings')->insert([
+            'store_id' => $projectId, 'name' => 'slot_disabled_order_email', 'value' => '1',
+        ]);
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $pushProject($this->message(806, '/start', 1));
+        $pushProject($this->telegramCallback(806, 'set_language:ru', 2));
+        $pushProject($this->telegramCallback(806, 'tariff:1', 3));
+        $this->assertContains("buy_robokassa_kz:1.{$ps->id}", $callbacks($lastFor(806)));
+
+        $pushProject($this->telegramCallback(806, "buy_robokassa_kz:1.{$ps->id}", 4));
+        $invoiceMsg = $lastFor(806);
+        $this->assertStringContainsString('Оплата через Robokassa KZ', $invoiceMsg['text']);
+        $payUrl = (string) ($invoiceMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? '');
+        $this->assertStringStartsWith('https://auth.robokassa.kz/Merchant/Index.aspx?', $payUrl);
+        $this->assertStringContainsString('MerchantLogin=fitness24x7', $payUrl);
+        $this->assertStringContainsString('OutSum=5000.00', $payUrl);
+
+        $order = DB::table('bot_robokassa_kz_orders')->where('store_id', $projectId)->where('user_id', 806)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('pending', $order->state);
+
+        // MD5 signed Result URL webhook returns OK{InvId} and grants access
+        $callbackPayload = [
+            'OutSum' => '5000.00',
+            'InvId' => $order->gateway_id,
+            'Shp_order' => $order->reference,
+        ];
+        $callbackPayload['SignatureValue'] = strtoupper(md5(implode(':', [
+            $callbackPayload['OutSum'],
+            $callbackPayload['InvId'],
+            $password2,
+            'Shp_order='.$callbackPayload['Shp_order'],
+        ])));
+        $webhookRes = $this->call(
+            'POST',
+            "/api/webhooks/robokassa_kz/{$projectId}",
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/x-www-form-urlencoded'],
+            http_build_query($callbackPayload),
+        );
+        $webhookRes->assertOk();
+        $this->assertSame('OK'.$order->gateway_id, $webhookRes->getContent());
+        $this->assertDatabaseHas('bot_robokassa_kz_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => $order->gateway_id]);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 806, 'product_id' => 1, 'revoked' => 0]);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 806, 'course_id' => 1]);
     }
 
     private function enableServiceNotifications(): void

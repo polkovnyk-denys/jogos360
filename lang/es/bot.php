@@ -290,6 +290,13 @@ return [
     'yoomoney_invoice_failed' => '⚠️ No se pudo crear el pago en ЮMoney. Inténtalo más tarde o escribe a soporte.',
     'yoomoney_order_expired' => '⏳ La factura ha caducado. Crea un nuevo pago en la página de la tarifa.',
     'yoomoney_order_refunded' => '↩️ Este pedido fue reembolsado.',
+    'robokassa_kz_buyer_invoice' => "💳 Pago mediante :payment\n\nProducto: :product\nTarifa: :tariff\nImporte: :amount\n\nPulsa el botón de abajo para pagar con Robokassa KZ y espera la confirmación o pulsa «Comprobar pago».",
+    'robokassa_kz_btn_pay' => '💳 Pagar :amount',
+    'robokassa_kz_btn_check' => '🔄 Comprobar pago',
+    'robokassa_kz_payment_pending' => 'El pago aún no ha llegado. Completa el pago en Robokassa KZ y vuelve a intentarlo en unos segundos.',
+    'robokassa_kz_invoice_failed' => '⚠️ No se pudo crear el pago en Robokassa KZ. Inténtalo más tarde o escribe a soporte.',
+    'robokassa_kz_order_expired' => '⏳ La factura ha caducado. Crea un nuevo pago en la página de la tarifa.',
+    'robokassa_kz_order_refunded' => '↩️ Este pedido fue reembolsado.',
     'tariff_visibility_unavailable' => "🔒 Este plan tarifario no está disponible actualmente.\n\nEstá oculto para tu cuenta según la configuración de visibilidad. Consulta otros planes disponibles o contacta con soporte.",
     'no_visible_tariffs' => 'ℹ️ Actualmente no hay planes tarifarios disponibles para tu cuenta en este producto.',
 ];

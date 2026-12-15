@@ -132,6 +132,7 @@ trait OrderEmail
             'freedompay_kg' => $this->beginFreedomPayKgTariffCheckout($user, $argument, $skip),
             'freedompay_uz' => $this->beginFreedomPayUzTariffCheckout($user, $argument, $skip),
             'yoomoney' => $this->beginYooMoneyTariffCheckout($user, $argument, $skip),
+            'robokassa_kz' => $this->beginRobokassaKzTariffCheckout($user, $argument, $skip),
         };
 
         return true;

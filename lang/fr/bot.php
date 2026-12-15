@@ -290,6 +290,13 @@ return [
     'yoomoney_invoice_failed' => '⚠️ Impossible de créer un paiement ЮMoney pour le moment. Réessayez plus tard ou contactez le support.',
     'yoomoney_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
     'yoomoney_order_refunded' => '↩️ Cette commande a été remboursée.',
+    'robokassa_kz_buyer_invoice' => "💳 Paiement via :payment\n\nProduit : :product\nTarif : :tariff\nMontant : :amount\n\nAppuyez sur le bouton ci-dessous pour payer via Robokassa KZ, puis attendez la confirmation ou appuyez sur « Vérifier le paiement ».",
+    'robokassa_kz_btn_pay' => '💳 Payer :amount',
+    'robokassa_kz_btn_check' => '🔄 Vérifier le paiement',
+    'robokassa_kz_payment_pending' => 'Le paiement n’est pas encore arrivé. Terminez le paiement dans Robokassa KZ et réessayez dans quelques secondes.',
+    'robokassa_kz_invoice_failed' => '⚠️ Impossible de créer un paiement Robokassa KZ pour le moment. Réessayez plus tard ou contactez le support.',
+    'robokassa_kz_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
+    'robokassa_kz_order_refunded' => '↩️ Cette commande a été remboursée.',
     'tariff_visibility_unavailable' => "🔒 Cette offre tarifaire est actuellement indisponible.\n\nElle est masquée pour votre compte selon les paramètres de visibilité. Consultez les autres offres disponibles ou contactez le support.",
     'no_visible_tariffs' => 'ℹ️ Aucune offre tarifaire n’est actuellement disponible pour votre compte sur ce produit.',
 ];

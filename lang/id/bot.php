@@ -290,6 +290,13 @@ return [
     'yoomoney_invoice_failed' => '⚠️ Tidak dapat membuat pembayaran ЮMoney saat ini. Coba lagi nanti atau hubungi dukungan.',
     'yoomoney_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'yoomoney_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'robokassa_kz_buyer_invoice' => "💳 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nTotal bayar: :amount\n\nKetuk tombol di bawah untuk membayar via Robokassa KZ, lalu tunggu konfirmasi atau ketuk “Periksa pembayaran”.",
+    'robokassa_kz_btn_pay' => '💳 Bayar :amount',
+    'robokassa_kz_btn_check' => '🔄 Periksa pembayaran',
+    'robokassa_kz_payment_pending' => 'Pembayaran belum masuk. Selesaikan pembayaran di Robokassa KZ lalu coba lagi beberapa detik kemudian.',
+    'robokassa_kz_invoice_failed' => '⚠️ Tidak dapat membuat pembayaran Robokassa KZ saat ini. Coba lagi nanti atau hubungi dukungan.',
+    'robokassa_kz_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
+    'robokassa_kz_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
 ];

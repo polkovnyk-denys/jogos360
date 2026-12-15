@@ -290,6 +290,13 @@ return [
     'yoomoney_invoice_failed' => '⚠️ Could not create a ЮMoney payment right now. Please try again later or contact support.',
     'yoomoney_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
     'yoomoney_order_refunded' => '↩️ This order was refunded.',
+    'robokassa_kz_buyer_invoice' => "💳 Payment via :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nTap the button below to pay via Robokassa KZ, then wait for confirmation or tap “Check payment”.",
+    'robokassa_kz_btn_pay' => '💳 Pay :amount',
+    'robokassa_kz_btn_check' => '🔄 Check payment',
+    'robokassa_kz_payment_pending' => 'Payment has not arrived yet. Finish paying in Robokassa KZ and tap Check payment again in a few seconds.',
+    'robokassa_kz_invoice_failed' => '⚠️ Could not create a Robokassa KZ payment right now. Please try again later or contact support.',
+    'robokassa_kz_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
+    'robokassa_kz_order_refunded' => '↩️ This order was refunded.',
     'tariff_visibility_unavailable' => "🔒 This tariff plan is currently unavailable.\n\nIt is hidden for your account by the visibility settings. Check other available plans or contact support.",
     'no_visible_tariffs' => 'ℹ️ There are currently no tariff plans available for your account on this product.',
 ];

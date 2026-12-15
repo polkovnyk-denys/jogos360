@@ -11,6 +11,7 @@ use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
+use App\Services\Bot\Payments\Gateways\RobokassaGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
@@ -384,6 +385,8 @@ trait ProductStorefront
                     $buttons[] = [$this->button($system['title'], "buy_freedompay_uz:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'yoomoney') {
                     $buttons[] = [$this->button($system['title'], "buy_yoomoney:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'robokassa_kz') {
+                    $buttons[] = [$this->button($system['title'], "buy_robokassa_kz:{$tariffId}.{$system['id']}{$suffix}")];
                 }
             }
             if ($tariff['currency'] !== 'XTR' && $this->checkout !== null) {
@@ -393,7 +396,7 @@ trait ProductStorefront
                 if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
-                foreach (['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'] as $hostedProvider) {
+                foreach (['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'] as $hostedProvider) {
                     if ($this->hasProviderSystemForCurrency($hostedProvider, $tariff['currency'], $payable > 0 ? $payable : 100)) {
                         unset($available[$hostedProvider]);
                     }
@@ -1322,6 +1325,27 @@ trait ProductStorefront
         );
     }
 
+    /** Create a Robokassa KZ payment link for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginRobokassaKzTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
+    {
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'robokassa_kz',
+            'robokassa_kz_orders',
+            'rkkz_',
+            fn (array $system): ?array => $this->unsealRobokassaKzCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->robokassaKzChargeForTariff($system, $currency, $amount),
+            static fn (array $keys, array $order): array => RobokassaGateway::createPaymentUrl('robokassa_kz', $keys, $order),
+            'robokassa_kz_check',
+            'robokassa_kz_buyer_invoice',
+            'robokassa_kz_btn_pay',
+            'robokassa_kz_btn_check',
+            'robokassa_kz_invoice_failed',
+            $skipEmail,
+        );
+    }
+
     private function checkProviderOrder(
         int $user,
         int $orderId,
@@ -1535,6 +1559,20 @@ trait ProductStorefront
         );
     }
 
+    private function checkRobokassaKzOrder(int $user, int $orderId): void
+    {
+        $this->checkProviderOrder(
+            $user,
+            $orderId,
+            'robokassa_kz_orders',
+            static fn (): ?array => null,
+            fn (array $signal): array => $this->applyVerifiedRobokassaKzSignal($signal),
+            'robokassa_kz_payment_pending',
+            'robokassa_kz_order_expired',
+            'robokassa_kz_order_refunded',
+        );
+    }
+
     private function applyVerifiedCryptoSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('crypto_orders', 'crypto_order', 'crypto_purchase', 'crypto', 'crypto_bot', $signal);
@@ -1575,6 +1613,11 @@ trait ProductStorefront
         return $this->applyVerifiedProviderSignal('yoomoney_orders', 'yoomoney_order', 'yoomoney_purchase', 'yoomoney', 'yoomoney_bot', $signal);
     }
 
+    private function applyVerifiedRobokassaKzSignal(array $signal): array
+    {
+        return $this->applyVerifiedProviderSignal('robokassa_kz_orders', 'robokassa_kz_order', 'robokassa_kz_purchase', 'robokassa_kz', 'robokassa_kz_bot', $signal);
+    }
+
     /** Atomically settle a verified provider payment, expiration, or refund signal for an in-bot order. */
     private function applyVerifiedProviderSignal(
         string $table,
@@ -1586,7 +1629,7 @@ trait ProductStorefront
     ): array {
         $kind = (string) ($signal['kind'] ?? '');
         $ref = (string) ($signal['ref'] ?? '');
-        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders', 'freedompay_kg_orders', 'freedompay_uz_orders', 'yoomoney_orders'], true);
+        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders', 'freedompay_kg_orders', 'freedompay_uz_orders', 'yoomoney_orders', 'robokassa_kz_orders'], true);
         $allowedKinds = $supportsFullLifecycle ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
         if ($ref === '' || ! in_array($kind, $allowedKinds, true)) {
             return ['status' => 'ignored'];

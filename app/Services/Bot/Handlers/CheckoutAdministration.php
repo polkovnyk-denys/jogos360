@@ -14,6 +14,7 @@ use App\Services\Bot\Payments\Gateways\FreedomPayKgGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayKzGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayUzGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
+use App\Services\Bot\Payments\Gateways\RobokassaKzGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
@@ -60,6 +61,8 @@ trait CheckoutAdministration
     private const FREEDOMPAY_UZ_CURRENCIES = FreedomPayUzGateway::CURRENCIES;
 
     private const YOOMONEY_CURRENCIES = YooMoneyGateway::CURRENCIES;
+
+    private const ROBOKASSA_KZ_CURRENCIES = RobokassaKzGateway::CURRENCIES;
 
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
@@ -121,6 +124,12 @@ trait CheckoutAdministration
             'default_title' => 'ЮMoney',
             'default_currency' => 'RUB',
             'currencies' => self::YOOMONEY_CURRENCIES,
+        ],
+        'robokassa_kz' => [
+            'name' => 'Robokassa KZ',
+            'default_title' => 'Robokassa KZ',
+            'default_currency' => 'KZT',
+            'currencies' => self::ROBOKASSA_KZ_CURRENCIES,
         ],
     ];
 
@@ -294,7 +303,7 @@ trait CheckoutAdministration
         $this->saveSession($user, null);
         $providers = match ($category) {
             'crypto' => ['crypto'],
-            'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'],
+            'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'],
             default => [],
         };
         if ($providers === []) {
@@ -360,6 +369,11 @@ trait CheckoutAdministration
         }
         if ($provider === 'yoomoney') {
             $this->beginYooMoneyCreate($user);
+
+            return;
+        }
+        if ($provider === 'robokassa_kz') {
+            $this->beginRobokassaKzCreate($user);
 
             return;
         }
@@ -453,7 +467,7 @@ trait CheckoutAdministration
 
             return;
         }
-        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             $webhookSegment = $system['provider'] === 'crypto' ? 'cryptobot' : $system['provider'];
             $text = $header.$this->adminUi($user, 'pay_ps_crypto_card', [
                 'type' => $typeName,
@@ -916,7 +930,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
+        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -959,7 +973,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
+        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -1017,7 +1031,7 @@ trait CheckoutAdministration
             $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND payment_system_id = ?', [$id]);
             $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
         });
-        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)
             && $this->checkout !== null
             && ! $this->hasAnyPaymentSystem($system['provider'])) {
             $this->checkout->setProviderEnabled($system['provider'], false);
@@ -1152,6 +1166,16 @@ trait CheckoutAdministration
         return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
     }
 
+    /** @return ?array{currency: string, amount: int, converted: bool} */
+    private function robokassaKzChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
+    {
+        if ($this->unsealRobokassaKzCredentials($system) === null) {
+            return null;
+        }
+
+        return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
+    }
+
     private function formatConvertedChargeLabel(array $charge, string $sourceCurrency, int $sourceAmount): string
     {
         $payableText = $this->formatMoneyAmount($charge['currency'], $charge['amount']);
@@ -1179,6 +1203,7 @@ trait CheckoutAdministration
             'freedompay_kg' => $this->freedompayKgChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'freedompay_uz' => $this->freedompayUzChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'yoomoney' => $this->yoomoneyChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
+            'robokassa_kz' => $this->robokassaKzChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'stars' => $this->starsPaymentAmountForTariffCurrency($system, $currency, max(1, $referenceAmount)) !== null,
             default => in_array($currency, $currencies, true),
         };
@@ -1481,6 +1506,22 @@ trait CheckoutAdministration
         return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
     }
 
+    /** @param array{apiKey: string, secret: string, extra1: string} $credentials */
+    private function sealRobokassaKzCredentials(array $credentials): string
+    {
+        return $this->sealJsonCredentials([
+            'apiKey' => $credentials['apiKey'],
+            'secret' => $credentials['secret'],
+            'extra1' => $credentials['extra1'],
+        ]);
+    }
+
+    /** @return ?array{apiKey: string, secret: string, extra1: string} */
+    private function unsealRobokassaKzCredentials(array $system): ?array
+    {
+        return $this->unsealJsonCredentials($system, ['apiKey', 'secret', 'extra1']);
+    }
+
     private function providerWebhookUrl(string $segment): string
     {
         $base = BotConfig::webhookUrl() ?: (string) config('app.url', '');
@@ -1535,6 +1576,11 @@ trait CheckoutAdministration
     private function yoomoneyWebhookUrl(): string
     {
         return $this->providerWebhookUrl('yoomoney');
+    }
+
+    private function robokassaKzWebhookUrl(): string
+    {
+        return $this->providerWebhookUrl('robokassa_kz');
     }
 
     private function cryptoSupportUrl(): string
@@ -1631,9 +1677,12 @@ trait CheckoutAdministration
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
             : '';
         $supportWord = $this->adminUi($user, 'pay_crypto_support_word');
+        $botUser = $this->botUsername();
+        $botUrl = $botUser !== '' ? "https://t.me/{$botUser}" : 'https://t.me';
         $text = $header.$this->adminUi($user, $bodyKey, [
             'webhook_url' => $webhookUrl,
             'support_word' => $supportWord,
+            'bot_url' => $botUrl,
         ]);
         $entities = $this->boldEntitiesForLines($text, ['🗂', '📁', '💳', '🆕', '🔑']);
         foreach (explode('|', $this->adminUi($user, $boldTermsKey)) as $term) {
@@ -1770,7 +1819,7 @@ trait CheckoutAdministration
     private function beginProviderKeysEdit(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
-        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
+        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             $this->checkoutSettings($user);
 
             return;
@@ -1811,6 +1860,12 @@ trait CheckoutAdministration
         if ($system['provider'] === 'yoomoney') {
             $this->saveSession($user, ['type' => 'ps_yoomoney_keys', 'mode' => 'edit', 'id' => $id]);
             $this->sendYooMoneyInstructionPrompt($user, $id, "ps_view:{$id}");
+
+            return;
+        }
+        if ($system['provider'] === 'robokassa_kz') {
+            $this->saveSession($user, ['type' => 'ps_robokassa_kz_keys', 'mode' => 'edit', 'id' => $id]);
+            $this->sendRobokassaKzInstructionPrompt($user, $id, "ps_view:{$id}");
 
             return;
         }
@@ -2195,6 +2250,61 @@ trait CheckoutAdministration
         $this->persistEncryptedPaymentSystem($user, $session, 'yoomoney', $sealed, $wallet, $secret);
     }
 
+    private function beginRobokassaKzCreate(int $user): void
+    {
+        if (! $this->requireProjectKey($user, 'ps_cat:services')) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_robokassa_kz_keys', 'mode' => 'create']);
+        $this->sendRobokassaKzInstructionPrompt($user, 0, 'ps_cat:services');
+    }
+
+    private function sendRobokassaKzInstructionPrompt(int $user, int $id, string $cancelAction): void
+    {
+        $this->sendProviderGuide(
+            $user,
+            $id > 0 ? 'pay_robokassa_kz_step_keys_edit' : 'pay_robokassa_kz_step_keys',
+            'pay_robokassa_kz_bold_terms',
+            $this->robokassaKzWebhookUrl(),
+            'Robokassa KZ',
+            'https://robokassa.kz',
+            $cancelAction,
+            'fitness24x7:mWEE8kjUMQSI6Ts9b92L:t1rjI0YUCGX01FA5eXaZ',
+        );
+    }
+
+    private function saveRobokassaKzCredentials(int $user, array $session, array $message, string $text): void
+    {
+        $this->deleteAdminCredentialMessage($user, $message, $text);
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'));
+
+            return;
+        }
+        $raw = trim($text);
+        $parts = explode(':', $raw);
+        $login = isset($parts[0]) ? trim($parts[0]) : '';
+        $password1 = isset($parts[1]) ? trim($parts[1]) : '';
+        $password2 = isset($parts[2]) ? trim($parts[2]) : '';
+        if (count($parts) !== 3
+            || str_contains($raw, "\n")
+            || ! preg_match('/^[A-Za-z0-9._-]{2,128}$/D', $login)
+            || ! preg_match('/^\S{6,255}$/D', $password1)
+            || ! preg_match('/^\S{6,255}$/D', $password2)) {
+            $cancelAction = ($session['mode'] ?? 'create') === 'edit' && ! empty($session['id'])
+                ? 'ps_view:'.(int) $session['id']
+                : 'ps_cat:services';
+            $this->send($user, $this->adminUi($user, 'pay_robokassa_kz_keys_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+        $sealed = $this->sealRobokassaKzCredentials(['apiKey' => $login, 'secret' => $password1, 'extra1' => $password2]);
+        $this->persistEncryptedPaymentSystem($user, $session, 'robokassa_kz', $sealed, $login, $password1, ['extra1' => $password2]);
+    }
+
     private function manualOpenChatButton(int $adminUser, int $buyerId, ?string $username): array
     {
         $clean = trim((string) $username, "@ \t\n\r");
@@ -2467,6 +2577,11 @@ trait CheckoutAdministration
     private function yoomoneyOrderCard(int $user, int $orderId): void
     {
         $this->providerOrderCard($user, 'yoomoney_orders', $orderId);
+    }
+
+    private function robokassaKzOrderCard(int $user, int $orderId): void
+    {
+        $this->providerOrderCard($user, 'robokassa_kz_orders', $orderId);
     }
 
     private function externalState(int $user, string $state): string

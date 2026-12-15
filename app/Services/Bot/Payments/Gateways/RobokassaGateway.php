@@ -28,18 +28,80 @@ class RobokassaGateway extends Gateway
         ]];
     }
 
-    public static function callback(string $provider, array $keys, string $raw, array $server, array $query, Closure $request, Closure $find): array
+    /** Build a direct Robokassa MD5 payment URL for in-bot tariff checkout. */
+    public static function createPaymentUrl(string $provider, array $keys, array $order): array
+    {
+        $ref = (string) ($order['reference'] ?? '');
+        $id = (string) ($keys['apiKey'] ?? '');
+        $password1 = (string) ($keys['secret'] ?? '');
+        if ($ref === '' || $id === '' || $password1 === '') {
+            return ['id' => '', 'url' => ''];
+        }
+        $amount = CheckoutService::textAmount((int) $order['cents']);
+        $gateway = (string) random_int(100000000, 2147483647);
+        $country = $provider === 'robokassa_ru' ? 'ru' : 'kz';
+        $signature = md5(implode(':', [$id, $amount, $gateway, $password1, 'Shp_order='.$ref]));
+        $query = http_build_query([
+            'MerchantLogin' => $id,
+            'OutSum' => $amount,
+            'InvId' => $gateway,
+            'Description' => mb_substr((string) ($order['title'] ?? ''), 0, 100),
+            'Encoding' => 'utf-8',
+            'Shp_order' => $ref,
+            'SignatureValue' => $signature,
+        ], '', '&', PHP_QUERY_RFC3986);
+
+        return ['id' => $gateway, 'url' => "https://auth.robokassa.{$country}/Merchant/Index.aspx?{$query}"];
+    }
+
+    /** Verify a Robokassa Result URL callback (MD5 or SHA-256) and build the required OK{InvId} acknowledgment. */
+    public static function verifyCallback(array $keys, string $raw): array
     {
         $data = self::postFields($raw);
-        $amount = $data['OutSum'] ?? '';
-        $invoice = $data['InvId'] ?? '';
-        $ref = $data['Shp_order'] ?? '';
-        $signature = hash('sha256', implode(':', [$amount, $invoice, $keys['extra1'], 'Shp_order='.$ref]));
-        if (! ctype_digit($invoice) || ! hash_equals($signature, strtolower($data['SignatureValue'] ?? ''))) {
+        $amount = (string) ($data['OutSum'] ?? '');
+        $invoice = (string) ($data['InvId'] ?? '');
+        $ref = (string) ($data['Shp_order'] ?? '');
+        $password2 = (string) ($keys['extra1'] ?? '');
+        $received = strtolower((string) ($data['SignatureValue'] ?? ''));
+        $base = implode(':', [$amount, $invoice, $password2, 'Shp_order='.$ref]);
+        $validMd5 = hash_equals(md5($base), $received);
+        $validSha256 = hash_equals(hash('sha256', $base), $received);
+        if (! ctype_digit($invoice) || $password2 === '' || (! $validMd5 && ! $validSha256)) {
             self::invalid();
         }
 
-        return self::acknowledgment('OK'.$invoice) + self::signal($invoice, $ref, CheckoutService::cents($amount),
-            PaymentGateways::CURRENCIES[$provider], $invoice);
+        return ['event' => $data] + self::acknowledgment('OK'.$invoice);
+    }
+
+    /** Normalize a verified Robokassa callback payload into an in-bot order signal. */
+    public static function event(string $provider, array $data): array
+    {
+        $amount = (string) ($data['OutSum'] ?? '');
+        $invoice = (string) ($data['InvId'] ?? '');
+        $ref = (string) ($data['Shp_order'] ?? '');
+        $cents = CheckoutService::cents($amount);
+        if ($ref === '' || $invoice === '' || $cents === null) {
+            return [];
+        }
+
+        return [
+            'kind' => 'paid',
+            'ref' => $ref,
+            'gateway' => $invoice,
+            'payment' => $invoice,
+            'cents' => $cents,
+            'currency' => PaymentGateways::CURRENCIES[$provider] ?? 'KZT',
+        ];
+    }
+
+    public static function callback(string $provider, array $keys, string $raw, array $server, array $query, Closure $request, Closure $find): array
+    {
+        $verified = self::verifyCallback($keys, $raw);
+        $ack = ['ack' => $verified['ack'], 'type' => $verified['type']];
+        $signal = self::event($provider, $verified['event']);
+
+        return $ack + ($signal !== []
+            ? self::signal($signal['gateway'], $signal['ref'], $signal['cents'], $signal['currency'], $signal['payment'])
+            : []);
     }
 }
