@@ -283,6 +283,13 @@ return [
     'freedompay_uz_invoice_failed' => '⚠️ Impossible de créer une facture FreedomPay UZ pour le moment. Réessayez plus tard ou contactez le support.',
     'freedompay_uz_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
     'freedompay_uz_order_refunded' => '↩️ Cette commande a été remboursée.',
+    'yoomoney_buyer_invoice' => "💳 Paiement via :payment\n\nProduit : :product\nTarif : :tariff\nMontant : :amount\n\nAppuyez sur le bouton ci-dessous pour payer via ЮMoney, puis attendez la confirmation ou appuyez sur « Vérifier le paiement ».",
+    'yoomoney_btn_pay' => '💳 Payer :amount',
+    'yoomoney_btn_check' => '🔄 Vérifier le paiement',
+    'yoomoney_payment_pending' => 'Le paiement n’est pas encore arrivé. Terminez le paiement dans ЮMoney et réessayez dans quelques secondes.',
+    'yoomoney_invoice_failed' => '⚠️ Impossible de créer un paiement ЮMoney pour le moment. Réessayez plus tard ou contactez le support.',
+    'yoomoney_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
+    'yoomoney_order_refunded' => '↩️ Cette commande a été remboursée.',
     'tariff_visibility_unavailable' => "🔒 Cette offre tarifaire est actuellement indisponible.\n\nElle est masquée pour votre compte selon les paramètres de visibilité. Consultez les autres offres disponibles ou contactez le support.",
     'no_visible_tariffs' => 'ℹ️ Aucune offre tarifaire n’est actuellement disponible pour votre compte sur ce produit.',
 ];

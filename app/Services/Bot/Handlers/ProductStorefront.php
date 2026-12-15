@@ -13,6 +13,7 @@ use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
+use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
 use App\Services\Bot\Payments\OrderEmailMode;
 use App\Services\Bot\Telegram\TelegramError;
 use Illuminate\Support\Facades\Cache;
@@ -381,6 +382,8 @@ trait ProductStorefront
                     $buttons[] = [$this->button($system['title'], "buy_freedompay_kg:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'freedompay_uz') {
                     $buttons[] = [$this->button($system['title'], "buy_freedompay_uz:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'yoomoney') {
+                    $buttons[] = [$this->button($system['title'], "buy_yoomoney:{$tariffId}.{$system['id']}{$suffix}")];
                 }
             }
             if ($tariff['currency'] !== 'XTR' && $this->checkout !== null) {
@@ -390,7 +393,7 @@ trait ProductStorefront
                 if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
-                foreach (['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'] as $hostedProvider) {
+                foreach (['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'] as $hostedProvider) {
                     if ($this->hasProviderSystemForCurrency($hostedProvider, $tariff['currency'], $payable > 0 ? $payable : 100)) {
                         unset($available[$hostedProvider]);
                     }
@@ -1295,6 +1298,30 @@ trait ProductStorefront
         );
     }
 
+    /** Create a YooMoney QuickPay link for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginYooMoneyTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
+    {
+        $botUser = $this->botUsername();
+        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
+
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'yoomoney',
+            'yoomoney_orders',
+            'ym_',
+            fn (array $system): ?array => $this->unsealYooMoneyCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->yoomoneyChargeForTariff($system, $currency, $amount),
+            static fn (array $keys, array $order): array => YooMoneyGateway::createPaymentUrl($keys, $order, $returnUrl),
+            'yoomoney_check',
+            'yoomoney_buyer_invoice',
+            'yoomoney_btn_pay',
+            'yoomoney_btn_check',
+            'yoomoney_invoice_failed',
+            $skipEmail,
+        );
+    }
+
     private function checkProviderOrder(
         int $user,
         int $orderId,
@@ -1494,6 +1521,20 @@ trait ProductStorefront
         );
     }
 
+    private function checkYooMoneyOrder(int $user, int $orderId): void
+    {
+        $this->checkProviderOrder(
+            $user,
+            $orderId,
+            'yoomoney_orders',
+            static fn (): ?array => null,
+            fn (array $signal): array => $this->applyVerifiedYooMoneySignal($signal),
+            'yoomoney_payment_pending',
+            'yoomoney_order_expired',
+            'yoomoney_order_refunded',
+        );
+    }
+
     private function applyVerifiedCryptoSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('crypto_orders', 'crypto_order', 'crypto_purchase', 'crypto', 'crypto_bot', $signal);
@@ -1529,6 +1570,11 @@ trait ProductStorefront
         return $this->applyVerifiedProviderSignal('freedompay_uz_orders', 'freedompay_uz_order', 'freedompay_uz_purchase', 'freedompay_uz', 'freedompay_uz_bot', $signal);
     }
 
+    private function applyVerifiedYooMoneySignal(array $signal): array
+    {
+        return $this->applyVerifiedProviderSignal('yoomoney_orders', 'yoomoney_order', 'yoomoney_purchase', 'yoomoney', 'yoomoney_bot', $signal);
+    }
+
     /** Atomically settle a verified provider payment, expiration, or refund signal for an in-bot order. */
     private function applyVerifiedProviderSignal(
         string $table,
@@ -1540,7 +1586,7 @@ trait ProductStorefront
     ): array {
         $kind = (string) ($signal['kind'] ?? '');
         $ref = (string) ($signal['ref'] ?? '');
-        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders', 'freedompay_kg_orders', 'freedompay_uz_orders'], true);
+        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders', 'freedompay_kg_orders', 'freedompay_uz_orders', 'yoomoney_orders'], true);
         $allowedKinds = $supportsFullLifecycle ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
         if ($ref === '' || ! in_array($kind, $allowedKinds, true)) {
             return ['status' => 'ignored'];

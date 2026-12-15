@@ -25,3 +25,4 @@ Route::post('webhooks/paypal/{store}', [ProviderWebhookController::class, 'paypa
 Route::post('webhooks/freedompay_kz/{store}', [ProviderWebhookController::class, 'freedompayKz'])->name('bot.webhooks.freedompay_kz');
 Route::post('webhooks/freedompay_kg/{store}', [ProviderWebhookController::class, 'freedompayKg'])->name('bot.webhooks.freedompay_kg');
 Route::post('webhooks/freedompay_uz/{store}', [ProviderWebhookController::class, 'freedompayUz'])->name('bot.webhooks.freedompay_uz');
+Route::post('webhooks/yoomoney/{store}', [ProviderWebhookController::class, 'yoomoney'])->name('bot.webhooks.yoomoney');

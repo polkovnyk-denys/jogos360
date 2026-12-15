@@ -16,6 +16,7 @@ use App\Services\Bot\Payments\Gateways\FreedomPayUzGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
+use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
 use App\Services\Bot\Payments\PaymentGateways;
 use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
@@ -57,6 +58,8 @@ trait CheckoutAdministration
     private const FREEDOMPAY_KG_CURRENCIES = FreedomPayKgGateway::CURRENCIES;
 
     private const FREEDOMPAY_UZ_CURRENCIES = FreedomPayUzGateway::CURRENCIES;
+
+    private const YOOMONEY_CURRENCIES = YooMoneyGateway::CURRENCIES;
 
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
@@ -112,6 +115,12 @@ trait CheckoutAdministration
             'default_title' => 'FreedomPay UZ',
             'default_currency' => 'UZS',
             'currencies' => self::FREEDOMPAY_UZ_CURRENCIES,
+        ],
+        'yoomoney' => [
+            'name' => 'ЮMoney',
+            'default_title' => 'ЮMoney',
+            'default_currency' => 'RUB',
+            'currencies' => self::YOOMONEY_CURRENCIES,
         ],
     ];
 
@@ -285,7 +294,7 @@ trait CheckoutAdministration
         $this->saveSession($user, null);
         $providers = match ($category) {
             'crypto' => ['crypto'],
-            'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'],
+            'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'],
             default => [],
         };
         if ($providers === []) {
@@ -346,6 +355,11 @@ trait CheckoutAdministration
         }
         if ($provider === 'freedompay_uz') {
             $this->beginFreedomPayUzCreate($user);
+
+            return;
+        }
+        if ($provider === 'yoomoney') {
+            $this->beginYooMoneyCreate($user);
 
             return;
         }
@@ -439,7 +453,7 @@ trait CheckoutAdministration
 
             return;
         }
-        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'], true)) {
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
             $webhookSegment = $system['provider'] === 'crypto' ? 'cryptobot' : $system['provider'];
             $text = $header.$this->adminUi($user, 'pay_ps_crypto_card', [
                 'type' => $typeName,
@@ -902,7 +916,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'], true)) {
+        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -945,7 +959,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'], true)) {
+        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -1003,7 +1017,7 @@ trait CheckoutAdministration
             $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND payment_system_id = ?', [$id]);
             $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
         });
-        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'], true)
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)
             && $this->checkout !== null
             && ! $this->hasAnyPaymentSystem($system['provider'])) {
             $this->checkout->setProviderEnabled($system['provider'], false);
@@ -1128,6 +1142,16 @@ trait CheckoutAdministration
         return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
     }
 
+    /** @return ?array{currency: string, amount: int, converted: bool} */
+    private function yoomoneyChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
+    {
+        if ($this->unsealYooMoneyCredentials($system) === null) {
+            return null;
+        }
+
+        return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
+    }
+
     private function formatConvertedChargeLabel(array $charge, string $sourceCurrency, int $sourceAmount): string
     {
         $payableText = $this->formatMoneyAmount($charge['currency'], $charge['amount']);
@@ -1154,6 +1178,7 @@ trait CheckoutAdministration
             'freedompay_kz' => $this->freedompayKzChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'freedompay_kg' => $this->freedompayKgChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'freedompay_uz' => $this->freedompayUzChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
+            'yoomoney' => $this->yoomoneyChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'stars' => $this->starsPaymentAmountForTariffCurrency($system, $currency, max(1, $referenceAmount)) !== null,
             default => in_array($currency, $currencies, true),
         };
@@ -1441,6 +1466,21 @@ trait CheckoutAdministration
         return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
     }
 
+    /** @param array{apiKey: string, secret: string} $credentials */
+    private function sealYooMoneyCredentials(array $credentials): string
+    {
+        return $this->sealJsonCredentials([
+            'apiKey' => $credentials['apiKey'],
+            'secret' => $credentials['secret'],
+        ]);
+    }
+
+    /** @return ?array{apiKey: string, secret: string} */
+    private function unsealYooMoneyCredentials(array $system): ?array
+    {
+        return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
+    }
+
     private function providerWebhookUrl(string $segment): string
     {
         $base = BotConfig::webhookUrl() ?: (string) config('app.url', '');
@@ -1490,6 +1530,11 @@ trait CheckoutAdministration
     private function freedompayUzWebhookUrl(): string
     {
         return $this->providerWebhookUrl('freedompay_uz');
+    }
+
+    private function yoomoneyWebhookUrl(): string
+    {
+        return $this->providerWebhookUrl('yoomoney');
     }
 
     private function cryptoSupportUrl(): string
@@ -1580,6 +1625,7 @@ trait CheckoutAdministration
         string $providerUrl,
         string $cancelAction,
         ?string $quoteBlock = null,
+        array $extraLinks = [],
     ): void {
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
@@ -1600,6 +1646,15 @@ trait CheckoutAdministration
             ?? TelegramApi::inlineEntity($text, $providerLinkText, 'text_link', $providerUrl);
         if ($providerLink !== null) {
             $entities[] = $providerLink;
+        }
+        foreach ($extraLinks as $linkText => $linkUrl) {
+            if ($linkText === '' || $linkUrl === '') {
+                continue;
+            }
+            $extraEntity = TelegramApi::inlineEntity($text, $linkText, 'text_link', $linkUrl);
+            if ($extraEntity !== null) {
+                $entities[] = $extraEntity;
+            }
         }
         $supportLink = TelegramApi::inlineEntity($text, $supportWord, 'text_link', $this->cryptoSupportUrl());
         if ($supportLink !== null) {
@@ -1715,7 +1770,7 @@ trait CheckoutAdministration
     private function beginProviderKeysEdit(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
-        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz'], true)) {
+        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney'], true)) {
             $this->checkoutSettings($user);
 
             return;
@@ -1750,6 +1805,12 @@ trait CheckoutAdministration
         if ($system['provider'] === 'freedompay_uz') {
             $this->saveSession($user, ['type' => 'ps_freedompay_uz_keys', 'mode' => 'edit', 'id' => $id]);
             $this->sendFreedomPayUzInstructionPrompt($user, $id, "ps_view:{$id}");
+
+            return;
+        }
+        if ($system['provider'] === 'yoomoney') {
+            $this->saveSession($user, ['type' => 'ps_yoomoney_keys', 'mode' => 'edit', 'id' => $id]);
+            $this->sendYooMoneyInstructionPrompt($user, $id, "ps_view:{$id}");
 
             return;
         }
@@ -2078,6 +2139,62 @@ trait CheckoutAdministration
         $this->persistEncryptedPaymentSystem($user, $session, 'freedompay_uz', $sealed, $merchantId, $secret);
     }
 
+    private function beginYooMoneyCreate(int $user): void
+    {
+        if (! $this->requireProjectKey($user, 'ps_cat:services')) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_yoomoney_keys', 'mode' => 'create']);
+        $this->sendYooMoneyInstructionPrompt($user, 0, 'ps_cat:services');
+    }
+
+    private function sendYooMoneyInstructionPrompt(int $user, int $id, string $cancelAction): void
+    {
+        $this->sendProviderGuide(
+            $user,
+            $id > 0 ? 'pay_yoomoney_step_keys_edit' : 'pay_yoomoney_step_keys',
+            'pay_yoomoney_bold_terms',
+            $this->yoomoneyWebhookUrl(),
+            'ЮMoney',
+            'https://yoomoney.ru',
+            $cancelAction,
+            '4111116744723509:tKuSM410BmG97Qp3gl7G6HJ3',
+            [
+                $this->adminUi($user, 'pay_yoomoney_notifications_link_text') => 'https://yoomoney.ru/transfer/myservices/http-notification',
+            ],
+        );
+    }
+
+    private function saveYooMoneyCredentials(int $user, array $session, array $message, string $text): void
+    {
+        $this->deleteAdminCredentialMessage($user, $message, $text);
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'));
+
+            return;
+        }
+        $raw = trim($text);
+        $parts = explode(':', $raw);
+        $wallet = isset($parts[0]) ? trim($parts[0]) : '';
+        $secret = isset($parts[1]) ? trim($parts[1]) : '';
+        if (count($parts) !== 2
+            || str_contains($raw, "\n")
+            || ! preg_match('/^[0-9]{11,20}$/D', $wallet)
+            || ! preg_match('/^[A-Za-z0-9+\/=_-]{8,255}$/D', $secret)) {
+            $cancelAction = ($session['mode'] ?? 'create') === 'edit' && ! empty($session['id'])
+                ? 'ps_view:'.(int) $session['id']
+                : 'ps_cat:services';
+            $this->send($user, $this->adminUi($user, 'pay_yoomoney_keys_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+        $sealed = $this->sealYooMoneyCredentials(['apiKey' => $wallet, 'secret' => $secret]);
+        $this->persistEncryptedPaymentSystem($user, $session, 'yoomoney', $sealed, $wallet, $secret);
+    }
+
     private function manualOpenChatButton(int $adminUser, int $buyerId, ?string $username): array
     {
         $clean = trim((string) $username, "@ \t\n\r");
@@ -2345,6 +2462,11 @@ trait CheckoutAdministration
     private function freedompayUzOrderCard(int $user, int $orderId): void
     {
         $this->providerOrderCard($user, 'freedompay_uz_orders', $orderId);
+    }
+
+    private function yoomoneyOrderCard(int $user, int $orderId): void
+    {
+        $this->providerOrderCard($user, 'yoomoney_orders', $orderId);
     }
 
     private function externalState(int $user, string $state): string

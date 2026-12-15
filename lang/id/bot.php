@@ -283,6 +283,13 @@ return [
     'freedompay_uz_invoice_failed' => '⚠️ Tidak dapat membuat tagihan FreedomPay UZ saat ini. Coba lagi nanti atau hubungi dukungan.',
     'freedompay_uz_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'freedompay_uz_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'yoomoney_buyer_invoice' => "💳 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nTotal bayar: :amount\n\nKetuk tombol di bawah untuk membayar via ЮMoney, lalu tunggu konfirmasi atau ketuk “Periksa pembayaran”.",
+    'yoomoney_btn_pay' => '💳 Bayar :amount',
+    'yoomoney_btn_check' => '🔄 Periksa pembayaran',
+    'yoomoney_payment_pending' => 'Pembayaran belum masuk. Selesaikan pembayaran di ЮMoney lalu coba lagi beberapa detik kemudian.',
+    'yoomoney_invoice_failed' => '⚠️ Tidak dapat membuat pembayaran ЮMoney saat ini. Coba lagi nanti atau hubungi dukungan.',
+    'yoomoney_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
+    'yoomoney_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
 ];

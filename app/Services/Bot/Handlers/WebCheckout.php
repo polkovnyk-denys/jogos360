@@ -15,6 +15,7 @@ use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
+use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
 use App\Services\Bot\Payments\OrderEmailMode;
 use App\Services\Bot\Payments\PaymentGateways;
 use App\Services\Bot\Telegram\TelegramError;
@@ -251,6 +252,25 @@ trait WebCheckout
             requireSignatureHeader: false,
             server: $server,
             query: $query,
+        );
+    }
+
+    public function handleYooMoneyWebhook(Request $request): Response
+    {
+        return $this->dispatchProviderPaymentWebhook(
+            'yoomoney',
+            $request->getContent(),
+            'body',
+            function (array $system, string $raw): ?array {
+                $keys = $this->unsealYooMoneyCredentials($system);
+
+                return $keys !== null ? YooMoneyGateway::verifyCallback($keys, $raw) : null;
+            },
+            static fn (array $event): array => YooMoneyGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedYooMoneySignal($signal),
+            requireSignatureHeader: false,
+            server: $request->server->all(),
+            query: $request->query->all(),
         );
     }
 

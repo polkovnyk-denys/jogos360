@@ -283,6 +283,13 @@ return [
     'freedompay_uz_invoice_failed' => '⚠️ Could not create a FreedomPay UZ invoice right now. Please try again later or contact support.',
     'freedompay_uz_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
     'freedompay_uz_order_refunded' => '↩️ This order was refunded.',
+    'yoomoney_buyer_invoice' => "💳 Payment via :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nTap the button below to pay via ЮMoney, then wait for confirmation or tap “Check payment”.",
+    'yoomoney_btn_pay' => '💳 Pay :amount',
+    'yoomoney_btn_check' => '🔄 Check payment',
+    'yoomoney_payment_pending' => 'Payment has not arrived yet. Finish paying in ЮMoney and tap Check payment again in a few seconds.',
+    'yoomoney_invoice_failed' => '⚠️ Could not create a ЮMoney payment right now. Please try again later or contact support.',
+    'yoomoney_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
+    'yoomoney_order_refunded' => '↩️ This order was refunded.',
     'tariff_visibility_unavailable' => "🔒 This tariff plan is currently unavailable.\n\nIt is hidden for your account by the visibility settings. Check other available plans or contact support.",
     'no_visible_tariffs' => 'ℹ️ There are currently no tariff plans available for your account on this product.',
 ];
