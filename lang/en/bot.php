@@ -276,6 +276,13 @@ return [
     'freedompay_kg_invoice_failed' => '⚠️ Could not create a FreedomPay KG invoice right now. Please try again later or contact support.',
     'freedompay_kg_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
     'freedompay_kg_order_refunded' => '↩️ This order was refunded.',
+    'freedompay_uz_buyer_invoice' => "💳 Payment via :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nTap the button below to pay via FreedomPay UZ, then wait for confirmation or tap “Check payment”.",
+    'freedompay_uz_btn_pay' => '💳 Pay :amount',
+    'freedompay_uz_btn_check' => '🔄 Check payment',
+    'freedompay_uz_payment_pending' => 'Payment has not arrived yet. Finish paying in FreedomPay UZ and tap Check payment again in a few seconds.',
+    'freedompay_uz_invoice_failed' => '⚠️ Could not create a FreedomPay UZ invoice right now. Please try again later or contact support.',
+    'freedompay_uz_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
+    'freedompay_uz_order_refunded' => '↩️ This order was refunded.',
     'tariff_visibility_unavailable' => "🔒 This tariff plan is currently unavailable.\n\nIt is hidden for your account by the visibility settings. Check other available plans or contact support.",
     'no_visible_tariffs' => 'ℹ️ There are currently no tariff plans available for your account on this product.',
 ];

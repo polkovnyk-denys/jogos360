@@ -53,6 +53,13 @@ final class ProviderWebhookController
         return $bot !== null ? $bot->handleFreedomPayKgWebhook($request) : response('', 404);
     }
 
+    public function freedompayUz(Request $request, string $store, BotApplication $application): Response
+    {
+        $bot = $this->resolveBot($store, $application);
+
+        return $bot !== null ? $bot->handleFreedomPayUzWebhook($request) : response('', 404);
+    }
+
     private function resolveBot(string $store, BotApplication $application): ?CourseBot
     {
         if ($store === 'main') {

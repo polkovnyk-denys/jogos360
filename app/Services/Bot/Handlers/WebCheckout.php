@@ -232,6 +232,28 @@ trait WebCheckout
         );
     }
 
+    public function handleFreedomPayUzWebhook(Request $request): Response
+    {
+        $server = $request->server->all();
+        $query = $request->query->all();
+
+        return $this->dispatchProviderPaymentWebhook(
+            'freedompay_uz',
+            $request->getContent(),
+            'body',
+            function (array $system, string $raw) use ($server, $query): ?array {
+                $keys = $this->unsealFreedomPayUzCredentials($system);
+
+                return $keys !== null ? FreedomPayGateway::verifyCallback($keys, $raw, $server, $query) : null;
+            },
+            static fn (array $event): array => FreedomPayGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedFreedomPayUzSignal($signal),
+            requireSignatureHeader: false,
+            server: $server,
+            query: $query,
+        );
+    }
+
     private function dispatchProviderPaymentWebhook(
         string $provider,
         string $raw,

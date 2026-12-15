@@ -276,6 +276,13 @@ return [
     'freedompay_kg_invoice_failed' => '⚠️ Nie udało się utworzyć płatności w FreedomPay KG. Spróbuj później lub skontaktuj się z pomocą.',
     'freedompay_kg_order_expired' => '⏳ Ważność rachunku wygasła. Utwórz nową płatność na stronie planu.',
     'freedompay_kg_order_refunded' => '↩️ To zamówienie zostało zwrócone.',
+    'freedompay_uz_buyer_invoice' => "💳 Płatność przez :payment\n\nProdukt: :product\nPlan: :tariff\nKwota: :amount\n\nNaciśnij przycisk poniżej, aby zapłacić przez FreedomPay UZ, a następnie poczekaj na potwierdzenie lub kliknij „Sprawdź płatność”.",
+    'freedompay_uz_btn_pay' => '💳 Zapłać :amount',
+    'freedompay_uz_btn_check' => '🔄 Sprawdź płatność',
+    'freedompay_uz_payment_pending' => 'Płatność jeszcze nie dotarła. Dokończ płatność w FreedomPay UZ i spróbuj ponownie za kilka sekund.',
+    'freedompay_uz_invoice_failed' => '⚠️ Nie udało się utworzyć płatności w FreedomPay UZ. Spróbuj później lub skontaktuj się z pomocą.',
+    'freedompay_uz_order_expired' => '⏳ Ważność rachunku wygasła. Utwórz nową płatność na stronie planu.',
+    'freedompay_uz_order_refunded' => '↩️ To zamówienie zostało zwrócone.',
     'tariff_visibility_unavailable' => "🔒 Ten plan taryfowy jest obecnie niedostępny.\n\nJest ukryty dla Twojego konta przez ustawienia widoczności. Sprawdź inne dostępne plany lub napisz do wsparcia.",
     'no_visible_tariffs' => 'ℹ️ Dla Twojego konta nie ma obecnie dostępnych planów taryfowych dla tego produktu.',
 ];
