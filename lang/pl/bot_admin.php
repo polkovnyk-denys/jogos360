@@ -304,6 +304,8 @@ return [
     'btn_msg_reset' => '♻️ Resetuj',
     'btn_msg_del_media' => '💿 Usuń media',
     'btn_msg_preview' => '🖥️ Podgląd',
+    'btn_msg_required' => '🔒 Wymagane',
+    'btn_msg_optional' => '✉️ Opcjonalne',
     'msg_edit_hint_legal' => 'Wyślij tekst, dokument lub link HTTPS.',
     'msg_edit_hint_media' => 'Wyślij tekst, media lub link HTTPS.',
     'msg_too_long' => 'Wyślij tekst do 4000 znaków.',

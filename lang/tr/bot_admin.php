@@ -310,6 +310,8 @@ return [
     'btn_msg_reset' => '♻️ Sıfırla',
     'btn_msg_del_media' => '💿 Medyayı sil',
     'btn_msg_preview' => '🖥️ Önizleme',
+    'btn_msg_required' => '🔒 Zorunlu',
+    'btn_msg_optional' => '✉️ İsteğe bağlı',
     'msg_edit_hint_legal' => 'Metin, belge (PDF/dosya) veya belge/site HTTPS bağlantısı gönderin.',
     'msg_edit_hint_media' => 'Metin, fotoğraf, video, animasyon, belge, sesli mesaj veya HTTPS bağlantısı gönderin. Açıklamasız medya gönderirseniz metin varsayılan kalır.',
     'msg_too_long' => '4000 karaktere kadar metin gönderin.',

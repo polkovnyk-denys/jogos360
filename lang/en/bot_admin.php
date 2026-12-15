@@ -304,6 +304,8 @@ return [
     'btn_msg_reset' => '♻️ Reset',
     'btn_msg_del_media' => '💿 Remove media',
     'btn_msg_preview' => '🖥️ Preview',
+    'btn_msg_required' => '🔒 Required',
+    'btn_msg_optional' => '✉️ Optional',
     'msg_edit_hint_legal' => 'Send text, a document (PDF/file), or an HTTPS link to a document/site.',
     'msg_edit_hint_media' => 'Send text, photo, video, animation, document, voice, or HTTPS link. Sending media without caption keeps the default text.',
     'msg_too_long' => 'Send text up to 4000 characters.',

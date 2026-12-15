@@ -325,17 +325,21 @@ trait BotMessages
         $buttons = [
             [$this->button($this->adminUi($user, 'btn_msg_edit'), "cb_msg_edit:{$slot}.{$locale}"), $this->button($this->adminUi($user, 'btn_msg_reset'), "cb_msg_reset:{$slot}.{$locale}")],
         ];
-        if (($row['media_kind'] ?? '') !== '') {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_del_media'), "cb_msg_del_media:{$slot}.{$locale}"), $this->button($this->adminUi($user, 'btn_msg_preview'), "cb_msg_preview:{$slot}.{$locale}")];
+        $preview = $this->button($this->adminUi($user, 'btn_msg_preview'), "cb_msg_preview:{$slot}.{$locale}");
+        $hasMedia = ($row['media_kind'] ?? '') !== '';
+        if ($slot === 'order_email' && $enabled) {
+            if ($hasMedia) {
+                $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_del_media'), "cb_msg_del_media:{$slot}.{$locale}")];
+            }
+            $required = $this->setting('order_email_required') === '1';
+            $buttons[] = [$preview, $this->button($this->adminUi($user, $required ? 'btn_msg_required' : 'btn_msg_optional'), "cb_msg_required:{$locale}")];
+        } elseif ($hasMedia) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_del_media'), "cb_msg_del_media:{$slot}.{$locale}"), $preview];
         } else {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_preview'), "cb_msg_preview:{$slot}.{$locale}")];
+            $buttons[] = [$preview];
         }
         if ($slot === 'tariff_plans') {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_delay', ['delay' => $delayLabel]), "cb_msg_delay:{$slot}.{$locale}")];
-        }
-        if ($slot === 'order_email' && $enabled) {
-            $required = $this->setting('order_email_required') === '1';
-            $buttons[] = [$this->button($this->adminUi($user, $required ? 'email_required' : 'email_optional'), "cb_msg_required:{$locale}")];
         }
         if ($this->canDisableSlot($slot)) {
             $buttons[] = [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_msg_toggle:{$slot}.{$locale}")];

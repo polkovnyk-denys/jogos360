@@ -442,7 +442,14 @@ final class BotTest extends TestCase
         $invoices = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendInvoice'));
 
         $push($this->telegramCallback(17, 'cb_msg_slot:order_email.ru', 1));
-        $this->assertContains('cb_msg_required:ru', array_column($buttons(), 'callback_data'));
+        $this->assertSame(
+            ['🖥️ Предпросмотр', '✉️ Необязательное'],
+            array_column($last()['reply_markup']['inline_keyboard'][1], 'text'),
+        );
+        $this->assertSame(
+            ['cb_msg_preview:order_email.ru', 'cb_msg_required:ru'],
+            array_column($last()['reply_markup']['inline_keyboard'][1], 'callback_data'),
+        );
         $push($this->telegramCallback(51, 'tariff:1', 2));
         $this->assertStringNotContainsString('электронную почту', $last()['text']);
         $push($this->telegramCallback(51, 'buy_tariff:1', 3));
@@ -452,7 +459,10 @@ final class BotTest extends TestCase
 
         // A button issued before the author made email mandatory cannot bypass the new rule.
         $push($this->telegramCallback(17, 'cb_msg_required:ru', 4));
-        $this->assertContains('🔒 Почта обязательна', array_column($buttons(), 'text'));
+        $this->assertSame(
+            ['🖥️ Предпросмотр', '🔒 Обязательное'],
+            array_column($last()['reply_markup']['inline_keyboard'][1], 'text'),
+        );
         $push($this->telegramCallback(51, $skip, 5));
         $push($this->message(51, 'bad-address', 6));
         $this->assertSame(['tariff:1'], array_column($buttons(), 'callback_data'));

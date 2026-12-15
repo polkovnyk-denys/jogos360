@@ -304,6 +304,8 @@ return [
     'btn_msg_reset' => '♻️ កំណត់ឡើងវិញ',
     'btn_msg_del_media' => '💿 លុបមេឌៀ',
     'btn_msg_preview' => '🖥️ មើលជាមុន',
+    'btn_msg_required' => '🔒 ចាំបាច់',
+    'btn_msg_optional' => '✉️ ជាជម្រើស',
     'msg_edit_hint_legal' => 'ផ្ញើអត្ថបទ ឯកសារ ឬតំណ HTTPS។',
     'msg_edit_hint_media' => 'ផ្ញើអត្ថបទ រូប វីដេអូ ឯកសារ ឬតំណ HTTPS។',
     'msg_too_long' => 'ផ្ញើអត្ថបទរហូតដល់ 4000 តួអក្សរ។',

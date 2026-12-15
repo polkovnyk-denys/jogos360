@@ -304,6 +304,8 @@ return [
     'btn_msg_reset' => '♻️ Restablecer',
     'btn_msg_del_media' => '💿 Quitar multimedia',
     'btn_msg_preview' => '🖥️ Vista previa',
+    'btn_msg_required' => '🔒 Obligatorio',
+    'btn_msg_optional' => '✉️ Opcional',
     'msg_edit_hint_legal' => 'Envía texto, un documento (PDF/archivo) o un enlace HTTPS.',
     'msg_edit_hint_media' => 'Envía texto, foto, vídeo, animación, documento, voz o enlace HTTPS. Sin texto se mantiene el predeterminado.',
     'msg_too_long' => 'Envía texto de hasta 4000 caracteres.',

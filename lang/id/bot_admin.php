@@ -304,6 +304,8 @@ return [
     'btn_msg_reset' => '♻️ Atur ulang',
     'btn_msg_del_media' => '💿 Hapus media',
     'btn_msg_preview' => '🖥️ Pratinjau',
+    'btn_msg_required' => '🔒 Wajib',
+    'btn_msg_optional' => '✉️ Opsional',
     'msg_edit_hint_legal' => 'Kirim teks, dokumen (PDF/file), atau tautan HTTPS.',
     'msg_edit_hint_media' => 'Kirim teks, media, atau tautan HTTPS.',
     'msg_too_long' => 'Kirim teks hingga 4000 karakter.',
