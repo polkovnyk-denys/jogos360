@@ -2261,9 +2261,8 @@ final class BotTest extends TestCase
         $this->assertSame(['💡 Уведомления', '🔐 Статус: Закрытый'], array_column($card['reply_markup']['inline_keyboard'][1], 'text'));
         $this->assertSame(['💿 Добавить медиа', '📄 Добавить описание'], array_column($card['reply_markup']['inline_keyboard'][2], 'text'));
         $this->assertSame(['📝 Название', '🖥️ Предпросмотр'], array_column($card['reply_markup']['inline_keyboard'][3], 'text'));
-        $this->assertSame(['⚙️ Почта как в настройках бота'], array_column($card['reply_markup']['inline_keyboard'][4], 'text'));
-        $this->assertSame(['⛔ Удалить'], array_column($card['reply_markup']['inline_keyboard'][5], 'text'));
-        $this->assertSame(['← Назад'], array_column($card['reply_markup']['inline_keyboard'][6], 'text'));
+        $this->assertSame(['⛔ Удалить'], array_column($card['reply_markup']['inline_keyboard'][4], 'text'));
+        $this->assertSame(['← Назад'], array_column($card['reply_markup']['inline_keyboard'][5], 'text'));
 
         // Inside Product #1 -> Resources, create Resource #1 ("Курс по растяжке") & add lesson
         $push($this->telegramCallback(501, "p{$projectId}|prod_resources:1.0", 10));

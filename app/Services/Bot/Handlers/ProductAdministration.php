@@ -222,10 +222,6 @@ trait ProductAdministration
                 $this->button($this->adminUi($user, 'btn_prod_preview'), "prod_preview:{$id}"),
             ],
         ];
-        if ($this->isSlotEnabled('order_email')) {
-            $mode = $this->setting("product_email_{$id}", 'default');
-            $buttons[] = [$this->button($this->adminUi($user, 'email_'.$mode), "prod_email:{$id}")];
-        }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "prod_delete:{$id}")];
         $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'products:0')];
 
