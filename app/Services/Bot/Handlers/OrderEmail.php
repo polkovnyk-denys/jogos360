@@ -129,6 +129,7 @@ trait OrderEmail
             'wayforpay' => $this->beginWayForPayTariffCheckout($user, $argument, $skip),
             'paypal' => $this->beginPayPalTariffCheckout($user, $argument, $skip),
             'freedompay_kz' => $this->beginFreedomPayKzTariffCheckout($user, $argument, $skip),
+            'freedompay_kg' => $this->beginFreedomPayKgTariffCheckout($user, $argument, $skip),
         };
 
         return true;

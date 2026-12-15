@@ -269,6 +269,13 @@ return [
     'freedompay_kz_invoice_failed' => '⚠️ Tidak dapat membuat tagihan FreedomPay KZ saat ini. Coba lagi nanti atau hubungi dukungan.',
     'freedompay_kz_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'freedompay_kz_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'freedompay_kg_buyer_invoice' => "💳 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nTotal bayar: :amount\n\nKetuk tombol di bawah untuk membayar via FreedomPay KG, lalu tunggu konfirmasi atau ketuk “Periksa pembayaran”.",
+    'freedompay_kg_btn_pay' => '💳 Bayar :amount',
+    'freedompay_kg_btn_check' => '🔄 Periksa pembayaran',
+    'freedompay_kg_payment_pending' => 'Pembayaran belum masuk. Selesaikan pembayaran di FreedomPay KG lalu coba lagi beberapa detik kemudian.',
+    'freedompay_kg_invoice_failed' => '⚠️ Tidak dapat membuat tagihan FreedomPay KG saat ini. Coba lagi nanti atau hubungi dukungan.',
+    'freedompay_kg_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
+    'freedompay_kg_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
 ];

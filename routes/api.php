@@ -23,3 +23,4 @@ Route::post('webhooks/stripe/{store}', [ProviderWebhookController::class, 'strip
 Route::post('webhooks/wayforpay/{store}', [ProviderWebhookController::class, 'wayforpay'])->name('bot.webhooks.wayforpay');
 Route::post('webhooks/paypal/{store}', [ProviderWebhookController::class, 'paypal'])->name('bot.webhooks.paypal');
 Route::post('webhooks/freedompay_kz/{store}', [ProviderWebhookController::class, 'freedompayKz'])->name('bot.webhooks.freedompay_kz');
+Route::post('webhooks/freedompay_kg/{store}', [ProviderWebhookController::class, 'freedompayKg'])->name('bot.webhooks.freedompay_kg');

@@ -269,6 +269,13 @@ return [
     'freedompay_kz_invoice_failed' => '⚠️ Şu anda FreedomPay KZ faturası oluşturulamadı. Daha sonra tekrar deneyin veya destekle iletişime geçin.',
     'freedompay_kz_order_expired' => '⏳ Faturanın süresi doldu. Tarife sayfasından yeni bir ödeme oluşturun.',
     'freedompay_kz_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
+    'freedompay_kg_buyer_invoice' => "💳 :payment ile ödeme\n\nÜrün: :product\nTarife: :tariff\nTutar: :amount\n\nFreedomPay KG ile ödemek için aşağıdaki düğmeye dokunun, ardından onayı bekleyin veya “Ödemeyi kontrol et” düğmesine dokunun.",
+    'freedompay_kg_btn_pay' => '💳 Öde :amount',
+    'freedompay_kg_btn_check' => '🔄 Ödemeyi kontrol et',
+    'freedompay_kg_payment_pending' => 'Ödeme henüz ulaşmadı. FreedomPay KG ödemesini tamamlayın ve birkaç saniye sonra tekrar deneyin.',
+    'freedompay_kg_invoice_failed' => '⚠️ Şu anda FreedomPay KG faturası oluşturulamadı. Daha sonra tekrar deneyin veya destekle iletişime geçin.',
+    'freedompay_kg_order_expired' => '⏳ Faturanın süresi doldu. Tarife sayfasından yeni bir ödeme oluşturun.',
+    'freedompay_kg_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
     'tariff_visibility_unavailable' => "🔒 Bu tarife planı şu anda kullanılamıyor.\n\nGörünürlük ayarları nedeniyle hesabınız için gizlenmiştir. Diğer uygun planlara göz atın veya desteğe yazın.",
     'no_visible_tariffs' => 'ℹ️ Bu ürün için şu anda hesabınıza uygun bir tarife planı bulunmuyor.',
 ];

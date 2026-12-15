@@ -210,6 +210,28 @@ trait WebCheckout
         );
     }
 
+    public function handleFreedomPayKgWebhook(Request $request): Response
+    {
+        $server = $request->server->all();
+        $query = $request->query->all();
+
+        return $this->dispatchProviderPaymentWebhook(
+            'freedompay_kg',
+            $request->getContent(),
+            'body',
+            function (array $system, string $raw) use ($server, $query): ?array {
+                $keys = $this->unsealFreedomPayKgCredentials($system);
+
+                return $keys !== null ? FreedomPayGateway::verifyCallback($keys, $raw, $server, $query) : null;
+            },
+            static fn (array $event): array => FreedomPayGateway::event($event),
+            fn (array $signal): array => $this->applyVerifiedFreedomPayKgSignal($signal),
+            requireSignatureHeader: false,
+            server: $server,
+            query: $query,
+        );
+    }
+
     private function dispatchProviderPaymentWebhook(
         string $provider,
         string $raw,

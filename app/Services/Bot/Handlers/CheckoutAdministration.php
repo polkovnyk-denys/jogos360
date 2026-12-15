@@ -10,6 +10,7 @@ use App\Services\Bot\CurrencyConverter;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\FreedomPayKgGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayKzGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
@@ -51,6 +52,8 @@ trait CheckoutAdministration
     private const PAYPAL_CURRENCIES = PayPalGateway::CURRENCIES;
 
     private const FREEDOMPAY_KZ_CURRENCIES = FreedomPayKzGateway::CURRENCIES;
+
+    private const FREEDOMPAY_KG_CURRENCIES = FreedomPayKgGateway::CURRENCIES;
 
     private const PAYMENT_SYSTEM_TYPES = [
         'stars' => [
@@ -94,6 +97,12 @@ trait CheckoutAdministration
             'default_title' => 'FreedomPay KZ',
             'default_currency' => 'KZT',
             'currencies' => self::FREEDOMPAY_KZ_CURRENCIES,
+        ],
+        'freedompay_kg' => [
+            'name' => 'FreedomPay KG',
+            'default_title' => 'FreedomPay KG',
+            'default_currency' => 'KGS',
+            'currencies' => self::FREEDOMPAY_KG_CURRENCIES,
         ],
     ];
 
@@ -267,7 +276,7 @@ trait CheckoutAdministration
         $this->saveSession($user, null);
         $providers = match ($category) {
             'crypto' => ['crypto'],
-            'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz'],
+            'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg'],
             default => [],
         };
         if ($providers === []) {
@@ -318,6 +327,11 @@ trait CheckoutAdministration
         }
         if ($provider === 'freedompay_kz') {
             $this->beginFreedomPayKzCreate($user);
+
+            return;
+        }
+        if ($provider === 'freedompay_kg') {
+            $this->beginFreedomPayKgCreate($user);
 
             return;
         }
@@ -411,7 +425,7 @@ trait CheckoutAdministration
 
             return;
         }
-        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz'], true)) {
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg'], true)) {
             $webhookSegment = $system['provider'] === 'crypto' ? 'cryptobot' : $system['provider'];
             $text = $header.$this->adminUi($user, 'pay_ps_crypto_card', [
                 'type' => $typeName,
@@ -874,7 +888,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz'], true)) {
+        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg'], true)) {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -917,7 +931,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz'], true)) {
+        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg'], true)) {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -975,7 +989,7 @@ trait CheckoutAdministration
             $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND payment_system_id = ?', [$id]);
             $this->query('DELETE FROM bot_payment_systems WHERE {{store}} = store_id AND id = ?', [$id]);
         });
-        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz'], true)
+        if (in_array($system['provider'], ['crypto', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg'], true)
             && $this->checkout !== null
             && ! $this->hasAnyPaymentSystem($system['provider'])) {
             $this->checkout->setProviderEnabled($system['provider'], false);
@@ -1080,6 +1094,16 @@ trait CheckoutAdministration
         return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
     }
 
+    /** @return ?array{currency: string, amount: int, converted: bool} */
+    private function freedompayKgChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
+    {
+        if ($this->unsealFreedomPayKgCredentials($system) === null) {
+            return null;
+        }
+
+        return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
+    }
+
     private function formatConvertedChargeLabel(array $charge, string $sourceCurrency, int $sourceAmount): string
     {
         $payableText = $this->formatMoneyAmount($charge['currency'], $charge['amount']);
@@ -1104,6 +1128,7 @@ trait CheckoutAdministration
             'wayforpay' => $this->wayforpayChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'paypal' => $this->paypalChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'freedompay_kz' => $this->freedompayKzChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
+            'freedompay_kg' => $this->freedompayKgChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'stars' => $this->starsPaymentAmountForTariffCurrency($system, $currency, max(1, $referenceAmount)) !== null,
             default => in_array($currency, $currencies, true),
         };
@@ -1361,6 +1386,21 @@ trait CheckoutAdministration
         return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
     }
 
+    /** @param array{apiKey: string, secret: string} $credentials */
+    private function sealFreedomPayKgCredentials(array $credentials): string
+    {
+        return $this->sealJsonCredentials([
+            'apiKey' => $credentials['apiKey'],
+            'secret' => $credentials['secret'],
+        ]);
+    }
+
+    /** @return ?array{apiKey: string, secret: string} */
+    private function unsealFreedomPayKgCredentials(array $system): ?array
+    {
+        return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
+    }
+
     private function providerWebhookUrl(string $segment): string
     {
         $base = BotConfig::webhookUrl() ?: (string) config('app.url', '');
@@ -1400,6 +1440,11 @@ trait CheckoutAdministration
     private function freedompayKzWebhookUrl(): string
     {
         return $this->providerWebhookUrl('freedompay_kz');
+    }
+
+    private function freedompayKgWebhookUrl(): string
+    {
+        return $this->providerWebhookUrl('freedompay_kg');
     }
 
     private function cryptoSupportUrl(): string
@@ -1625,7 +1670,7 @@ trait CheckoutAdministration
     private function beginProviderKeysEdit(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
-        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay', 'paypal', 'freedompay_kz'], true)) {
+        if (! $system || ! in_array($system['provider'], ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg'], true)) {
             $this->checkoutSettings($user);
 
             return;
@@ -1648,6 +1693,12 @@ trait CheckoutAdministration
         if ($system['provider'] === 'freedompay_kz') {
             $this->saveSession($user, ['type' => 'ps_freedompay_kz_keys', 'mode' => 'edit', 'id' => $id]);
             $this->sendFreedomPayKzInstructionPrompt($user, $id, "ps_view:{$id}");
+
+            return;
+        }
+        if ($system['provider'] === 'freedompay_kg') {
+            $this->saveSession($user, ['type' => 'ps_freedompay_kg_keys', 'mode' => 'edit', 'id' => $id]);
+            $this->sendFreedomPayKgInstructionPrompt($user, $id, "ps_view:{$id}");
 
             return;
         }
@@ -1868,6 +1919,59 @@ trait CheckoutAdministration
         }
         $sealed = $this->sealFreedomPayKzCredentials(['apiKey' => $merchantId, 'secret' => $secret]);
         $this->persistEncryptedPaymentSystem($user, $session, 'freedompay_kz', $sealed, $merchantId, $secret);
+    }
+
+    private function beginFreedomPayKgCreate(int $user): void
+    {
+        if (! $this->requireProjectKey($user, 'ps_cat:services')) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_freedompay_kg_keys', 'mode' => 'create']);
+        $this->sendFreedomPayKgInstructionPrompt($user, 0, 'ps_cat:services');
+    }
+
+    private function sendFreedomPayKgInstructionPrompt(int $user, int $id, string $cancelAction): void
+    {
+        $this->sendProviderGuide(
+            $user,
+            $id > 0 ? 'pay_freedompay_kg_step_keys_edit' : 'pay_freedompay_kg_step_keys',
+            'pay_freedompay_kg_bold_terms',
+            $this->freedompayKgWebhookUrl(),
+            'FreedomPay KG',
+            'https://my.freedompay.kg',
+            $cancelAction,
+            '548712:Xk8qV2mL9pT4rZ7w',
+        );
+    }
+
+    private function saveFreedomPayKgCredentials(int $user, array $session, array $message, string $text): void
+    {
+        $this->deleteAdminCredentialMessage($user, $message, $text);
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'));
+
+            return;
+        }
+        $raw = trim($text);
+        $parts = explode(':', $raw);
+        $merchantId = isset($parts[0]) ? ltrim(trim($parts[0]), '#') : '';
+        $secret = isset($parts[1]) ? trim($parts[1]) : '';
+        if (count($parts) !== 2
+            || str_contains($raw, "\n")
+            || ! preg_match('/^[0-9]{1,20}$/D', $merchantId)
+            || ! preg_match('/^[A-Za-z0-9_-]{8,255}$/D', $secret)) {
+            $cancelAction = ($session['mode'] ?? 'create') === 'edit' && ! empty($session['id'])
+                ? 'ps_view:'.(int) $session['id']
+                : 'ps_cat:services';
+            $this->send($user, $this->adminUi($user, 'pay_freedompay_kg_keys_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+        $sealed = $this->sealFreedomPayKgCredentials(['apiKey' => $merchantId, 'secret' => $secret]);
+        $this->persistEncryptedPaymentSystem($user, $session, 'freedompay_kg', $sealed, $merchantId, $secret);
     }
 
     private function manualOpenChatButton(int $adminUser, int $buyerId, ?string $username): array
@@ -2127,6 +2231,11 @@ trait CheckoutAdministration
     private function freedompayKzOrderCard(int $user, int $orderId): void
     {
         $this->providerOrderCard($user, 'freedompay_kz_orders', $orderId);
+    }
+
+    private function freedompayKgOrderCard(int $user, int $orderId): void
+    {
+        $this->providerOrderCard($user, 'freedompay_kg_orders', $orderId);
     }
 
     private function externalState(int $user, string $state): string
