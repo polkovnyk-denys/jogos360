@@ -280,9 +280,9 @@ trait GiftsAndDonations
             }
             if ($hasWebCheckout) {
                 $price = $this->formatMoneyAmount($tariff['currency'], $amount);
-                $buttons[] = [['text' => "{$labelPrefix} ({$price})", 'url' => $this->checkout->link('product', [
+                $buttons[] = [$this->webTariffButton($user, "{$labelPrefix} ({$price})", [
                     'product' => $productId, 'tariff' => $tariff['id'], 'gift' => 1, 'lang' => $locale,
-                ])]];
+                ])];
             } elseif (($starsAmount === null || $starsAmount <= 0) && $this->isTestPaymentEnabled()) {
                 $buttons[] = [$this->button("🧪 {$labelPrefix}", "gift_tariff_test:{$tariff['id']}")];
             }
@@ -341,11 +341,14 @@ trait GiftsAndDonations
         $this->invoice($user, $payload);
     }
 
-    private function buyTariffTestGift(int $user, int $tariffId): void
+    private function buyTariffTestGift(int $user, int $tariffId, bool $skipEmail = false): void
     {
         $tariff = $this->getTariff($tariffId);
         $product = $tariff ? $this->getProduct((int) $tariff['product_id']) : null;
         if (! $product || ! $product['published'] || ! $tariff['enabled'] || ! $this->giftsEnabled() || ! $this->isTestPaymentEnabled()) {
+            return;
+        }
+        if ($this->requestOrderEmail($user, $product['id'], 'gift_test', (string) $tariffId, "gift_prod:{$product['id']}", $skipEmail)) {
             return;
         }
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];

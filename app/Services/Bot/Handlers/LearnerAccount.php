@@ -85,9 +85,6 @@ trait LearnerAccount
         }
 
         $this->query('DELETE FROM bot_support_composers WHERE {{store}} = store_id AND user_id = ?', [$user]);
-        if (ServiceNotifications::enabled()) {
-            $this->clearStarsEmailRequest($user);
-        }
         $this->clearSubscriberState($user);
 
         if ($this->allowProjects && ! $this->hasPublishedCourses() && $this->sellerOnboarding !== null) {

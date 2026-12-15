@@ -13,10 +13,12 @@ use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
+use App\Services\Bot\Payments\OrderEmailMode;
 use App\Services\Bot\Payments\PaymentGateways;
 use App\Services\Bot\Telegram\TelegramError;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 trait WebCheckout
@@ -246,6 +248,11 @@ trait WebCheckout
         return null;
     }
 
+    private function checkoutEmailKey(int $product, int $tariff, string $token): string
+    {
+        return "checkout-email:{$this->database->storeId}:{$product}:{$tariff}:{$token}";
+    }
+
     private function renderCheckoutProduct(Request $request, string $locale): Response
     {
         $productId = filter_var($request->query('product') ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -318,6 +325,20 @@ trait WebCheckout
         callable $createOrder,
     ): Response {
         $input = $request->request->all();
+        $mode = $action === 'product'
+            ? OrderEmailMode::resolve($this->database, $actionParams['product'])
+            : (ServiceNotifications::enabled() ? OrderEmailMode::Required : OrderEmailMode::Disabled);
+        $emailKey = null;
+        $token = $request->query('email_ref');
+        if ($action === 'product' && $mode !== OrderEmailMode::Disabled && is_string($token) && preg_match('/^[a-f0-9]{32}$/D', $token)) {
+            $key = $this->checkoutEmailKey($actionParams['product'], $actionParams['tariff'], $token);
+            $address = Cache::get($key);
+            if ($address !== null && ($address !== '' || $mode === OrderEmailMode::Optional)) {
+                $emailKey = $key;
+                $actionParams['email_ref'] = $token;
+                $input['email'] ??= $address;
+            }
+        }
         $isGift = ($request->query('gift') === '1' || ($input['gift'] ?? '') === '1') && $this->giftsEnabled();
         $promoRaw = trim((string) ($input['promo'] ?? $request->query('promo') ?? ''));
         $promo = $promoRaw !== '' ? $findPromo($promoRaw) : null;
@@ -377,14 +398,21 @@ trait WebCheckout
             if (! isset($effectiveProviders[$provider]) || $effectiveProviders[$provider]['cents'] !== $cents) {
                 throw CheckoutError::buyer('offer_changed', 409);
             }
-            if (isset(PaymentGateways::BUYER_FIELDS[$provider]) && ($input['buyer_step'] ?? '') !== '1') {
+            $fields = PaymentGateways::BUYER_FIELDS[$provider] ?? [];
+            if ($emailKey !== null && $address !== '' && strlen($address) <= PaymentGateways::BUYER_EMAIL_MAX_LENGTH) {
+                $fields = array_diff($fields, ['email']);
+            }
+            if ($fields !== [] && ($input['buyer_step'] ?? '') !== '1') {
                 return $this->renderBuyerDetails(
-                    (int) ($offer['id'] ?? 0), $provider, $cents, ServiceNotifications::email($input['email'] ?? null),
-                    $locale, $promo['code'] ?? null, $isGift, $action, $actionParams,
+                    (int) ($offer['id'] ?? 0), $provider, $cents, $emailKey === null ? ServiceNotifications::email($input['email'] ?? null) : null,
+                    $locale, $promo['code'] ?? null, $isGift, $action, $actionParams, $fields,
                 );
             }
             $buyer = PaymentGateways::buyerDetails($provider, $input) + ['ip' => $request->ip(), 'email' => $input['email'] ?? null];
             $order = $createOrder($provider, $cents, $buyer, $promo['code'] ?? null, $isGift);
+            if ($emailKey !== null) {
+                Cache::forget($emailKey);
+            }
 
             return $this->renderPayment($provider, $order, $locale);
         }
@@ -425,10 +453,11 @@ trait WebCheckout
         if ($isGift) {
             $content .= "<input type='hidden' name='gift' value='1'>";
         }
-        if (ServiceNotifications::enabled()) {
+        if ($mode !== OrderEmailMode::Disabled && $emailKey === null) {
+            $required = $mode === OrderEmailMode::Required ? ' required' : '';
             $emailSlot = $this->botMessageSlot($locale, 'order_email');
             $emailLabel = ($emailSlot['body'] ?? '') !== '' ? e($emailSlot['body']) : $text('checkout_email');
-            $content .= "<label class='terms'>{$emailLabel} <input name='email' type='email' autocomplete='email' maxlength='254' required></label>";
+            $content .= "<label class='terms'>{$emailLabel} <input name='email' type='email' autocomplete='email' maxlength='254'{$required}></label>";
         }
         $prices = array_column($effectiveProviders, 'cents', 'currency');
         foreach ($prices as $currency => $cents) {
@@ -508,6 +537,7 @@ trait WebCheckout
         bool $isGift = false,
         string $action = 'course',
         array $actionParams = [],
+        ?array $fields = null,
     ): Response {
         $text = fn (string $key) => e(BotLocale::text($locale, $key));
         $params = match ($action) {
@@ -531,7 +561,7 @@ trait WebCheckout
         if ($isGift) {
             $content .= "<input type='hidden' name='gift' value='1'>";
         }
-        foreach (PaymentGateways::BUYER_FIELDS[$provider] as $field) {
+        foreach ($fields ?? PaymentGateways::BUYER_FIELDS[$provider] as $field) {
             $type = match ($field) {
                 'email' => 'email', 'phone' => 'tel', default => 'text'
             };

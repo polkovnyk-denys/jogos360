@@ -7,6 +7,7 @@ namespace App\Services\Bot\Handlers;
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
+use App\Services\Bot\Payments\OrderEmailMode;
 use App\Services\Bot\Telegram\TelegramError;
 
 trait TelegramStars
@@ -191,30 +192,11 @@ trait TelegramStars
             return;
         }
 
-        if (ServiceNotifications::enabled() && $this->isSlotEnabled('order_email') && $order['buyer_email'] === null && ! $skipEmail) {
-            $savedEmail = ServiceNotifications::email(
-                (string) ($this->row('SELECT email FROM {{read:subscribers}} WHERE user_id = ?', [$user])['email'] ?? ''),
-            );
-            if ($savedEmail !== null) {
-                $this->query('UPDATE bot_orders SET buyer_email = ?, email_requested_at = NULL WHERE store_id = {{store}} AND payload = ? AND user_id = ?',
-                    [$savedEmail, $payload, $user]);
-            } else {
-                $this->clearStarsEmailRequest($user);
-                $this->query('UPDATE bot_orders SET email_requested_at = ? WHERE store_id = {{store}} AND payload = ? AND user_id = ?',
-                    [time(), $payload, $user]);
-                $backBtn = $order['product_id'] !== null
-                    ? $this->button($this->ui($user, 'back'), "product:{$order['product_id']}")
-                    : $this->button($this->ui($user, 'back_course'), "course:{$order['course_id']}");
-                $this->sendSlot($user, 'order_email', $this->ui($user, 'order_email'), [
-                        [$this->button($this->ui($user, 'skip_email'), "invoice_skip:{$payload}")],
-                        [$backBtn],
-                    ]);
-
+        if ($order['buyer_email'] === null) {
+            $back = $order['product_id'] !== null ? "product:{$order['product_id']}" : "course:{$order['course_id']}";
+            if ($this->requestOrderEmail($user, $order['product_id'], 'invoice', $payload, $back, $skipEmail)) {
                 return;
             }
-        }
-        if ($order['email_requested_at'] !== null) {
-            $this->clearStarsEmailRequest($user);
         }
 
         try {
@@ -238,48 +220,6 @@ trait TelegramStars
             $this->send($user, $this->ui($user, 'invoice_failed'),
                 [[$this->button($this->ui($user, 'support'), 'support')]]);
         }
-    }
-
-    private function clearStarsEmailRequest(int $user): void
-    {
-        $this->query('UPDATE bot_orders SET email_requested_at = NULL
-            WHERE store_id = {{store}} AND user_id = ? AND email_requested_at IS NOT NULL', [$user]);
-    }
-
-    private function submitStarsEmail(int $user, string $text): bool
-    {
-        if (! ServiceNotifications::enabled() || $text === '' || str_starts_with($text, '/')) {
-            return false;
-        }
-
-        $request = $this->row('SELECT payload FROM {{read:orders}} WHERE user_id = ? AND email_requested_at IS NOT NULL
-            AND issued_at >= ? ORDER BY email_requested_at DESC LIMIT 1', [$user, time() - 1800]);
-        if (! $request) {
-            return false;
-        }
-
-        $payload = $request['payload'];
-        $email = ServiceNotifications::email($text);
-        if ($email === null) {
-            $this->send($user, $this->ui($user, 'invalid_email'), [
-                    [$this->button($this->ui($user, 'skip_email'), "invoice_skip:{$payload}")],
-                ]);
-
-            return true;
-        }
-
-        if ($this->currentOrder($payload, $user)) {
-            $this->query('UPDATE bot_orders SET buyer_email = ?, email_requested_at = NULL
-                WHERE store_id = {{store}} AND payload = ? AND user_id = ?', [$email, $payload, $user]);
-            $this->ensureLearnerSubscriber($user);
-            $this->query('UPDATE bot_subscribers SET email = COALESCE(email, ?) WHERE {{store}} = store_id AND user_id = ?',
-                [$email, $user]);
-        } else {
-            $this->clearStarsEmailRequest($user);
-        }
-        $this->invoice($user, $payload);
-
-        return true;
     }
 
     private function matchesPayment(array $order, array $payment): bool
@@ -309,7 +249,8 @@ trait TelegramStars
         }
         $approved = $this->transaction(function () use ($checkout, $user, $payload, $queryId): bool {
             $order = $this->currentOrder($payload, $user);
-            if (! $order || ! $this->matchesPayment($order, $checkout)) {
+            if (! $order || ! $this->matchesPayment($order, $checkout) || $order['email_requested_at'] !== null
+                || ($this->orderEmailMode($order['product_id']) === OrderEmailMode::Required && ServiceNotifications::email($order['buyer_email']) === null)) {
                 return false;
             }
             $now = time();

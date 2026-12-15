@@ -11,7 +11,9 @@ use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
+use App\Services\Bot\Payments\OrderEmailMode;
 use App\Services\Bot\Telegram\TelegramError;
+use Illuminate\Support\Facades\Cache;
 
 trait ProductStorefront
 {
@@ -388,7 +390,7 @@ trait ProductStorefront
                     if ($promo !== null) {
                         $urlParams['promo'] = $promo['code'];
                     }
-                    $buttons[] = [['text' => $this->ui($user, 'go_to_payment'), 'url' => $this->checkout->link('product', $urlParams)]];
+                    $buttons[] = [$this->webTariffButton($user, $this->ui($user, 'go_to_payment'), $urlParams)];
                 }
             }
         }
@@ -407,7 +409,54 @@ trait ProductStorefront
         $this->send($user, $text, $buttons);
     }
 
-    private function tariffPurchaseTerms(int $user, string $argument, bool $accepted = false): void
+    private function webTariffButton(int $user, string $label, array $params, bool $answered = false): array
+    {
+        $mode = $this->orderEmailMode($params['product']);
+        if ($mode !== OrderEmailMode::Disabled) {
+            $email = $this->savedOrderEmail($user);
+            if ($email === null && (! $answered || $mode === OrderEmailMode::Required)) {
+                $action = isset($params['gift']) ? 'gift_web' : 'buy_web';
+                $suffix = isset($params['promo']) ? '.'.$params['promo'] : '';
+
+                return $this->button($label, "{$action}:{$params['tariff']}{$suffix}");
+            }
+            // Keep the address out of URLs and the public checkout HTML.
+            $token = bin2hex(random_bytes(16));
+            Cache::put($this->checkoutEmailKey($params['product'], $params['tariff'], $token), $email ?? '', 1800);
+            $params['email_ref'] = $token;
+        }
+
+        return ['text' => $label, 'url' => $this->checkout->link('product', $params)];
+    }
+
+    private function beginWebTariffCheckout(int $user, string $argument, bool $gift, bool $skipEmail = false): void
+    {
+        [$tariffId, $promoCode] = $this->parseTariffArgument($argument);
+        if ($this->checkout === null || ($gift && ! $this->giftsEnabled())) {
+            return;
+        }
+        $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId, respectPreview: false);
+        if ($resolved === null) {
+            return;
+        }
+        $productId = $resolved['product']['id'];
+        $params = ['product' => $productId, 'tariff' => $tariffId, 'lang' => $this->language($user)];
+        if ($gift) {
+            $params['gift'] = 1;
+        } elseif ($promoCode !== '' && $this->findValidProductPromo($promoCode, $productId)) {
+            $params['promo'] = $promoCode;
+        }
+        $back = $gift ? "gift_prod:{$productId}" : "tariff:{$argument}";
+        if ($this->requestOrderEmail($user, $productId, $gift ? 'gift_web' : 'web', $argument, $back, $skipEmail)) {
+            return;
+        }
+        $this->send($user, $resolved['product']['title'].' — '.$resolved['tariff']['title'], [
+            [$this->webTariffButton($user, $this->ui($user, 'go_to_payment'), $params, answered: true)],
+            [$this->button($this->ui($user, 'back'), $back)],
+        ]);
+    }
+
+    private function tariffPurchaseTerms(int $user, string $argument, bool $accepted = false, bool $skipEmail = false): void
     {
         [$tariffId, $promoCode] = $this->parseTariffArgument($argument);
         $resolved = $this->resolveAccessibleBuyerTariff($user, $tariffId);
@@ -421,6 +470,9 @@ trait ProductStorefront
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
 
         if ($sourceAmount <= 0 || $tariff['currency'] === 'FREE') {
+            if ($this->requestOrderEmail($user, $product['id'], 'free', $argument, "tariff:{$argument}", $skipEmail)) {
+                return;
+            }
             $this->transaction(function () use ($user, $product, $tariff, $days, $promo): void {
                 $now = time();
                 if ($promo !== null) {
@@ -477,12 +529,7 @@ trait ProductStorefront
         $this->invoice($user, $payload);
     }
 
-    private function submitTariffStarsEmail(int $user, int $tariffId, string $email): void
-    {
-        $this->tariffPurchaseTerms($user, $tariffId, true);
-    }
-
-    private function testTariffPurchase(int $user, int $tariffId): void
+    private function testTariffPurchase(int $user, int $tariffId, bool $skipEmail = false): void
     {
         if (! $this->isTestPaymentEnabled()) {
             return;
@@ -492,6 +539,9 @@ trait ProductStorefront
             return;
         }
         ['tariff' => $tariff, 'product' => $product] = $resolved;
+        if ($this->requestOrderEmail($user, $product['id'], 'test', (string) $tariffId, "tariff:{$tariffId}", $skipEmail)) {
+            return;
+        }
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
         $this->transaction(function () use ($user, $product, $tariff, $days): void {
             $now = time();
@@ -541,7 +591,7 @@ trait ProductStorefront
         }
     }
 
-    private function beginManualTariffCheckout(int $user, string $argument): void
+    private function beginManualTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
     {
         if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})(?:\.([A-Z0-9_-]{1,32}))?$/iD', $argument, $match)) {
             return;
@@ -583,6 +633,10 @@ trait ProductStorefront
             return;
         }
 
+        $back = "tariff:{$tariffId}".($promo !== null ? ".{$promo['code']}" : '');
+        if ($this->requestOrderEmail($user, $product['id'], 'manual', $argument, $back, $skipEmail)) {
+            return;
+        }
         $this->saveSubscriberState($user, [
             'type' => 'manual_receipt',
             'tariff_id' => $tariffId,
@@ -912,7 +966,7 @@ trait ProductStorefront
     }
 
     /** Create a CryptoBot invoice for the selected tariff and show pay/verify buttons to the buyer. */
-    private function beginCryptoTariffCheckout(int $user, string $argument): void
+    private function beginCryptoTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
     {
         $ctx = $this->resolveProviderTariffContext($user, $argument, 'crypto');
         if ($ctx === null) {
@@ -928,6 +982,9 @@ trait ProductStorefront
             return;
         }
         $tariffId = (int) $tariff['id'];
+        if ($this->requestOrderEmail($user, $product['id'], 'crypto', $argument, "tariff:{$tariffId}{$suffix}", $skipEmail)) {
+            return;
+        }
         $reference = 'crp_'.bin2hex(random_bytes(8));
         $botUser = $this->botUsername();
         $gateway = CryptoBotGateway::create(
@@ -986,6 +1043,7 @@ trait ProductStorefront
         string $payButtonKey,
         string $checkButtonKey,
         string $failedKey,
+        bool $skipEmail,
     ): void {
         $ctx = $this->resolveProviderTariffContext($user, $argument, $provider);
         if ($ctx === null) {
@@ -1000,6 +1058,9 @@ trait ProductStorefront
                 [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
             ]);
 
+            return;
+        }
+        if ($this->requestOrderEmail($user, $product['id'], $provider, $argument, "tariff:{$tariffId}{$suffix}", $skipEmail)) {
             return;
         }
         $reference = $refPrefix.bin2hex(random_bytes(8));
@@ -1039,7 +1100,7 @@ trait ProductStorefront
     }
 
     /** Create a Stripe Checkout session for the selected tariff and show pay/verify buttons to the buyer. */
-    private function beginStripeTariffCheckout(int $user, string $argument): void
+    private function beginStripeTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
     {
         $botUser = $this->botUsername();
         $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
@@ -1065,11 +1126,12 @@ trait ProductStorefront
             'stripe_btn_pay',
             'stripe_btn_check',
             'stripe_invoice_failed',
+            $skipEmail,
         );
     }
 
     /** Create a WayForPay invoice for the selected tariff and show pay/verify buttons to the buyer. */
-    private function beginWayForPayTariffCheckout(int $user, string $argument): void
+    private function beginWayForPayTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
     {
         $botUser = $this->botUsername();
         $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : '';
@@ -1096,6 +1158,7 @@ trait ProductStorefront
             'wayforpay_btn_pay',
             'wayforpay_btn_check',
             'wayforpay_invoice_failed',
+            $skipEmail,
         );
     }
 

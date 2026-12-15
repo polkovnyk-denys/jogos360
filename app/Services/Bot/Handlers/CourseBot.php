@@ -6,7 +6,6 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\BotLocale;
-use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Persistence\StoreDatabase;
@@ -27,6 +26,7 @@ final class CourseBot
     use CustomerCourses;
     use GiftsAndDonations;
     use LearnerAccount;
+    use OrderEmail;
     use ProductAdministration;
     use ProductNotifications;
     use ProductStorefront;
@@ -276,7 +276,7 @@ final class CourseBot
         if (isset($update['callback_query'])) {
             $action = explode(':', $update['callback_query']['data'], 2)[0];
             if (! in_array($action, [
-                'admin', 'courses', 'products', 'new_product', 'admin_product', 'prod_toggle', 'prod_media_add',
+                'admin', 'courses', 'products', 'new_product', 'admin_product', 'prod_email', 'prod_toggle', 'prod_media_add',
                 'prod_media_del', 'prod_desc_add', 'prod_desc_del', 'prod_rename', 'prod_preview', 'prod_delete',
                 'prod_delete_yes', 'prod_resources', 'prod_res_new', 'prod_res_quick', 'prod_res_link', 'prod_res_toggle',
                 'prod_tariffs', 'prod_tariff_new',
@@ -299,7 +299,7 @@ final class CourseBot
                 'ext_orders', 'ext_order', 'ext_revoke', 'ext_confirm', 'ext_manual_ok', 'ext_manual_no', 'ext_manual_paid', 'ext_manual_reject',
                 'cb_menu', 'cb_bots', 'cb_lang', 'cb_lang_set', 'cb_lang_ask', 'cb_tz', 'cb_tz_set', 'cb_tz_input',
                 'cb_msgs', 'cb_msg_slot', 'cb_msg_edit', 'cb_msg_reset', 'cb_msg_del_media', 'cb_msg_preview', 'cb_msg_toggle',
-                'cb_msg_delay', 'cb_msg_delay_set',
+                'cb_msg_delay', 'cb_msg_delay_set', 'cb_msg_required',
                 'cb_utm', 'cb_utm_new', 'cb_utm_target', 'cb_utm_info', 'cb_utm_del',
                 'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_toggle', 'cb_form_del',
                 'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_del',
@@ -478,9 +478,6 @@ final class CourseBot
             ], true)) {
                 $this->query('DELETE FROM bot_support_composers WHERE {{store}} = store_id AND user_id = ?', [$user]);
             }
-            if ($direct && ServiceNotifications::enabled()) {
-                $this->clearStarsEmailRequest($user);
-            }
             if ($direct) {
                 $this->clearSubscriberState($user);
             }
@@ -557,6 +554,9 @@ final class CourseBot
             return;
         }
 
+        if ($direct && $this->submitOrderEmail($user, $text)) {
+            return;
+        }
         if ($admin && ($session = $this->row('SELECT data FROM {{read:admin_sessions}} WHERE user_id = ?', [$user]))) {
             $session = json_decode($session['data'], true, flags: JSON_THROW_ON_ERROR);
             $content = null;
@@ -596,9 +596,6 @@ final class CourseBot
         if ($direct && $this->submitManualReceipt($user, $message, $updateId)) {
             return;
         }
-        if ($direct && $this->submitStarsEmail($user, $text)) {
-            return;
-        }
         if ($direct && ($this->submitBuyerPromo($user, $text) || $this->submitCustomStarsDonate($user, $text) || $this->submitFormText($user, $text) || $this->submitLearnerAccountInput($user, $text))) {
             return;
         }
@@ -629,10 +626,7 @@ final class CourseBot
                 $this->query('DELETE FROM bot_support_composers WHERE {{store}} = store_id AND user_id = ?', [$user]);
             }
 
-            if ($this->control === null && ServiceNotifications::enabled() && ! in_array($action, ['invoice', 'invoice_skip', 'tariff_terms', 'tariff_skip_email'], true)) {
-                $this->clearStarsEmailRequest($user);
-            }
-            if ($this->control === null && $action !== 'form_ans') {
+            if ($this->control === null && ! in_array($action, ['form_ans', 'invoice_skip', 'email_skip'], true)) {
                 $this->clearSubscriberState($user);
             }
 
@@ -646,6 +640,7 @@ final class CourseBot
                 'prod_folder' => $this->productFolder($user, $argument),
                 'tariff' => $this->customerTariff($user, $argument),
                 'buy_tariff' => $this->tariffPurchaseTerms($user, $argument),
+                'buy_web', 'gift_web' => $this->beginWebTariffCheckout($user, $argument, $action === 'gift_web'),
                 'buy_manual' => $this->beginManualTariffCheckout($user, $argument),
                 'buy_manual_cancel' => $this->customerTariff($user, $argument),
                 'buy_crypto' => $this->beginCryptoTariffCheckout($user, $argument),
@@ -655,7 +650,7 @@ final class CourseBot
                 'buy_wayforpay' => $this->beginWayForPayTariffCheckout($user, $argument),
                 'wayforpay_check' => $this->checkWayForPayOrder($user, $id),
                 'tariff_terms' => $this->tariffPurchaseTerms($user, $argument, accepted: true),
-                'tariff_skip_email' => $this->submitTariffStarsEmail($user, $id, ''),
+                'email_skip' => $this->submitOrderEmail($user, '', $argument),
                 'test_buy_tariff' => $this->testTariffPurchase($user, $id),
                 'promo_prod' => $this->beginEnterProductPromo($user, $id),
                 'gift_prod' => $this->giftProductMenu($user, $id),
@@ -676,7 +671,7 @@ final class CourseBot
                 'donate_stars_custom' => $this->beginCustomStarsDonate($user),
                 'donate_test' => $this->donateTest($user),
                 'invoice' => $this->invoice($user, $argument),
-                'invoice_skip' => $this->invoice($user, $argument, skipEmail: true),
+                'invoice_skip' => $this->submitOrderEmail($user, '', $argument),
                 'learn' => $this->courseLessons($user, $argument),
                 'communities' => $this->courseCommunities($user, $id),
                 'lesson' => $this->openLesson($user, $id, false),

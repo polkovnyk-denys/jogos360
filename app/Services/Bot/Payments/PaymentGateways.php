@@ -74,6 +74,8 @@ final class PaymentGateways
         'superwall' => 'ссылку на веб-пейволл Superwall и Stripe Price ID через пробел',
     ];
 
+    public const BUYER_EMAIL_MAX_LENGTH = 100;
+
     public const BUYER_FIELDS = [
         'p24' => ['email'],
         'paytr' => ['email', 'name', 'surname', 'phone', 'address'],
@@ -159,7 +161,7 @@ final class PaymentGateways
         foreach (self::BUYER_FIELDS[$provider] ?? [] as $field) {
             $value = is_string($input[$field] ?? null) ? trim($input[$field]) : '';
             $valid = match ($field) {
-                'email' => strlen($value) <= 100 && filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
+                'email' => strlen($value) <= self::BUYER_EMAIL_MAX_LENGTH && filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
                 'phone' => preg_match('/^\+?[0-9 ()-]{7,20}$/D', $value),
                 'identity' => preg_match('/^[0-9]{6,20}$/D', $value),
                 default => $value !== '' && mb_strlen($value) <= 180,

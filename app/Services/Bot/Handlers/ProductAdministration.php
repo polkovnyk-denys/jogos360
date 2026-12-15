@@ -221,15 +221,47 @@ trait ProductAdministration
                 $this->button($this->adminUi($user, 'btn_prod_rename'), "prod_rename:{$id}"),
                 $this->button($this->adminUi($user, 'btn_prod_preview'), "prod_preview:{$id}"),
             ],
-            [
-                $this->button($this->adminUi($user, 'btn_prod_delete'), "prod_delete:{$id}"),
-            ],
-            [
-                $this->button($this->adminUi($user, 'btn_back'), 'products:0'),
-            ],
         ];
+        if ($this->isSlotEnabled('order_email')) {
+            $mode = $this->setting("product_email_{$id}", 'default');
+            $buttons[] = [$this->button($this->adminUi($user, 'email_'.$mode), "prod_email:{$id}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_delete'), "prod_delete:{$id}")];
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'products:0')];
 
         $this->send($user, $text, $buttons, entities: $entities ?: null);
+    }
+
+    private function productEmailSettings(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})(?:\.(default|optional|required|off))?$/D', $argument, $match)) {
+            return;
+        }
+        $id = (int) $match[1];
+        $product = $this->getProduct($id);
+        if (! $product || ! $this->isSlotEnabled('order_email')) {
+            $this->productCard($user, $id);
+
+            return;
+        }
+        $this->saveSession($user, null);
+        $key = "product_email_{$id}";
+        if (isset($match[2])) {
+            if ($match[2] === 'default') {
+                $this->query('DELETE FROM bot_bot_settings WHERE store_id = {{store}} AND name = ?', [$key]);
+            } else {
+                $this->setSetting($key, $match[2]);
+            }
+        }
+
+        $current = $this->setting($key, 'default');
+        $buttons = [];
+        foreach (['default', 'required', 'optional', 'off'] as $mode) {
+            $label = $this->adminUi($user, 'email_'.$mode);
+            $buttons[] = [$this->button(($current === $mode ? '✅ ' : '').$label, "prod_email:{$id}.{$mode}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), "admin_product:{$id}")];
+        $this->send($user, $this->productHeader($user, $product)."\n\n".$this->adminUi($user, 'email_scope'), $buttons);
     }
 
     private function toggleProductStatus(int $user, int $id): void
@@ -401,6 +433,7 @@ trait ProductAdministration
             $this->query('DELETE FROM bot_tariffs WHERE {{store}} = store_id AND product_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariff_folders WHERE {{store}} = store_id AND product_id = ?', [$id]);
             $this->query('DELETE FROM bot_product_resources WHERE {{store}} = store_id AND product_id = ?', [$id]);
+            $this->query('DELETE FROM bot_bot_settings WHERE store_id = {{store}} AND name = ?', ["product_email_{$id}"]);
             $this->query('DELETE FROM bot_products WHERE {{store}} = store_id AND id = ?', [$id]);
         });
         $this->productsList($user, 0);

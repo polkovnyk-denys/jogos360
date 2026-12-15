@@ -414,6 +414,169 @@ final class BotTest extends TestCase
         $this->assertStringContainsString("Почта: не указана\nМетод: Telegram Stars", $notes[1]);
     }
 
+    public function test_product_email_modes_apply_before_free_access_and_stars_without_service_notifications(): void
+    {
+        config(['bot.service_bot_token' => '', 'bot.service_chat_id' => '']);
+        $this->enableStarsPaymentSystem();
+        foreach ([1, 2] as $id) {
+            DB::table('bot_products')->insert([
+                'store_id' => 0, 'id' => $id, 'public_id' => "prt_test0000000000{$id}",
+                'title' => "Продукт {$id}", 'published' => 1, 'created_at' => time(),
+            ]);
+        }
+        foreach ([1 => 'FREE', 2 => 'XTR', 3 => 'FREE', 4 => 'XTR'] as $id => $currency) {
+            DB::table('bot_tariffs')->insert([
+                'store_id' => 0, 'id' => $id, 'product_id' => $id === 3 ? 2 : 1, 'title' => "Тариф {$id}",
+                'currency' => $currency, 'amount' => $currency === 'FREE' ? 0 : 100, 'days' => 30, 'created_at' => time(),
+                'kind' => $id === 4 ? 'trial' : 'regular', 'trial_days' => $id === 4 ? 7 : 0,
+            ]);
+        }
+        DB::table('bot_promo_codes')->insert([
+            'store_id' => 0, 'id' => 1, 'product_id' => 1, 'code' => 'FREE100', 'percent' => 100, 'created_at' => time(),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $last = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage'))->last()[0];
+        $buttons = fn () => array_merge(...$last()['reply_markup']['inline_keyboard']);
+        $invoices = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendInvoice'));
+
+        $push($this->telegramCallback(17, 'cb_msg_slot:order_email.ru', 1));
+        $this->assertContains('cb_msg_required:ru', array_column($buttons(), 'callback_data'));
+        $push($this->telegramCallback(51, 'tariff:1', 2));
+        $this->assertStringNotContainsString('электронную почту', $last()['text']);
+        $push($this->telegramCallback(51, 'buy_tariff:1', 3));
+        $skip = $buttons()[0]['callback_data'];
+        $this->assertStringStartsWith('email_skip:', $skip);
+        $this->assertDatabaseEmpty('bot_product_subscriptions');
+
+        // A button issued before the author made email mandatory cannot bypass the new rule.
+        $push($this->telegramCallback(17, 'cb_msg_required:ru', 4));
+        $this->assertContains('🔒 Почта обязательна', array_column($buttons(), 'text'));
+        $push($this->telegramCallback(51, $skip, 5));
+        $push($this->message(51, 'bad-address', 6));
+        $this->assertSame(['tariff:1'], array_column($buttons(), 'callback_data'));
+        $this->assertStringNotContainsString('пропустить', $last()['text']);
+        $this->assertDatabaseEmpty('bot_product_subscriptions');
+        $push($this->message(51, 'student@example.com', 7));
+        $this->assertDatabaseHas('bot_subscribers', ['user_id' => 51, 'email' => 'student@example.com']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['user_id' => 51, 'tariff_id' => 1]);
+
+        $push($this->telegramCallback(52, 'buy_tariff:2', 8));
+        $this->assertContains('tariff_terms:2', array_column($buttons(), 'callback_data'));
+        $push($this->telegramCallback(52, 'tariff_terms:2', 9));
+        $this->assertStringContainsString('электронную почту', $last()['text']);
+        $this->assertStringNotContainsString('пропустить', $last()['text']);
+        $payload = DB::table('bot_orders')->where('user_id', 52)->value('payload');
+        $push($this->telegramCallback(52, 'invoice_skip:'.$payload, 10));
+        $this->assertCount(0, $invoices());
+        $push(['update_id' => 11, 'pre_checkout_query' => [
+            'id' => 'missing-email', 'from' => ['id' => 52], 'currency' => 'XTR', 'total_amount' => 100, 'invoice_payload' => $payload,
+        ]]);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/answerPreCheckoutQuery') && $r['ok'] === false);
+        $push($this->message(52, 'paid@example.com', 12));
+        $this->assertCount(1, $invoices());
+        $this->assertDatabaseHas('bot_orders', ['payload' => $payload, 'buyer_email' => 'paid@example.com', 'email_requested_at' => null]);
+        $push($this->telegramCallback(51, 'tariff_terms:2', 13));
+        $this->assertCount(2, $invoices());
+        $this->assertDatabaseHas('bot_orders', ['user_id' => 51, 'buyer_email' => 'student@example.com']);
+
+        $push($this->telegramCallback(17, 'prod_email:1.optional', 14));
+        $push($this->telegramCallback(53, 'buy_tariff:2.FREE100', 15));
+        $promoSkip = $buttons()[0]['callback_data'];
+        $this->assertStringStartsWith('email_skip:', $promoSkip);
+        $this->assertDatabaseHas('bot_promo_codes', ['code' => 'FREE100', 'uses' => 0]);
+        $push($this->telegramCallback(53, $promoSkip, 16));
+        $push($this->telegramCallback(53, $promoSkip, 17));
+        $this->assertDatabaseHas('bot_promo_codes', ['code' => 'FREE100', 'uses' => 1]);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['user_id' => 53, 'tariff_id' => 2]);
+
+        $push($this->telegramCallback(54, 'buy_tariff:4', 18));
+        $trialSkip = $buttons()[0]['callback_data'];
+        $this->assertStringStartsWith('email_skip:', $trialSkip);
+        $push($this->telegramCallback(54, 'tariff:4', 19));
+        $push($this->telegramCallback(54, $trialSkip, 20));
+        $this->assertDatabaseMissing('bot_product_subscriptions', ['user_id' => 54]);
+
+        $push($this->telegramCallback(55, 'buy_tariff:3', 21));
+        $this->assertSame(['tariff:3'], array_column($buttons(), 'callback_data'));
+        $this->assertDatabaseMissing('bot_product_subscriptions', ['user_id' => 55]);
+        $push($this->telegramCallback(17, 'prod_email:1.off', 22));
+        $push($this->telegramCallback(56, 'buy_tariff:1', 23));
+        $this->assertDatabaseHas('bot_product_subscriptions', ['user_id' => 56, 'tariff_id' => 1]);
+
+        $push($this->telegramCallback(17, 'prod_email:1.default', 24));
+        DB::table('bot_bot_settings')->insert(['store_id' => 0, 'name' => 'test_payment_enabled', 'value' => '1']);
+        $push($this->telegramCallback(57, 'test_buy_tariff:2', 25));
+        $this->assertSame(['tariff:2'], array_column($buttons(), 'callback_data'));
+        $this->assertDatabaseMissing('bot_product_subscriptions', ['user_id' => 57]);
+        $push($this->message(57, 'test@example.com', 26));
+        $this->assertDatabaseHas('bot_product_subscriptions', ['user_id' => 57, 'tariff_id' => 2]);
+
+        $push($this->telegramCallback(17, 'cb_msg_required:ru', 27));
+        $push($this->telegramCallback(17, 'cb_msg_preview:order_email.ru', 28));
+        $this->assertContains('⏭ Продолжить без почты', array_column($buttons(), 'text'));
+        $push($this->telegramCallback(58, 'buy_tariff:4', 29));
+        $push($this->telegramCallback(58, $buttons()[0]['callback_data'], 30));
+        $trial = DB::table('bot_product_subscriptions')->where('user_id', 58)->first();
+        $this->assertSame(7 * BotConfig::DAY, $trial->expires_at - $trial->started_at);
+    }
+
+    public function test_product_web_checkout_validates_email_and_reuses_the_bot_answer_privately(): void
+    {
+        $this->enableServiceNotifications();
+        DB::table('bot_products')->insert([
+            'store_id' => 0, 'id' => 1, 'public_id' => 'prt_test00000000001',
+            'title' => 'Клуб', 'published' => 1, 'created_at' => time(),
+        ]);
+        DB::table('bot_tariffs')->insert([
+            'store_id' => 0, 'id' => 1, 'product_id' => 1, 'title' => 'Месяц',
+            'currency' => 'RUB', 'amount' => 50000, 'days' => 30, 'created_at' => time(),
+        ]);
+        $checkout = new CheckoutService(StoreDatabase::store(0), ...BotConfig::checkout('main'));
+        $checkout->saveProvider('manual', 'Реквизиты', '');
+        $url = '/api/bot/checkout?checkout=product&store=main&product=1&tariff=1';
+        $purchase = ['provider' => 'manual', 'agree' => '1', 'prices' => ['RUB' => '50000']];
+        $this->get($url)->assertOk()->assertSee("name='email'", false)->assertDontSee("maxlength='254' required", false);
+        $this->post($url, $purchase)->assertStatus(303);
+        $this->post($url, $purchase + ['email' => 'bad'])->assertBadRequest();
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $last = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage'))->last()[0];
+        $push($this->telegramCallback(17, 'prod_email:1.required', 1));
+        $this->get($url)->assertOk()->assertSee("maxlength='254' required", false);
+        $this->post($url, $purchase)->assertBadRequest();
+        $push($this->telegramCallback(61, 'tariff:1', 2));
+        $this->assertSame('buy_web:1', $last()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $push($this->telegramCallback(61, 'buy_web:1', 3));
+        $this->assertStringContainsString('электронную почту', $last()['text']);
+        $push($this->message(61, 'web@example.com', 4));
+        $link = $last()['reply_markup']['inline_keyboard'][0][0]['url'];
+        $this->assertStringNotContainsString('web@example.com', rawurldecode($link));
+        $this->get($link)->assertOk()->assertDontSee("name='email'", false)->assertDontSee('web@example.com');
+        $this->post($link, $purchase)->assertStatus(303);
+        $this->assertDatabaseHas('bot_external_order_context', ['buyer_email' => 'web@example.com']);
+        $this->post($link, $purchase)->assertBadRequest();
+
+        Http::fake(['secure.przelewy24.pl/*' => Http::response(['data' => ['token' => 'p24_test']])]);
+        $checkout->saveProvider('p24', '123', 'secret', ['extra1' => 'crc']);
+        DB::table('bot_tariffs')->insert([
+            'store_id' => 0, 'id' => 2, 'product_id' => 1, 'title' => 'PLN',
+            'currency' => 'PLN', 'amount' => 2500, 'days' => 30, 'created_at' => time(),
+        ]);
+        $push($this->telegramCallback(61, 'tariff:2', 6));
+        $p24Link = $last()['reply_markup']['inline_keyboard'][0][0]['url'];
+        $p24 = ['provider' => 'p24', 'agree' => '1', 'prices' => ['PLN' => '2500']];
+        $this->post($p24Link, $p24)->assertOk()->assertSee('trnRequest/p24_test')->assertDontSee('web@example.com');
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'przelewy24.pl') && $r['email'] === 'web@example.com');
+
+        $push($this->telegramCallback(17, 'cb_msg_toggle:order_email.ru', 7));
+        $this->post($p24Link, $p24)->assertOk()->assertSee("name='email'", false);
+        $this->get($url)->assertOk()->assertDontSee("name='email'", false);
+        $this->post($url, $purchase)->assertStatus(303);
+    }
+
     public function test_connecting_another_bot_creates_an_independent_store(): void
     {
         config(['bot.webhook_url' => 'https://bot.test/api/bot/telegram']);
@@ -708,7 +871,15 @@ final class BotTest extends TestCase
         $pushProject($this->telegramCallback(701, 'buy_tariff:1', 4));
         $this->assertContains('tariff_terms:1', $callbacks($lastFor(701)));
 
+        $push($this->telegramCallback(45, "p{$projectId}|cb_msg_required:ru", 23));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => $projectId, 'name' => 'order_email_required', 'value' => '1']);
+        $this->assertDatabaseMissing('bot_bot_settings', ['store_id' => 0, 'name' => 'order_email_required']);
+        $push($this->telegramCallback(45, "p{$projectId}|prod_email:1.required", 24));
+        $this->assertDatabaseHas('bot_bot_settings', ['store_id' => $projectId, 'name' => 'product_email_1', 'value' => 'required']);
         $pushProject($this->telegramCallback(701, 'tariff_terms:1', 5));
+        $this->assertStringContainsString('электронную почту', $lastFor(701)['text']);
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/sendInvoice'));
+        $pushProject($this->message(701, 'buyer701@example.com', 10711));
         $payload = (string) DB::table('bot_orders')->where('store_id', $projectId)->where('user_id', 701)->value('payload');
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot995:stars_academy_secret_token/sendInvoice')
             && $r['chat_id'] === 701 && $r['currency'] === 'XTR' && $r['prices'][0]['amount'] === 99);
@@ -2078,8 +2249,9 @@ final class BotTest extends TestCase
         $this->assertSame(['💡 Уведомления', '🔐 Статус: Закрытый'], array_column($card['reply_markup']['inline_keyboard'][1], 'text'));
         $this->assertSame(['💿 Добавить медиа', '📄 Добавить описание'], array_column($card['reply_markup']['inline_keyboard'][2], 'text'));
         $this->assertSame(['📝 Название', '🖥️ Предпросмотр'], array_column($card['reply_markup']['inline_keyboard'][3], 'text'));
-        $this->assertSame(['⛔ Удалить'], array_column($card['reply_markup']['inline_keyboard'][4], 'text'));
-        $this->assertSame(['← Назад'], array_column($card['reply_markup']['inline_keyboard'][5], 'text'));
+        $this->assertSame(['⚙️ Почта как в настройках бота'], array_column($card['reply_markup']['inline_keyboard'][4], 'text'));
+        $this->assertSame(['⛔ Удалить'], array_column($card['reply_markup']['inline_keyboard'][5], 'text'));
+        $this->assertSame(['← Назад'], array_column($card['reply_markup']['inline_keyboard'][6], 'text'));
 
         // Inside Product #1 -> Resources, create Resource #1 ("Курс по растяжке") & add lesson
         $push($this->telegramCallback(501, "p{$projectId}|prod_resources:1.0", 10));
@@ -2204,6 +2376,7 @@ final class BotTest extends TestCase
         // Buyer enrolls in product tariff 2 via Telegram Stars -> receives access to Course #1 & subscription record
         $pushProject($this->telegramCallback(601, 'buy_tariff:2', 3));
         $pushProject($this->telegramCallback(601, 'tariff_terms:2', 4));
+        $pushProject($this->message(601, 'buyer601@example.com', 12206));
         $payload601 = (string) DB::table('bot_orders')->where('store_id', $projectId)->where('user_id', 601)->value('payload');
         $pushProject(['update_id' => 5, 'pre_checkout_query' => [
             'id' => 'pre-601', 'from' => ['id' => 601], 'currency' => 'XTR', 'total_amount' => 150, 'invoice_payload' => $payload601,
@@ -2277,6 +2450,7 @@ final class BotTest extends TestCase
 
         $pushProject($this->telegramCallback(602, 'buy_tariff:1', 101));
         $pushProject($this->telegramCallback(602, 'tariff_terms:1', 102));
+        $pushProject($this->message(602, 'buyer602@example.com', 12279));
         $payload602 = (string) DB::table('bot_orders')->where('store_id', $projectId)->where('user_id', 602)->value('payload');
         $pushProject(['update_id' => 103, 'pre_checkout_query' => [
             'id' => 'pre-602', 'from' => ['id' => 602], 'currency' => 'XTR', 'total_amount' => 75, 'invoice_payload' => $payload602,
@@ -2947,6 +3121,8 @@ final class BotTest extends TestCase
 
         // Issuing Telegram Stars invoice clears active buyer screen (#1006)
         $pushProject($this->telegramCallback(801, 'tariff_terms:1', 7, 1006));
+        $payload = DB::table('bot_orders')->where('store_id', $projectId)->where('user_id', 801)->value('payload');
+        $pushProject($this->telegramCallback(801, 'invoice_skip:'.$payload, 10007, 1006));
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/sendInvoice') && $r['chat_id'] === 801);
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot992:vanish_secret_token_here/deleteMessage') && $r['chat_id'] === 801 && $r['message_id'] === 1006);
 
@@ -3332,6 +3508,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('250 ⭐', (string) $previewParts['caption']['contents']);
 
         $pushProject($this->telegramCallback(810, "buy_manual:2.{$ps->id}", 4));
+        $pushProject($this->message(810, 'buyer810@example.com', 13334));
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot996:manual_wizard_secret_token/sendPhoto')
             && ! $r->isMultipart()
             && ($r->data()['chat_id'] ?? null) === 810
@@ -3437,6 +3614,7 @@ final class BotTest extends TestCase
 
         // Cancel flow clears state without creating an order, then re-open instructions
         $pushProject($this->telegramCallback(801, "buy_manual:1.{$usdPsId}.SAVE20", 7));
+        $pushProject($this->message(801, 'buyer801@example.com', 13439));
         $instrMsg = $lastFor(801);
         $this->assertStringContainsString('Оплатить Укр. картой', $instrMsg['text']);
         $this->assertStringContainsString('4441 1111 2222 3333', $instrMsg['text']);
@@ -3526,6 +3704,7 @@ final class BotTest extends TestCase
         $pushProject($this->message(802, '/start', 20));
         $pushProject($this->telegramCallback(802, 'set_language:ru', 21));
         $pushProject($this->telegramCallback(802, "buy_manual:1.{$usdPsId}", 22));
+        $pushProject($this->message(802, 'buyer802@example.com', 13528));
         $pushProject([
             'update_id' => 23,
             'message' => [
@@ -3730,6 +3909,7 @@ final class BotTest extends TestCase
 
         // Buyer initiates CryptoBot payment -> creates invoice & shows pay URL + Check payment
         $buyerBot($this->telegramCallback(810, "buy_crypto:1.{$ps->id}", 33));
+        $buyerBot($this->message(810, 'buyer810@example.com', 13732));
         Http::assertSent(function ($r) use ($updatedToken) {
             return str_ends_with($r->url(), 'pay.crypt.bot/api/createInvoice')
                 && ($r->header('Crypto-Pay-API-Token')[0] ?? '') === $updatedToken
@@ -3812,6 +3992,7 @@ final class BotTest extends TestCase
         $buyerBot($this->message(811, '/start', 40));
         $buyerBot($this->telegramCallback(811, 'set_language:ru', 41));
         $buyerBot($this->telegramCallback(811, "buy_crypto:1.{$ps->id}", 42));
+        $buyerBot($this->message(811, 'buyer811@example.com', 13814));
         $order2 = DB::table('bot_crypto_orders')->where('store_id', $projectId)->where('user_id', 811)->first();
         $this->assertNotNull($order2);
         $this->assertSame('pending', $order2->state);
@@ -4038,6 +4219,8 @@ final class BotTest extends TestCase
         $this->assertContains("buy_stripe:1.{$ps->id}", $callbacks($tariffMsg));
 
         $buyerBot($this->telegramCallback(820, "buy_stripe:1.{$ps->id}", 33));
+        $this->assertSame([], $createdPayloads);
+        $buyerBot($this->message(820, 'buyer820@example.com', 14040));
         $this->assertSame('usd', $createdPayloads[0]['line_items'][0]['price_data']['currency'] ?? null);
         $this->assertSame('1000', $createdPayloads[0]['line_items'][0]['price_data']['unit_amount'] ?? null);
 
@@ -4065,6 +4248,7 @@ final class BotTest extends TestCase
         $buyerBot($this->message(821, '/start', 36));
         $buyerBot($this->telegramCallback(821, 'set_language:ru', 37));
         $buyerBot($this->telegramCallback(821, "buy_stripe:1.{$ps->id}", 38));
+        $buyerBot($this->message(821, 'buyer821@example.com', 14067));
         $order2 = DB::table('bot_stripe_orders')->where('store_id', $projectId)->where('user_id', 821)->first();
         $this->assertNotNull($order2);
 
@@ -4352,6 +4536,8 @@ final class BotTest extends TestCase
         $this->assertContains("buy_wayforpay:1.{$ps->id}", $callbacks($lastFor(840)));
 
         $buyerBot($this->telegramCallback(840, "buy_wayforpay:1.{$ps->id}", 43));
+        $this->assertCount(0, $invoiceRequests);
+        $buyerBot($this->message(840, 'buyer840@example.com', 14354));
         $this->assertCount(1, $invoiceRequests);
         $this->assertSame('CREATE_INVOICE', $invoiceRequests[0]['transactionType'] ?? null);
         $this->assertSame('shop_example_ua', $invoiceRequests[0]['merchantAccount'] ?? null);
@@ -4383,6 +4569,7 @@ final class BotTest extends TestCase
         $buyerBot($this->message(841, '/start', 46));
         $buyerBot($this->telegramCallback(841, 'set_language:ru', 47));
         $buyerBot($this->telegramCallback(841, "buy_wayforpay:1.{$ps->id}", 48));
+        $buyerBot($this->message(841, 'buyer841@example.com', 14385));
         $order2 = DB::table('bot_wayforpay_orders')->where('store_id', $projectId)->where('user_id', 841)->first();
         $this->assertNotNull($order2);
 
@@ -4611,6 +4798,7 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(820, 'tariff:1', 6));
         $this->assertSame(["buy_crypto:1.{$cryptoId}", 'product:1'], $callbacks($lastFor(820)));
         $buyerBot($this->telegramCallback(820, "buy_crypto:1.{$cryptoId}", 7));
+        $buyerBot($this->message(820, 'buyer820@example.com', 14613));
         Http::assertSent(fn ($r) => str_ends_with($r->url(), 'pay.crypt.bot/api/createInvoice')
             && ($r['currency_type'] ?? '') === 'fiat'
             && ($r['fiat'] ?? '') === 'USD'
@@ -4730,6 +4918,7 @@ final class BotTest extends TestCase
         $this->assertSame(["buy_manual:1.{$psId}.SAVE20", 'product:1'], $callbacks($lastFor(830)));
 
         $buyerBot($this->telegramCallback(830, "buy_manual:1.{$psId}.SAVE20", 6));
+        $buyerBot($this->message(830, 'buyer830@example.com', 14732));
         $instr = $lastFor(830);
         $this->assertStringContainsString('К оплате: 360 UAH (8 EUR)', $instr['text']);
 
@@ -4851,6 +5040,7 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(840, 'buy_tariff:1', 4));
         $this->assertStringContainsString('427 ⭐', $lastFor(840)['text']);
         $buyerBot($this->telegramCallback(840, 'tariff_terms:1', 5));
+        $buyerBot($this->message(840, 'buyer840@example.com', 14853));
         $payload = (string) DB::table('bot_orders')->where('store_id', $projectId)->where('user_id', 840)->value('payload');
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot993:stars_fx_bot_secret_token/sendInvoice')
             && $r['chat_id'] === 840 && $r['currency'] === 'XTR' && $r['prices'][0]['amount'] === 427);
@@ -4886,6 +5076,7 @@ final class BotTest extends TestCase
         $giftMenu = $lastFor(841);
         $this->assertSame('🎁 Базовый · 30 дн. (329 ⭐)', $giftMenu['reply_markup']['inline_keyboard'][0][0]['text']);
         $buyerBot($this->telegramCallback(841, 'gift_tariff_stars:1', 107));
+        $buyerBot($this->message(841, 'buyer841@example.com', 14888));
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot993:stars_fx_bot_secret_token/sendInvoice')
             && $r['chat_id'] === 841 && $r['currency'] === 'XTR' && $r['prices'][0]['amount'] === 329);
 

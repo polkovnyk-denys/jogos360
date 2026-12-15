@@ -81,6 +81,7 @@ trait BotMessages
     private function defaultSlotText(string $locale, string $slot): string
     {
         return match ($slot) {
+            'order_email' => BotLocale::text($locale, $this->setting('order_email_required') === '1' ? 'order_email_required' : 'order_email'),
             'home_intro' => $this->allowProjects
                 ? BotLocale::text($locale, 'home_intro')
                 : BotLocale::text($locale, 'project_home_intro'),
@@ -332,6 +333,10 @@ trait BotMessages
         if ($slot === 'tariff_plans') {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_delay', ['delay' => $delayLabel]), "cb_msg_delay:{$slot}.{$locale}")];
         }
+        if ($slot === 'order_email' && $enabled) {
+            $required = $this->setting('order_email_required') === '1';
+            $buttons[] = [$this->button($this->adminUi($user, $required ? 'email_required' : 'email_optional'), "cb_msg_required:{$locale}")];
+        }
         if ($this->canDisableSlot($slot)) {
             $buttons[] = [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_msg_toggle:{$slot}.{$locale}")];
         }
@@ -414,6 +419,15 @@ trait BotMessages
              ON CONFLICT(store_id, locale, slot) DO UPDATE SET body = excluded.body, media_kind = excluded.media_kind, file_id = excluded.file_id, url = excluded.url',
             [$locale, $slot, $body, $mediaKind, $fileId, $url],
         );
+    }
+
+    private function toggleOrderEmailRequired(int $user, string $locale): void
+    {
+        if (! BotLocale::supports($locale) || ! $this->isSlotEnabled('order_email')) {
+            return;
+        }
+        $this->setSetting('order_email_required', $this->setting('order_email_required') === '1' ? '0' : '1');
+        $this->botMessageSlotCard($user, "order_email.{$locale}");
     }
 
     private function toggleBotMessageSlot(int $user, string $argument): void
@@ -519,6 +533,13 @@ trait BotMessages
         $buttons = [];
         if (($row['url'] ?? '') !== '') {
             $buttons[] = [['text' => BotLocale::text($locale, 'open_link'), 'url' => $row['url']]];
+        }
+        if ($slot === 'order_email') {
+            $back = "cb_msg_slot:order_email.{$locale}";
+            if ($this->setting('order_email_required') !== '1') {
+                $buttons[] = [$this->button(BotLocale::text($locale, 'skip_email'), $back)];
+            }
+            $buttons[] = [$this->button(BotLocale::text($locale, 'back'), $back)];
         }
         if (($row['media_kind'] ?? '') !== '' && ($row['file_id'] ?? '') !== '' && $this->hasBot()) {
             $this->sendPreviewMaterial($user, $row['media_kind'], $row['file_id'], $text, $buttons);

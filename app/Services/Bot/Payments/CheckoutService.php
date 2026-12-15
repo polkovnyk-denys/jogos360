@@ -566,7 +566,8 @@ final class CheckoutService
             throw new CheckoutError('Для тарифа пока не привязан товар платёжной системы.', 409);
         }
         $email = ServiceNotifications::email($buyer['email'] ?? null);
-        if (ServiceNotifications::enabled() && $email === null) {
+        $mode = OrderEmailMode::resolve($this->database, $productId);
+        if ($email === null && ($mode === OrderEmailMode::Required || ($buyer['email'] ?? '') !== '')) {
             throw CheckoutError::buyer('email_required', 400);
         }
         $courseId = (int) $offer['course_id'];
