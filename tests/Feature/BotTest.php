@@ -442,6 +442,7 @@ final class BotTest extends TestCase
         $invoices = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendInvoice'));
 
         $push($this->telegramCallback(17, 'cb_msg_slot:order_email.ru', 1));
+        $this->assertStringContainsString('— Обязательное: Нет', $last()['text']);
         $this->assertSame(
             ['🖥️ Предпросмотр', '✉️ Необязательное'],
             array_column($last()['reply_markup']['inline_keyboard'][1], 'text'),
@@ -459,6 +460,7 @@ final class BotTest extends TestCase
 
         // A button issued before the author made email mandatory cannot bypass the new rule.
         $push($this->telegramCallback(17, 'cb_msg_required:ru', 4));
+        $this->assertStringContainsString('— Обязательное: Да', $last()['text']);
         $this->assertSame(
             ['🖥️ Предпросмотр', '🔒 Обязательное'],
             array_column($last()['reply_markup']['inline_keyboard'][1], 'text'),

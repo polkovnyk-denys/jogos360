@@ -306,6 +306,8 @@ return [
     'msg_state_off' => 'Disabled',
     'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Status: :state\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Σύνδεσμος: :url",
+    'msg_card_required_yes' => "\n— Υποχρεωτικό: Ναι",
+    'msg_card_required_no' => "\n— Υποχρεωτικό: Όχι",
     'btn_msg_edit' => '✏️ Επεξεργασία μηνύματος',
     'btn_msg_reset' => '♻️ Επαναφορά',
     'btn_msg_del_media' => '💿 Διαγραφή πολυμέσων',

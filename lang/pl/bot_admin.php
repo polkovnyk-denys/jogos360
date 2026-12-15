@@ -300,6 +300,8 @@ return [
     'msg_state_off' => 'Wyłączono',
     'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Status: :state\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Link: :url",
+    'msg_card_required_yes' => "\n— Wymagane: Tak",
+    'msg_card_required_no' => "\n— Wymagane: Nie",
     'btn_msg_edit' => '✏️ Edytuj wiadomość',
     'btn_msg_reset' => '♻️ Resetuj',
     'btn_msg_del_media' => '💿 Usuń media',

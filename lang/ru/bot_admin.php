@@ -306,6 +306,8 @@ return [
     'msg_state_off' => 'Отключено',
     'msg_card' => "✉️ Сообщения от бота: :slot\n\nЯзык: :name (:code)\n\nИнформация:\n— Статус: :state\n— Медиа: :media\n— Сообщение: :status\n\nТекст:\n:body\n\nОтправьте текст, фото/медиа или ссылку прямо в чат, чтобы обновить сообщение.",
     'msg_card_link' => "\n— Ссылка: :url",
+    'msg_card_required_yes' => "\n— Обязательное: Да",
+    'msg_card_required_no' => "\n— Обязательное: Нет",
     'btn_msg_edit' => '✏️ Изменить сообщение',
     'btn_msg_reset' => '♻️ Сбросить',
     'btn_msg_del_media' => '💿 Удалить медиа',

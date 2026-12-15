@@ -306,6 +306,8 @@ return [
     'msg_state_off' => 'Disabled',
     'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Status: :state\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— ბმული: :url",
+    'msg_card_required_yes' => "\n— სავალდებულო: დიახ",
+    'msg_card_required_no' => "\n— სავალდებულო: არა",
     'btn_msg_edit' => '✏️ შეტყობინების შეცვლა',
     'btn_msg_reset' => '♻️ განულება',
     'btn_msg_del_media' => '💿 მედიის წაშლა',

@@ -300,6 +300,8 @@ return [
     'msg_state_off' => 'Вимкнено',
     'msg_card' => "✉️ Повідомлення від бота: :slot\n\nМова: :name (:code)\n\nІнформація:\n— Статус: :state\n— Медіа: :media\n— Повідомлення: :status\n\nТекст:\n:body\n\nНадішліть текст, фото/медіа або посилання прямо в чат, щоб оновити повідомлення.",
     'msg_card_link' => "\n— Посилання: :url",
+    'msg_card_required_yes' => "\n— Обов’язкове: Так",
+    'msg_card_required_no' => "\n— Обов’язкове: Ні",
     'btn_msg_edit' => '✏️ Змінити повідомлення',
     'btn_msg_reset' => '♻️ Скинути',
     'btn_msg_del_media' => '💿 Видалити медіа',

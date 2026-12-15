@@ -300,6 +300,8 @@ return [
     'msg_state_off' => 'Nonaktif',
     'msg_card' => "✉️ Bot messages: :slot\n\nLanguage: :name (:code)\n\nDetails:\n— Status: :state\n— Media: :media\n— Message: :status\n\nText:\n:body\n\nSend text, photo/media or an HTTPS link directly in this chat to update it.",
     'msg_card_link' => "\n— Tautan: :url",
+    'msg_card_required_yes' => "\n— Wajib: Ya",
+    'msg_card_required_no' => "\n— Wajib: Tidak",
     'btn_msg_edit' => '✏️ Ubah pesan',
     'btn_msg_reset' => '♻️ Atur ulang',
     'btn_msg_del_media' => '💿 Hapus media',

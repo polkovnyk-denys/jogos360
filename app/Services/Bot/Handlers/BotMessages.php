@@ -301,7 +301,11 @@ trait BotMessages
             : $this->adminUi($user, 'media_none');
         $hasText = ($row['body'] ?? '') !== '';
         $hasUrl = ($row['url'] ?? '') !== '';
+        $required = $slot === 'order_email' && $this->setting('order_email_required') === '1';
         $msgStatus = $this->adminUi($user, $hasText ? 'msg_status_custom' : 'msg_status_default');
+        if ($slot === 'order_email') {
+            $msgStatus .= $this->adminUi($user, $required ? 'msg_card_required_yes' : 'msg_card_required_no');
+        }
         $currentText = ($row['body'] ?? '') !== '' ? (string) $row['body'] : $this->defaultSlotText($locale, $slot);
         $text = $this->adminUi($user, 'msg_card', [
             'slot' => $this->adminUi($user, 'slot_'.$slot),
@@ -331,7 +335,6 @@ trait BotMessages
             if ($hasMedia) {
                 $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_del_media'), "cb_msg_del_media:{$slot}.{$locale}")];
             }
-            $required = $this->setting('order_email_required') === '1';
             $buttons[] = [$preview, $this->button($this->adminUi($user, $required ? 'btn_msg_required' : 'btn_msg_optional'), "cb_msg_required:{$locale}")];
         } elseif ($hasMedia) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_msg_del_media'), "cb_msg_del_media:{$slot}.{$locale}"), $preview];
