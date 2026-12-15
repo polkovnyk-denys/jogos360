@@ -11,6 +11,7 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\OrderEmailMode;
@@ -147,6 +148,43 @@ trait WebCheckout
             server: $request->server->all(),
             query: $request->query->all(),
         );
+    }
+
+    public function handlePayPalWebhook(Request $request): Response
+    {
+        $raw = $request->getContent();
+        $gatewayId = PayPalGateway::extractWebhookOrderId($raw);
+        if ($gatewayId !== '') {
+            $order = $this->row('SELECT * FROM {{read:paypal_orders}} WHERE gateway_id = ? LIMIT 1', [$gatewayId]);
+            if ($order) {
+                $system = ! empty($order['payment_system_id']) ? $this->paymentSystemById((int) $order['payment_system_id']) : null;
+                $keys = $system && $system['provider'] === 'paypal' ? $this->unsealPayPalCredentials($system) : null;
+                $signal = $keys !== null ? PayPalGateway::orderStatus($keys, $order, $this->paymentHttpRequest()) : null;
+                if (is_array($signal) && $signal !== []) {
+                    $result = $this->applyVerifiedPayPalSignal($signal);
+                    if ($result['status'] === 'paid') {
+                        $this->notifyBuyerPaymentReceived((int) $result['order']['user_id']);
+                    }
+                }
+
+                return response('OK', 200);
+            }
+        }
+        if ($this->checkout !== null) {
+            try {
+                $reply = $this->handleExternalWebhook('paypal', $raw, '', $request->server->all(), $request->query->all());
+
+                return is_array($reply)
+                    ? response($reply['ack'], 200)->header('Content-Type', $reply['type'])
+                    : response('OK', 200);
+            } catch (CheckoutError $exception) {
+                $status = $exception->getCode();
+
+                return response('', $status >= 400 && $status < 600 ? $status : 400);
+            }
+        }
+
+        return response('OK', 200);
     }
 
     private function dispatchProviderPaymentWebhook(

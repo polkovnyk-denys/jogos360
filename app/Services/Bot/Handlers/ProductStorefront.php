@@ -9,6 +9,7 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\PayPalGateway;
 use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\OrderEmailMode;
@@ -371,6 +372,8 @@ trait ProductStorefront
                     $buttons[] = [$this->button($system['title'], "buy_stripe:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'wayforpay') {
                     $buttons[] = [$this->button($system['title'], "buy_wayforpay:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'paypal') {
+                    $buttons[] = [$this->button($system['title'], "buy_paypal:{$tariffId}.{$system['id']}{$suffix}")];
                 }
             }
             if ($tariff['currency'] !== 'XTR' && $this->checkout !== null) {
@@ -380,7 +383,7 @@ trait ProductStorefront
                 if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
-                foreach (['stripe', 'wayforpay'] as $hostedProvider) {
+                foreach (['stripe', 'wayforpay', 'paypal'] as $hostedProvider) {
                     if ($this->hasProviderSystemForCurrency($hostedProvider, $tariff['currency'], $payable > 0 ? $payable : 100)) {
                         unset($available[$hostedProvider]);
                     }
@@ -1162,6 +1165,36 @@ trait ProductStorefront
         );
     }
 
+    /** Create a PayPal checkout order for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginPayPalTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
+    {
+        $botUser = $this->botUsername();
+        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
+
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'paypal',
+            'paypal_orders',
+            'ppl_',
+            fn (array $system): ?array => $this->unsealPayPalCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->paypalChargeForTariff($system, $currency, $amount),
+            fn (array $keys, array $order): array => PayPalGateway::createOrder(
+                $keys,
+                $order,
+                $this->paymentHttpRequest(),
+                $returnUrl,
+                $returnUrl,
+            ),
+            'paypal_check',
+            'paypal_buyer_invoice',
+            'paypal_btn_pay',
+            'paypal_btn_check',
+            'paypal_invoice_failed',
+            $skipEmail,
+        );
+    }
+
     private function checkProviderOrder(
         int $user,
         int $orderId,
@@ -1273,6 +1306,28 @@ trait ProductStorefront
         );
     }
 
+    private function checkPayPalOrder(int $user, int $orderId): void
+    {
+        $order = $this->row('SELECT * FROM {{read:paypal_orders}} WHERE id = ? AND user_id = ?', [$orderId, $user]);
+        if (! $order) {
+            return;
+        }
+        $this->checkProviderOrder(
+            $user,
+            $orderId,
+            'paypal_orders',
+            function (array $system) use ($order): ?array {
+                $keys = $this->unsealPayPalCredentials($system);
+
+                return $keys !== null ? PayPalGateway::orderStatus($keys, $order, $this->paymentHttpRequest()) : null;
+            },
+            fn (array $signal): array => $this->applyVerifiedPayPalSignal($signal),
+            'paypal_payment_pending',
+            'paypal_order_expired',
+            'paypal_order_refunded',
+        );
+    }
+
     private function applyVerifiedCryptoSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('crypto_orders', 'crypto_order', 'crypto_purchase', 'crypto', 'crypto_bot', $signal);
@@ -1288,6 +1343,11 @@ trait ProductStorefront
         return $this->applyVerifiedProviderSignal('wayforpay_orders', 'wayforpay_order', 'wayforpay_purchase', 'wayforpay', 'wayforpay_bot', $signal);
     }
 
+    private function applyVerifiedPayPalSignal(array $signal): array
+    {
+        return $this->applyVerifiedProviderSignal('paypal_orders', 'paypal_order', 'paypal_purchase', 'paypal', 'paypal_bot', $signal);
+    }
+
     /** Atomically settle a verified provider payment, expiration, or refund signal for an in-bot order. */
     private function applyVerifiedProviderSignal(
         string $table,
@@ -1299,7 +1359,7 @@ trait ProductStorefront
     ): array {
         $kind = (string) ($signal['kind'] ?? '');
         $ref = (string) ($signal['ref'] ?? '');
-        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders'], true);
+        $supportsFullLifecycle = in_array($table, ['stripe_orders', 'wayforpay_orders', 'paypal_orders'], true);
         $allowedKinds = $supportsFullLifecycle ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
         if ($ref === '' || ! in_array($kind, $allowedKinds, true)) {
             return ['status' => 'ignored'];

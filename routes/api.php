@@ -21,3 +21,4 @@ Route::prefix('bot')->group(function (): void {
 Route::post('webhooks/cryptobot/{store}', [ProviderWebhookController::class, 'cryptobot'])->name('bot.webhooks.cryptobot');
 Route::post('webhooks/stripe/{store}', [ProviderWebhookController::class, 'stripe'])->name('bot.webhooks.stripe');
 Route::post('webhooks/wayforpay/{store}', [ProviderWebhookController::class, 'wayforpay'])->name('bot.webhooks.wayforpay');
+Route::post('webhooks/paypal/{store}', [ProviderWebhookController::class, 'paypal'])->name('bot.webhooks.paypal');

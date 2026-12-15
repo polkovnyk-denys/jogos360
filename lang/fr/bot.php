@@ -255,6 +255,13 @@ return [
     'wayforpay_invoice_failed' => '⚠️ Impossible de créer la facture WayForPay pour le moment. Réessayez plus tard ou contactez le support.',
     'wayforpay_order_expired' => '⏳ Cette facture a expiré. Lancez un nouveau paiement depuis la page de l’offre.',
     'wayforpay_order_refunded' => '↩️ Cette commande a été remboursée.',
+    'paypal_buyer_invoice' => "💳 Paiement via :payment\n\nProduit : :product\nTarif : :tariff\nMontant : :amount\n\nAppuyez sur le bouton ci-dessous pour payer avec PayPal, puis attendez la confirmation ou appuyez sur « Vérifier le paiement ».",
+    'paypal_btn_pay' => '💳 Payer :amount',
+    'paypal_btn_check' => '🔄 Vérifier le paiement',
+    'paypal_payment_pending' => 'Le paiement n’est pas encore arrivé. Terminez le paiement dans PayPal et réessayez dans quelques secondes.',
+    'paypal_invoice_failed' => '⚠️ Impossible de créer une facture PayPal pour le moment. Réessayez plus tard ou contactez le support.',
+    'paypal_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
+    'paypal_order_refunded' => '↩️ Cette commande a été remboursée.',
     'tariff_visibility_unavailable' => "🔒 Cette offre tarifaire est actuellement indisponible.\n\nElle est masquée pour votre compte selon les paramètres de visibilité. Consultez les autres offres disponibles ou contactez le support.",
     'no_visible_tariffs' => 'ℹ️ Aucune offre tarifaire n’est actuellement disponible pour votre compte sur ce produit.',
 ];

@@ -255,6 +255,13 @@ return [
     'wayforpay_invoice_failed' => '⚠️ Gagal membuat faktur WayForPay saat ini. Silakan coba lagi nanti atau hubungi dukungan.',
     'wayforpay_order_expired' => '⏳ Masa berlaku faktur ini telah berakhir. Buat pembayaran baru dari halaman paket.',
     'wayforpay_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'paypal_buyer_invoice' => "💳 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nTotal bayar: :amount\n\nKetuk tombol di bawah untuk membayar dengan PayPal, lalu tunggu konfirmasi atau ketuk “Periksa pembayaran”.",
+    'paypal_btn_pay' => '💳 Bayar :amount',
+    'paypal_btn_check' => '🔄 Periksa pembayaran',
+    'paypal_payment_pending' => 'Pembayaran belum masuk. Selesaikan pembayaran di PayPal lalu coba lagi beberapa detik kemudian.',
+    'paypal_invoice_failed' => '⚠️ Tidak dapat membuat tagihan PayPal saat ini. Coba lagi nanti atau hubungi dukungan.',
+    'paypal_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
+    'paypal_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
 ];

@@ -255,6 +255,13 @@ return [
     'wayforpay_invoice_failed' => '⚠️ No se pudo crear la factura en WayForPay. Inténtalo más tarde o contacta con soporte.',
     'wayforpay_order_expired' => '⏳ Esta factura ha caducado. Crea un nuevo pago en la página del plan.',
     'wayforpay_order_refunded' => '↩️ Este pedido fue reembolsado.',
+    'paypal_buyer_invoice' => "💳 Pago mediante :payment\n\nProducto: :product\nTarifa: :tariff\nImporte: :amount\n\nPulsa el botón de abajo para pagar con PayPal y espera la confirmación o pulsa «Comprobar pago».",
+    'paypal_btn_pay' => '💳 Pagar :amount',
+    'paypal_btn_check' => '🔄 Comprobar pago',
+    'paypal_payment_pending' => 'El pago aún no ha llegado. Completa el pago en PayPal y vuelve a pulsar el botón en unos segundos.',
+    'paypal_invoice_failed' => '⚠️ No se pudo crear la factura en PayPal. Inténtalo más tarde o escribe a soporte.',
+    'paypal_order_expired' => '⏳ La factura ha caducado. Crea un nuevo pago en la página de la tarifa.',
+    'paypal_order_refunded' => '↩️ Este pedido fue reembolsado.',
     'tariff_visibility_unavailable' => "🔒 Este plan tarifario no está disponible actualmente.\n\nEstá oculto para tu cuenta según la configuración de visibilidad. Consulta otros planes disponibles o contacta con soporte.",
     'no_visible_tariffs' => 'ℹ️ Actualmente no hay planes tarifarios disponibles para tu cuenta en este producto.',
 ];

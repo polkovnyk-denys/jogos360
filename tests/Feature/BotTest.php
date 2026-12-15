@@ -4118,7 +4118,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(561, "p{$projectId}|ps_cat:services", 11));
         $catMenu = $lastFor(561);
         $this->assertStringContainsString('🆕 Добавление платёжной системы: Платёжные сервисы', $catMenu['text']);
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_add"], $callbacks($catMenu));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_add"], $callbacks($catMenu));
 
         $push($this->telegramCallback(561, "p{$projectId}|ps_create:stripe", 12));
         $guide = $lastFor(561);
@@ -4440,7 +4440,7 @@ final class BotTest extends TestCase
 
         // Payment services -> WayForPay guide & entity verification
         $push($this->telegramCallback(562, "p{$projectId}|ps_cat:services", 10));
-        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_add"], $callbacks($lastFor(562)));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_add"], $callbacks($lastFor(562)));
 
         $push($this->telegramCallback(562, "p{$projectId}|ps_create:wayforpay", 11));
         $guide = $lastFor(562);
@@ -5391,6 +5391,236 @@ final class BotTest extends TestCase
             'currencies' => json_encode(['XTR'], JSON_THROW_ON_ERROR),
             'created_at' => time(),
         ]);
+    }
+
+    public function test_paypal_payment_system_wizard_multi_currency_checkout_and_webhook(): void
+    {
+        $paypalStatus = 'APPROVED';
+        $captureStatus = 'COMPLETED';
+        $createdRef = '';
+        $createdCurrency = '';
+        $createdValue = '';
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$paypalStatus, &$captureStatus, &$createdRef, &$createdCurrency, &$createdValue) {
+            $url = $request->url();
+            if (str_ends_with($url, '/getMe')) {
+                return Http::response(['ok' => true, 'result' => ['id' => 992, 'username' => 'paypal_project_bot', 'is_bot' => true]]);
+            }
+            if (str_ends_with($url, '/getWebhookInfo')) {
+                return Http::response(['ok' => true, 'result' => ['url' => '']]);
+            }
+            if ($url === 'https://api-m.paypal.com/v1/oauth2/token') {
+                return Http::response(['access_token' => 'pp_live_token_123', 'token_type' => 'Bearer']);
+            }
+            if ($url === 'https://api-m.paypal.com/v2/checkout/orders') {
+                $body = json_decode($request->body(), true);
+                $unit = $body['purchase_units'][0] ?? [];
+                $createdRef = (string) ($unit['reference_id'] ?? '');
+                $createdCurrency = (string) ($unit['amount']['currency_code'] ?? '');
+                $createdValue = (string) ($unit['amount']['value'] ?? '');
+
+                return Http::response([
+                    'id' => 'PP-ORDER-777',
+                    'status' => 'PAYER_ACTION_REQUIRED',
+                    'links' => [
+                        ['rel' => 'payer-action', 'href' => 'https://www.paypal.com/checkoutnow?token=PP-ORDER-777'],
+                    ],
+                ]);
+            }
+            if ($url === 'https://api-m.paypal.com/v2/checkout/orders/PP-ORDER-777/capture') {
+                $paypalStatus = 'COMPLETED';
+
+                return Http::response(['id' => 'PP-ORDER-777', 'status' => 'COMPLETED']);
+            }
+            if ($url === 'https://api-m.paypal.com/v2/checkout/orders/PP-ORDER-777') {
+                $unit = [
+                    'reference_id' => $createdRef,
+                    'amount' => ['currency_code' => $createdCurrency, 'value' => $createdValue],
+                ];
+                if ($paypalStatus === 'COMPLETED') {
+                    $unit['payments'] = [
+                        'captures' => [[
+                            'id' => 'CAP-777',
+                            'status' => $captureStatus,
+                            'amount' => ['currency_code' => $createdCurrency, 'value' => $createdValue],
+                        ]],
+                    ];
+                }
+
+                return Http::response([
+                    'id' => 'PP-ORDER-777',
+                    'status' => $paypalStatus,
+                    'purchase_units' => [$unit],
+                ]);
+            }
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 1]]);
+        });
+
+        config(['bot.admin_id' => 1]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $callbacks = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $out[] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $out;
+        };
+
+        // Seller creates project & connects bot
+        $push($this->message(563, '/start', 1));
+        $push($this->telegramCallback(563, 'set_language:ru', 2));
+        $push($this->message(563, '🗂️ Мои проекты', 3));
+        $push($this->telegramCallback(563, 'connect_project', 4));
+        $push($this->message(563, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(563, "p{$projectId}|connect_bot", 6));
+        $push($this->message(563, '992:paypal_project_bot_secret', 7));
+
+        // Payment services -> PayPal guide & entity verification (including blockquote)
+        $push($this->telegramCallback(563, "p{$projectId}|ps_cat:services", 10));
+        $this->assertSame(["p{$projectId}|ps_create:stripe", "p{$projectId}|ps_create:wayforpay", "p{$projectId}|ps_create:paypal", "p{$projectId}|ps_add"], $callbacks($lastFor(563)));
+
+        $push($this->telegramCallback(563, "p{$projectId}|ps_create:paypal", 11));
+        $guide = $lastFor(563);
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: PayPal', $guide['text']);
+        $this->assertStringContainsString('8. Отправьте в данный чат скопированные параметры через двоеточие', $guide['text']);
+        $expectedExample = 'AbhlelxTb7rOnHLNCdBJbdIEzY5MyKnkSV7rpMipkzGzl3H3JammYUfurspOhfZkOMPsLYK99De5WkD3:MLdfDqcBGWHUF7OGrE6kWegd253003mHafr3KIx4dhj5xeQxCek0Lw5DcturtbHZ0bOzxSTTrGvKhk3O';
+        $this->assertStringContainsString($expectedExample, $guide['text']);
+        $this->assertSame(["p{$projectId}|ps_cat:services"], $callbacks($guide));
+
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
+        $links = [];
+        $bolds = [];
+        $quotes = [];
+        foreach ($guide['entities'] as $entity) {
+            $piece = $entitySub($guide['text'], $entity);
+            if ($entity['type'] === 'text_link') {
+                $links[$piece] = $entity['url'];
+            } elseif ($entity['type'] === 'bold') {
+                $bolds[] = $piece;
+            } elseif ($entity['type'] === 'blockquote') {
+                $quotes[] = $piece;
+            }
+        }
+        $this->assertSame('https://developer.paypal.com/dashboard/applications/live', $links['PayPal'] ?? null);
+        $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
+        $this->assertContains('Apps & Credentials', $bolds);
+        $this->assertContains('Live', $bolds);
+        $this->assertContains('REST API apps', $bolds);
+        $this->assertContains('Create App', $bolds);
+        $this->assertContains('App Name', $bolds);
+        $this->assertContains('Jogos', $bolds);
+        $this->assertContains('Client ID', $bolds);
+        $this->assertContains('Secret', $bolds);
+        $this->assertContains($expectedExample, $quotes);
+
+        // Reject invalid credentials, then accept ClientID:Secret & auto-delete message
+        $push($this->message(563, 'short:bad', 12));
+        $this->assertStringContainsString('Некорректный формат данных', $lastFor(563)['text']);
+        $push($this->message(563, $expectedExample, 13));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 13);
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'paypal')->first();
+        $this->assertNotNull($ps);
+        $this->assertStringNotContainsString('AbhlelxTb7rOnHLNCdBJbdIEzY5MyKnkSV7rpMipkzGzl3H3JammYUfurspOhfZkOMPsLYK99De5WkD3', (string) $ps->credentials);
+        $this->assertSame('PayPal', $ps->title);
+        $this->assertSame('USD', $ps->default_currency);
+        $this->assertSame(['USD'], json_decode((string) $ps->currencies, true));
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'paypal', 'enabled' => 1]);
+
+        $expectedWebhook = "https://bot.test/api/webhooks/paypal/{$projectId}";
+        $card = $lastFor(563);
+        $this->assertStringContainsString("— Вебхук: {$expectedWebhook}", $card['text']);
+        $this->assertStringContainsString('— 🇺🇸 USD', $card['text']);
+
+        // Rotate keys also renders blockquote example
+        $push($this->telegramCallback(563, "p{$projectId}|ps_keys:{$ps->id}", 14));
+        $editGuide = $lastFor(563);
+        $this->assertStringContainsString('🔑 Обновление ключей: PayPal', $editGuide['text']);
+        $editQuotes = array_map(
+            static fn (array $e): string => $entitySub($editGuide['text'], $e),
+            array_filter($editGuide['entities'], static fn (array $e): bool => ($e['type'] ?? '') === 'blockquote'),
+        );
+        $this->assertContains($expectedExample, $editQuotes);
+        $push($this->message(563, 'LiveClientIdRotated123456:LiveSecretRotated987654', 15));
+
+        // Create product + EUR tariff (converted to USD via stored FX rate)
+        DB::table('bot_currency_rates')->upsert([
+            ['code' => 'USD', 'rate_per_usd' => 1.0, 'updated_at' => time()],
+            ['code' => 'EUR', 'rate_per_usd' => 0.92, 'updated_at' => time()],
+        ], ['code'], ['rate_per_usd', 'updated_at']);
+
+        DB::table('bot_courses')->insert([
+            'store_id' => $projectId, 'id' => 1, 'title' => 'Yoga Course', 'description' => 'Desc', 'stars' => 0, 'days' => 30, 'published' => 1,
+        ]);
+        DB::table('bot_products')->insert([
+            'store_id' => $projectId, 'id' => 1, 'public_id' => 'prt_paypal1', 'title' => 'Yoga Pack', 'published' => 1, 'created_at' => time(),
+        ]);
+        DB::table('bot_product_resources')->insert([
+            'store_id' => $projectId, 'product_id' => 1, 'course_id' => 1,
+        ]);
+        DB::table('bot_tariffs')->insert([
+            'store_id' => $projectId, 'id' => 1, 'product_id' => 1,
+            'title' => 'Pro EUR', 'currency' => 'EUR', 'amount' => 9200, 'days' => 30, 'enabled' => 1, 'created_at' => time(),
+        ]);
+
+        // Buyer checks out via PayPal in project bot (with order_email disabled for direct flow)
+        DB::table('bot_bot_settings')->insert([
+            'store_id' => $projectId, 'name' => 'slot_disabled_order_email', 'value' => '1',
+        ]);
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $pushProject($this->message(801, '/start', 1));
+        $pushProject($this->telegramCallback(801, 'set_language:ru', 2));
+        $pushProject($this->telegramCallback(801, 'tariff:1', 3));
+        $this->assertContains("buy_paypal:1.{$ps->id}", $callbacks($lastFor(801)));
+
+        $pushProject($this->telegramCallback(801, "buy_paypal:1.{$ps->id}", 4));
+        $invoiceMsg = $lastFor(801);
+        $this->assertStringContainsString('Оплата через PayPal', $invoiceMsg['text']);
+        $this->assertSame('USD', $createdCurrency);
+        $this->assertSame('100.00', $createdValue);
+        $this->assertSame('https://www.paypal.com/checkoutnow?token=PP-ORDER-777', $invoiceMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+
+        $order = DB::table('bot_paypal_orders')->where('store_id', $projectId)->where('user_id', 801)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('pending', $order->state);
+        $this->assertSame('PP-ORDER-777', $order->gateway_id);
+
+        // Buyer taps "Check payment" -> captures APPROVED order & grants access
+        $pushProject($this->telegramCallback(801, "paypal_check:{$order->id}", 5));
+        $this->assertDatabaseHas('bot_paypal_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => 'CAP-777']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 801, 'product_id' => 1, 'revoked' => 0]);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 801, 'course_id' => 1]);
+
+        // PayPal refund webhook verifies via API and revokes access
+        $captureStatus = 'REFUNDED';
+        $this->postJson("/api/webhooks/paypal/{$projectId}", [
+            'event_type' => 'PAYMENT.CAPTURE.REFUNDED',
+            'resource' => [
+                'supplementary_data' => [
+                    'related_ids' => ['order_id' => 'PP-ORDER-777'],
+                ],
+            ],
+        ])->assertOk();
+        $this->assertDatabaseHas('bot_paypal_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'refunded']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 801, 'product_id' => 1, 'revoked' => 1]);
+        $this->assertDatabaseMissing('bot_access_grants', ['store_id' => $projectId, 'user_id' => 801, 'course_id' => 1]);
     }
 
     private function enableServiceNotifications(): void

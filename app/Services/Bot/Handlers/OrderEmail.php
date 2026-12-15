@@ -127,6 +127,7 @@ trait OrderEmail
             'crypto' => $this->beginCryptoTariffCheckout($user, $argument, $skip),
             'stripe' => $this->beginStripeTariffCheckout($user, $argument, $skip),
             'wayforpay' => $this->beginWayForPayTariffCheckout($user, $argument, $skip),
+            'paypal' => $this->beginPayPalTariffCheckout($user, $argument, $skip),
         };
 
         return true;

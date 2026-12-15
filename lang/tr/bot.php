@@ -255,6 +255,13 @@ return [
     'wayforpay_invoice_failed' => '⚠️ Şu anda WayForPay faturası oluşturulamadı. Daha sonra tekrar deneyin veya desteğe yazın.',
     'wayforpay_order_expired' => '⏳ Bu faturanın süresi doldu. Tarife sayfasından yeni bir ödeme başlatın.',
     'wayforpay_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
+    'paypal_buyer_invoice' => "💳 :payment ile ödeme\n\nÜrün: :product\nTarife: :tariff\nTutar: :amount\n\nPayPal ile ödemek için aşağıdaki düğmeye dokunun, ardından onayı bekleyin veya “Ödemeyi kontrol et” düğmesine dokunun.",
+    'paypal_btn_pay' => '💳 Öde :amount',
+    'paypal_btn_check' => '🔄 Ödemeyi kontrol et',
+    'paypal_payment_pending' => 'Ödeme henüz ulaşmadı. PayPal ödemesini tamamlayın ve birkaç saniye sonra tekrar deneyin.',
+    'paypal_invoice_failed' => '⚠️ Şu anda PayPal faturası oluşturulamadı. Daha sonra tekrar deneyin veya destekle iletişime geçin.',
+    'paypal_order_expired' => '⏳ Faturanın süresi doldu. Tarife sayfasından yeni bir ödeme oluşturun.',
+    'paypal_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
     'tariff_visibility_unavailable' => "🔒 Bu tarife planı şu anda kullanılamıyor.\n\nGörünürlük ayarları nedeniyle hesabınız için gizlenmiştir. Diğer uygun planlara göz atın veya desteğe yazın.",
     'no_visible_tariffs' => 'ℹ️ Bu ürün için şu anda hesabınıza uygun bir tarife planı bulunmuyor.',
 ];
