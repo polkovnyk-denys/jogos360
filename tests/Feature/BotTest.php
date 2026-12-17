@@ -7879,11 +7879,21 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(598, "p{$projectId}|connect_bot", 5));
         $push($this->message(598, '990:form_media_bot_secret_token', 6));
 
+        $push($this->telegramCallback(598, "p{$projectId}|cb_forms:0", 20));
+        $formsScreen = $lastFor(598);
+        $this->assertStringContainsString('Формы нужны для сбора заявок, анкет, обратной связи и опросов', $formsScreen['text']);
+        $this->assertStringContainsString('Как использовать:', $formsScreen['text']);
+
         $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 7));
         $push($this->message(598, 'Анкета медиа', 8));
         $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->where('title', 'Анкета медиа')->value('id');
         $card = $lastFor(598);
         $this->assertStringContainsString('Медиа: Нет', $card['text']);
+        $this->assertStringContainsString('Как добавить вопросы:', $card['text']);
+        $this->assertSame('📝 Вопрос со свободным ответом', $card['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertCount(1, $card['reply_markup']['inline_keyboard'][0] ?? []);
+        $this->assertSame('📊 Вопрос с кнопками выбора', $card['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertCount(1, $card['reply_markup']['inline_keyboard'][1] ?? []);
         $cardBtns = $buttonsMap($card);
         $this->assertSame("p{$projectId}|cb_form_media:{$formId}", $cardBtns['💿 Добавить медиа'] ?? null);
         $this->assertSame("p{$projectId}|cb_form_preview:{$formId}", $cardBtns['🖥️ Предпросмотр'] ?? null);
@@ -7913,9 +7923,12 @@ final class BotTest extends TestCase
 
         // Add choice + text questions and verify preview renders transferred media with Q1 buttons
         $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_choice:{$formId}", 13));
+        $this->assertStringContainsString('📊 Вопрос с кнопками выбора (шаг 1 из 2)', $lastFor(598)['text']);
         $push($this->message(598, 'Любимый формат?', 14));
+        $this->assertStringContainsString('📊 Варианты ответов для кнопок (шаг 2 из 2)', $lastFor(598)['text']);
         $push($this->message(598, "Видео\nТекст", 15));
         $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_text:{$formId}", 16));
+        $this->assertStringContainsString('📝 Вопрос со свободным ответом', $lastFor(598)['text']);
         $push($this->message(598, 'Ваш комментарий?', 17));
 
         $push($this->telegramCallback(598, "p{$projectId}|cb_form_preview:{$formId}", 18));

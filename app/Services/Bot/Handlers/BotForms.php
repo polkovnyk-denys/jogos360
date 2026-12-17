@@ -86,7 +86,7 @@ trait BotForms
             'link' => $link,
         ])."\n".$this->adminUi($user, 'form_media_line', [
             'media' => $this->productMediaLabel($user, $form['media_kind'] ?? null),
-        ]);
+        ])."\n\n".$this->adminUi($user, 'form_card_help');
         if ($questions !== []) {
             $text .= "\n\n".$this->adminUi($user, 'form_questions_hdr');
             foreach ($questions as $index => $question) {
@@ -99,7 +99,8 @@ trait BotForms
             ? $this->button($this->adminUi($user, 'btn_prod_media_del'), "cb_form_del_media:{$id}")
             : $this->button($this->adminUi($user, 'btn_prod_media_add'), "cb_form_media:{$id}");
         $this->send($user, $text, [
-            [$this->button($this->adminUi($user, 'btn_form_q_text'), "cb_form_q_text:{$id}"), $this->button($this->adminUi($user, 'btn_form_q_choice'), "cb_form_q_choice:{$id}")],
+            [$this->button($this->adminUi($user, 'btn_form_q_text'), "cb_form_q_text:{$id}")],
+            [$this->button($this->adminUi($user, 'btn_form_q_choice'), "cb_form_q_choice:{$id}")],
             [$mediaBtn, $this->button($this->adminUi($user, 'btn_prod_preview'), "cb_form_preview:{$id}")],
             [$this->button($this->adminUi($user, 'btn_form_stats'), "cb_form_stats:{$id}.0")],
             [$this->button($this->adminUi($user, $form['enabled'] ? 'btn_disable' : 'btn_enable'), "cb_form_toggle:{$id}"), $this->button($this->adminUi($user, 'btn_delete'), "cb_form_del:{$id}")],
@@ -176,7 +177,8 @@ trait BotForms
             return;
         }
         $this->saveSession($user, ['type' => 'form_question', 'form_id' => $formId, 'kind' => $kind, 'step' => 'prompt']);
-        $this->send($user, $this->adminUi($user, 'form_q_prompt'), [
+        $promptKey = $kind === 'choice' ? 'form_q_choice_prompt' : 'form_q_text_prompt';
+        $this->send($user, $this->adminUi($user, $promptKey), [
             [$this->button($this->adminUi($user, 'btn_cancel'), "cb_form_info:{$formId}")],
         ]);
     }
