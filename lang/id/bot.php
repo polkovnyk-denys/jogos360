@@ -297,6 +297,12 @@ return [
     'robokassa_kz_invoice_failed' => '⚠️ Tidak dapat membuat pembayaran Robokassa KZ saat ini. Coba lagi nanti atau hubungi dukungan.',
     'robokassa_kz_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'robokassa_kz_order_refunded' => '↩️ Pesanan ini telah dikembalikan dananya.',
+    'coinpayments_buyer_invoice' => "💎 Pembayaran melalui :payment\n\nProduk: :product\nPaket: :tariff\nTotal bayar: :amount\n\nKetuk tombol di bawah untuk membayar dengan kripto, lalu tunggu konfirmasi atau ketuk “Periksa pembayaran”.",
+    'coinpayments_btn_pay' => '💎 Bayar :amount',
+    'coinpayments_btn_check' => '🔄 Periksa pembayaran',
+    'coinpayments_payment_pending' => 'Pembayaran belum selesai. Selesaikan pembayaran di CoinPayments dan tunggu konfirmasi jaringan, lalu coba lagi.',
+    'coinpayments_invoice_failed' => '⚠️ Tidak dapat membuat tagihan CoinPayments saat ini. Coba lagi nanti atau hubungi dukungan.',
+    'coinpayments_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
 ];

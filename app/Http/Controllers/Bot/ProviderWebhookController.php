@@ -74,6 +74,13 @@ final class ProviderWebhookController
         return $bot !== null ? $bot->handleRobokassaKzWebhook($request) : response('', 404);
     }
 
+    public function coinpayments(Request $request, string $store, BotApplication $application): Response
+    {
+        $bot = $this->resolveBot($store, $application);
+
+        return $bot !== null ? $bot->handleCoinPaymentsWebhook($request) : response('', 404);
+    }
+
     private function resolveBot(string $store, BotApplication $application): ?CourseBot
     {
         if ($store === 'main') {

@@ -10,6 +10,7 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
+use App\Services\Bot\Payments\Gateways\CoinPaymentsGateway;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
@@ -116,6 +117,60 @@ trait WebCheckout
             static fn (array $event): array => CryptoBotGateway::event($event),
             fn (array $signal): array => $this->applyVerifiedCryptoSignal($signal),
         );
+    }
+
+    public function handleCoinPaymentsWebhook(Request $request): Response
+    {
+        $raw = $request->getContent();
+        $clientHeader = trim((string) $request->header('X-CoinPayments-Client', ''));
+        $timestampHeader = trim((string) $request->header('X-CoinPayments-Timestamp', ''));
+        $signatureHeader = trim((string) $request->header('X-CoinPayments-Signature', ''));
+        $hasSignatureHeaders = $clientHeader !== '' || $timestampHeader !== '' || $signatureHeader !== '';
+        $gatewayId = CoinPaymentsGateway::extractWebhookInvoiceId($raw);
+        if ($gatewayId !== '') {
+            $order = $this->row('SELECT * FROM {{read:coinpayments_orders}} WHERE gateway_id = ? LIMIT 1', [$gatewayId]);
+            if ($order) {
+                $system = ! empty($order['payment_system_id']) ? $this->paymentSystemById((int) $order['payment_system_id']) : null;
+                $keys = $system && $system['provider'] === 'coinpayments' ? $this->unsealCoinPaymentsCredentials($system) : null;
+                if ($keys === null) {
+                    return response('', 403);
+                }
+                if ($hasSignatureHeaders && ! CoinPaymentsGateway::verifyWebhookSignature(
+                    $raw,
+                    $keys,
+                    $clientHeader,
+                    $timestampHeader,
+                    $signatureHeader,
+                    [$request->fullUrl(), $this->coinpaymentsWebhookUrl()],
+                )) {
+                    return response('', 403);
+                }
+                $signal = CoinPaymentsGateway::invoiceStatus($keys, $order, $this->paymentHttpRequest());
+                if (is_array($signal) && $signal !== []) {
+                    $result = $this->applyVerifiedCoinPaymentsSignal($signal);
+                    if ($result['status'] === 'paid') {
+                        $this->notifyBuyerPaymentReceived((int) $result['order']['user_id']);
+                    }
+                }
+
+                return response('OK', 200);
+            }
+        }
+        if ($this->checkout !== null) {
+            try {
+                $reply = $this->handleExternalWebhook('coinpayments', $raw, '', $request->server->all(), $request->query->all());
+
+                return is_array($reply)
+                    ? response($reply['ack'], 200)->header('Content-Type', $reply['type'])
+                    : response('OK', 200);
+            } catch (CheckoutError $exception) {
+                $status = $exception->getCode();
+
+                return response('', $status >= 400 && $status < 600 ? $status : 400);
+            }
+        }
+
+        return response('OK', 200);
     }
 
     public function handleStripeWebhook(Request $request): Response

@@ -3813,7 +3813,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(560, "p{$projectId}|ps_cat:crypto", 102));
         $catMenu = $lastFor(560);
         $this->assertStringContainsString('🆕 Добавление платёжной системы: Crypto сервисы', $catMenu['text']);
-        $this->assertSame(["p{$projectId}|ps_create:crypto", "p{$projectId}|ps_add"], $callbacks($catMenu));
+        $this->assertSame(["p{$projectId}|ps_create:crypto", "p{$projectId}|ps_create:coinpayments", "p{$projectId}|ps_add"], $callbacks($catMenu));
 
         $push($this->telegramCallback(560, "p{$projectId}|ps_create:crypto", 103));
         $guide = $lastFor(560);
@@ -6598,6 +6598,270 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_robokassa_kz_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => $order->gateway_id]);
         $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 806, 'product_id' => 1, 'revoked' => 0]);
         $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 806, 'course_id' => 1]);
+    }
+
+    public function test_coinpayments_payment_system_wizard_multi_currency_checkout_and_webhook(): void
+    {
+        $cpStatus = 'pending';
+        $createdCurrencyId = '';
+        $createdRef = '';
+        $createdTotal = '';
+        $createdWebhookUrl = '';
+        $signedRequestSeen = false;
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$cpStatus, &$createdCurrencyId, &$createdRef, &$createdTotal, &$createdWebhookUrl, &$signedRequestSeen) {
+            $url = $request->url();
+            if (str_ends_with($url, '/getMe')) {
+                return Http::response(['ok' => true, 'result' => ['id' => 999, 'username' => 'cp_project_bot', 'is_bot' => true]]);
+            }
+            if (str_ends_with($url, '/getWebhookInfo')) {
+                return Http::response(['ok' => true, 'result' => ['url' => '']]);
+            }
+            if (str_starts_with($url, 'https://a-api.coinpayments.net/api/v1/currencies')) {
+                return Http::response([
+                    'items' => [
+                        ['id' => '5057', 'symbol' => 'USD', 'type' => 'fiat', 'name' => 'United States Dollar', 'status' => 'active'],
+                        ['id' => '4:0xdac17f', 'symbol' => 'USDT', 'type' => 'token', 'name' => 'Tether USD', 'status' => 'active'],
+                    ],
+                ]);
+            }
+            if ($url === 'https://a-api.coinpayments.net/api/v2/merchant/invoices') {
+                $body = json_decode($request->body(), true);
+                $createdCurrencyId = (string) ($body['currency'] ?? '');
+                $createdRef = (string) ($body['invoiceId'] ?? '');
+                $createdTotal = (string) ($body['amount']['total'] ?? '');
+                $createdWebhookUrl = (string) ($body['webhooks'][0]['notificationsUrl'] ?? '');
+                $signedRequestSeen = $request->hasHeader('X-CoinPayments-Client')
+                    && $request->hasHeader('X-CoinPayments-Timestamp')
+                    && $request->hasHeader('X-CoinPayments-Signature');
+                $invId = $cpStatus === 'timedOut' ? 'CP-INV-901' : 'CP-INV-900';
+
+                return Http::response([
+                    'invoices' => [[
+                        'id' => $invId,
+                        'checkoutLink' => "https://checkout.coinpayments.net/invoice/{$invId}",
+                    ]],
+                ]);
+            }
+            if ($url === 'https://a-api.coinpayments.net/api/v2/merchant/invoices/CP-INV-900') {
+                return Http::response([
+                    'id' => 'CP-INV-900',
+                    'invoiceId' => $createdRef,
+                    'status' => $cpStatus,
+                    'currency' => ['id' => '5057', 'symbol' => 'USD'],
+                    'amount' => ['total' => $createdTotal],
+                ]);
+            }
+            if ($url === 'https://a-api.coinpayments.net/api/v2/merchant/invoices/CP-INV-901') {
+                return Http::response([
+                    'id' => 'CP-INV-901',
+                    'invoiceId' => $createdRef,
+                    'status' => 'timedOut',
+                    'currency' => ['id' => '5057', 'symbol' => 'USD'],
+                    'amount' => ['total' => $createdTotal],
+                ]);
+            }
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 1]]);
+        });
+
+        config(['bot.admin_id' => 1]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $callbacks = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $out[] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $out;
+        };
+
+        // Seller creates project & connects bot
+        $push($this->message(569, '/start', 1));
+        $push($this->telegramCallback(569, 'set_language:ru', 2));
+        $push($this->message(569, '🗂️ Мои проекты', 3));
+        $push($this->telegramCallback(569, 'connect_project', 4));
+        $push($this->message(569, 'Flex Power', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(569, "p{$projectId}|connect_bot", 6));
+        $push($this->message(569, '999:cp_project_bot_secret', 7));
+
+        // Crypto services menu shows CryptoBot + CoinPayments -> open CoinPayments guide
+        $push($this->telegramCallback(569, "p{$projectId}|ps_cat:crypto", 10));
+        $catMenu = $lastFor(569);
+        $this->assertSame(["p{$projectId}|ps_create:crypto", "p{$projectId}|ps_create:coinpayments", "p{$projectId}|ps_add"], $callbacks($catMenu));
+
+        $push($this->telegramCallback(569, "p{$projectId}|ps_create:coinpayments", 11));
+        $guide = $lastFor(569);
+        $expectedExample = '4f8b9d2e-1234-5678-9abc-def012345678:Xk8qV2mL9pT4rZ7wYc3NfH6sJb1Dg5Ua';
+        $this->assertStringContainsString('🆕 Добавление платёжной системы: CoinPayments', $guide['text']);
+        $this->assertStringContainsString('2. Пройдите верификацию KYC. Без неё нельзя принимать реальные криптовалюты.', $guide['text']);
+        $this->assertStringContainsString('8. Отправьте в данный чат скопированные параметры через двоеточие', $guide['text']);
+        $this->assertStringContainsString($expectedExample, $guide['text']);
+        $this->assertSame(["p{$projectId}|ps_cat:crypto"], $callbacks($guide));
+
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
+        $links = [];
+        $bolds = [];
+        $quotes = [];
+        foreach ($guide['entities'] as $entity) {
+            $piece = $entitySub($guide['text'], $entity);
+            if ($entity['type'] === 'text_link') {
+                $links[$piece] = $entity['url'];
+            } elseif ($entity['type'] === 'bold') {
+                $bolds[] = $piece;
+            } elseif ($entity['type'] === 'blockquote') {
+                $quotes[] = $piece;
+            }
+        }
+        $this->assertSame('https://www.coinpayments.net', $links['CoinPayments'] ?? null);
+        $this->assertSame('https://dash.coinpayments.net', $links['верификацию KYC'] ?? null);
+        $this->assertSame('https://dash.coinpayments.net', $links['Integrations'] ?? null);
+        $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
+        $this->assertContains('Add Integration', $bolds);
+        $this->assertContains('API Integrations', $bolds);
+        $this->assertContains('Name', $bolds);
+        $this->assertContains('Store URL', $bolds);
+        $this->assertContains('Client ID', $bolds);
+        $this->assertContains('Client Secret', $bolds);
+        $this->assertContains($expectedExample, $quotes);
+
+        // Reject invalid input, then save valid Client ID:Secret and delete credential message
+        $push($this->message(569, 'short:bad', 12));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 12);
+        $this->assertStringContainsString('Некорректный формат данных', $lastFor(569)['text']);
+
+        $push($this->message(569, $expectedExample, 13));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/deleteMessage') && ($r->data()['message_id'] ?? null) === 13);
+
+        $ps = DB::table('bot_payment_systems')->where('store_id', $projectId)->where('provider', 'coinpayments')->first();
+        $this->assertNotNull($ps);
+        $this->assertSame('CoinPayments', $ps->title);
+        $this->assertSame('USD', $ps->default_currency);
+        $this->assertSame(['USD'], json_decode((string) $ps->currencies, true));
+        $this->assertStringNotContainsString('4f8b9d2e-1234-5678-9abc-def012345678', (string) $ps->credentials);
+        $this->assertDatabaseHas('bot_external_providers', ['store_id' => $projectId, 'provider' => 'coinpayments', 'enabled' => 1]);
+
+        $expectedWebhook = "https://bot.test/api/webhooks/coinpayments/{$projectId}";
+        $card = $lastFor(569);
+        $this->assertStringContainsString("— Вебхук: {$expectedWebhook}", $card['text']);
+        $this->assertStringContainsString('— 🇺🇸 USD', $card['text']);
+
+        // Rotate keys
+        $push($this->telegramCallback(569, "p{$projectId}|ps_keys:{$ps->id}", 14));
+        $editGuide = $lastFor(569);
+        $this->assertStringContainsString('🔑 Обновление ключей: CoinPayments', $editGuide['text']);
+        $rotatedClient = '1a2b3c4d-5678-90ab-cdef-1234567890ab';
+        $rotatedSecret = 'RotatedSecretKey9876543210';
+        $push($this->message(569, "{$rotatedClient}:{$rotatedSecret}", 15));
+
+        // Create product + EUR tariff (converted to USD via FX rate)
+        DB::table('bot_currency_rates')->upsert([
+            ['code' => 'USD', 'rate_per_usd' => 1.0, 'updated_at' => time()],
+            ['code' => 'EUR', 'rate_per_usd' => 0.92, 'updated_at' => time()],
+        ], ['code'], ['rate_per_usd', 'updated_at']);
+
+        DB::table('bot_courses')->insert([
+            'store_id' => $projectId, 'id' => 1, 'title' => 'Crypto Academy', 'description' => 'Desc', 'stars' => 0, 'days' => 30, 'published' => 1,
+        ]);
+        DB::table('bot_products')->insert([
+            'store_id' => $projectId, 'id' => 1, 'public_id' => 'prt_cp1', 'title' => 'Crypto Pack', 'published' => 1, 'created_at' => time(),
+        ]);
+        DB::table('bot_product_resources')->insert([
+            'store_id' => $projectId, 'product_id' => 1, 'course_id' => 1,
+        ]);
+        DB::table('bot_tariffs')->insert([
+            'store_id' => $projectId, 'id' => 1, 'product_id' => 1,
+            'title' => 'Pro EUR', 'currency' => 'EUR', 'amount' => 9200, 'days' => 30, 'enabled' => 1, 'created_at' => time(),
+        ]);
+
+        // Buyer checks out via CoinPayments in project bot
+        DB::table('bot_bot_settings')->insert([
+            'store_id' => $projectId, 'name' => 'slot_disabled_order_email', 'value' => '1',
+        ]);
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $pushProject($this->message(807, '/start', 1));
+        $pushProject($this->telegramCallback(807, 'set_language:ru', 2));
+        $pushProject($this->telegramCallback(807, 'tariff:1', 3));
+        $this->assertContains("buy_coinpayments:1.{$ps->id}", $callbacks($lastFor(807)));
+
+        $pushProject($this->telegramCallback(807, "buy_coinpayments:1.{$ps->id}", 4));
+        $invoiceMsg = $lastFor(807);
+        $this->assertTrue($signedRequestSeen);
+        $this->assertSame('5057', $createdCurrencyId);
+        $this->assertSame('100.00', $createdTotal);
+        $this->assertSame($expectedWebhook, $createdWebhookUrl);
+        $this->assertStringContainsString('Оплата через CoinPayments', $invoiceMsg['text']);
+        $this->assertSame('https://checkout.coinpayments.net/invoice/CP-INV-900', $invoiceMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+
+        $order = DB::table('bot_coinpayments_orders')->where('store_id', $projectId)->where('user_id', 807)->first();
+        $this->assertNotNull($order);
+        $this->assertSame('pending', $order->state);
+        $this->assertSame('CP-INV-900', $order->gateway_id);
+        $this->assertSame(["coinpayments_check:{$order->id}", 'tariff:1'], array_values(array_filter([
+            $invoiceMsg['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null,
+            $invoiceMsg['reply_markup']['inline_keyboard'][2][0]['callback_data'] ?? null,
+        ])));
+
+        // Polling while still pending keeps state pending
+        $pushProject($this->telegramCallback(807, "coinpayments_check:{$order->id}", 5));
+        $this->assertDatabaseHas('bot_coinpayments_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'pending']);
+
+        // Bad CoinPayments HMAC webhook signature fails with 403
+        $webhookBody = json_encode(['type' => 'InvoiceCompleted', 'invoice' => ['id' => 'CP-INV-900']], JSON_THROW_ON_ERROR);
+        $cpStatus = 'completed';
+        $this->call('POST', "/api/webhooks/coinpayments/{$projectId}", [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_COINPAYMENTS_CLIENT' => $rotatedClient,
+            'HTTP_X_COINPAYMENTS_TIMESTAMP' => '2026-12-17T10:00:00',
+            'HTTP_X_COINPAYMENTS_SIGNATURE' => 'forged-signature',
+        ], $webhookBody)->assertForbidden();
+        $this->assertDatabaseHas('bot_coinpayments_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'pending']);
+
+        // Valid signed webhook verifies invoice server-to-server, fulfills order & unlocks product
+        $ts = gmdate('Y-m-d\TH:i:s');
+        $sig = base64_encode(hash_hmac('sha256', "\xEF\xBB\xBFPOST{$expectedWebhook}{$rotatedClient}{$ts}{$webhookBody}", $rotatedSecret, true));
+        $this->call('POST', "/api/webhooks/coinpayments/{$projectId}", [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_COINPAYMENTS_CLIENT' => $rotatedClient,
+            'HTTP_X_COINPAYMENTS_TIMESTAMP' => $ts,
+            'HTTP_X_COINPAYMENTS_SIGNATURE' => $sig,
+        ], $webhookBody)->assertOk();
+
+        $this->assertDatabaseHas('bot_coinpayments_orders', ['store_id' => $projectId, 'id' => $order->id, 'state' => 'paid', 'gateway_payment' => 'CP-INV-900']);
+        $this->assertDatabaseHas('bot_product_subscriptions', ['store_id' => $projectId, 'user_id' => 807, 'product_id' => 1, 'revoked' => 0]);
+        $this->assertDatabaseHas('bot_access_grants', ['store_id' => $projectId, 'user_id' => 807, 'course_id' => 1]);
+
+        // Timed-out invoice marks order as expired on check
+        $cpStatus = 'timedOut';
+        $pushProject($this->message(808, '/start', 10));
+        $pushProject($this->telegramCallback(808, 'set_language:ru', 11));
+        $pushProject($this->telegramCallback(808, "buy_coinpayments:1.{$ps->id}", 12));
+        $order2 = DB::table('bot_coinpayments_orders')->where('store_id', $projectId)->where('user_id', 808)->first();
+        $this->assertNotNull($order2);
+        $pushProject($this->telegramCallback(808, "coinpayments_check:{$order2->id}", 13));
+        $this->assertDatabaseHas('bot_coinpayments_orders', ['store_id' => $projectId, 'id' => $order2->id, 'state' => 'expired']);
+
+        // Admin views tariff orders list & CoinPayments order card
+        $push($this->telegramCallback(569, "p{$projectId}|tariff_orders:1.0", 20));
+        $ordersList = $lastFor(569);
+        $this->assertContains("p{$projectId}|coinpayments_order:{$order->id}", $callbacks($ordersList));
+        $push($this->telegramCallback(569, "p{$projectId}|coinpayments_order:{$order->id}", 21));
+        $this->assertStringContainsString('CoinPayments · 100 USD (92 EUR)', $lastFor(569)['text']);
     }
 
     private function enableServiceNotifications(): void

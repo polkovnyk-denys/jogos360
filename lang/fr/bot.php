@@ -297,6 +297,12 @@ return [
     'robokassa_kz_invoice_failed' => '⚠️ Impossible de créer un paiement Robokassa KZ pour le moment. Réessayez plus tard ou contactez le support.',
     'robokassa_kz_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
     'robokassa_kz_order_refunded' => '↩️ Cette commande a été remboursée.',
+    'coinpayments_buyer_invoice' => "💎 Paiement via :payment\n\nProduit : :product\nTarif : :tariff\nMontant : :amount\n\nAppuyez sur le bouton ci-dessous pour payer en cryptomonnaie, puis attendez la confirmation ou appuyez sur « Vérifier le paiement ».",
+    'coinpayments_btn_pay' => '💎 Payer :amount',
+    'coinpayments_btn_check' => '🔄 Vérifier le paiement',
+    'coinpayments_payment_pending' => 'Le paiement n’est pas encore finalisé. Terminez le paiement dans CoinPayments et attendez les confirmations réseau, puis réessayez.',
+    'coinpayments_invoice_failed' => '⚠️ Impossible de créer une facture CoinPayments pour le moment. Réessayez plus tard ou contactez le support.',
+    'coinpayments_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
     'tariff_visibility_unavailable' => "🔒 Cette offre tarifaire est actuellement indisponible.\n\nElle est masquée pour votre compte selon les paramètres de visibilité. Consultez les autres offres disponibles ou contactez le support.",
     'no_visible_tariffs' => 'ℹ️ Aucune offre tarifaire n’est actuellement disponible pour votre compte sur ce produit.',
 ];

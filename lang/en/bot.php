@@ -297,6 +297,12 @@ return [
     'robokassa_kz_invoice_failed' => '⚠️ Could not create a Robokassa KZ payment right now. Please try again later or contact support.',
     'robokassa_kz_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
     'robokassa_kz_order_refunded' => '↩️ This order was refunded.',
+    'coinpayments_buyer_invoice' => "💎 Payment via :payment\n\nProduct: :product\nTariff: :tariff\nAmount due: :amount\n\nTap the button below to pay with cryptocurrency, then wait for confirmation or tap “Check payment”.",
+    'coinpayments_btn_pay' => '💎 Pay :amount',
+    'coinpayments_btn_check' => '🔄 Check payment',
+    'coinpayments_payment_pending' => 'Payment is not completed yet. Finish paying in CoinPayments and wait for network confirmations, then tap Check payment again.',
+    'coinpayments_invoice_failed' => '⚠️ Could not create a CoinPayments invoice right now. Please try again later or contact support.',
+    'coinpayments_order_expired' => '⏳ This invoice has expired. Start a new payment on the tariff page.',
     'tariff_visibility_unavailable' => "🔒 This tariff plan is currently unavailable.\n\nIt is hidden for your account by the visibility settings. Check other available plans or contact support.",
     'no_visible_tariffs' => 'ℹ️ There are currently no tariff plans available for your account on this product.',
 ];

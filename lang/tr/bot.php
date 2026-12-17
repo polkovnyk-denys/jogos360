@@ -297,6 +297,12 @@ return [
     'robokassa_kz_invoice_failed' => '⚠️ Şu anda Robokassa KZ ödemesi oluşturulamadı. Daha sonra tekrar deneyin veya destekle iletişime geçin.',
     'robokassa_kz_order_expired' => '⏳ Faturanın süresi doldu. Tarife sayfasından yeni bir ödeme oluşturun.',
     'robokassa_kz_order_refunded' => '↩️ Bu sipariş için iade yapıldı.',
+    'coinpayments_buyer_invoice' => "💎 :payment ile ödeme\n\nÜrün: :product\nTarife: :tariff\nTutar: :amount\n\nKripto para ile ödemek için aşağıdaki düğmeye dokunun, ardından onayı bekleyin veya “Ödemeyi kontrol et” düğmesine dokunun.",
+    'coinpayments_btn_pay' => '💎 Öde :amount',
+    'coinpayments_btn_check' => '🔄 Ödemeyi kontrol et',
+    'coinpayments_payment_pending' => 'Ödeme henüz tamamlanmadı. CoinPayments üzerinden ödemeyi tamamlayın, ağ onaylarını bekleyin ve tekrar deneyin.',
+    'coinpayments_invoice_failed' => '⚠️ Şu anda CoinPayments faturası oluşturulamadı. Daha sonra tekrar deneyin veya destekle iletişime geçin.',
+    'coinpayments_order_expired' => '⏳ Faturanın süresi doldu. Tarife sayfasından yeni bir ödeme oluşturun.',
     'tariff_visibility_unavailable' => "🔒 Bu tarife planı şu anda kullanılamıyor.\n\nGörünürlük ayarları nedeniyle hesabınız için gizlenmiştir. Diğer uygun planlara göz atın veya desteğe yazın.",
     'no_visible_tariffs' => 'ℹ️ Bu ürün için şu anda hesabınıza uygun bir tarife planı bulunmuyor.',
 ];
