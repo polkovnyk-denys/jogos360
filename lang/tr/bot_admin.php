@@ -213,6 +213,7 @@ return [
     'cb_protect' => '🛡️ İçerik koruması',
     'cb_sub' => '🎫 Zorunlu abonelik',
     'cb_gift' => '🎊 Abonelik hediye et',
+    'cb_gift_locked_alert' => '🔒 "Abonelik hediye et" bölümü geçici olarak kullanılamıyor.',
     'cb_donate' => '💸 Bağışlar',
     'cb_promo' => '🎁 Promosyon kodları',
     'cb_display' => '🎨 Mesaj stili',

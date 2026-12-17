@@ -208,6 +208,7 @@ return [
     'cb_protect' => '🛡️ Ochrona treści',
     'cb_sub' => '🎫 Obowiązkowa subskrypcja',
     'cb_gift' => '🎊 Podaruj dostęp',
+    'cb_gift_locked_alert' => '🔒 Sekcja „Podaruj dostęp” jest tymczasowo niedostępna.',
     'cb_donate' => '💸 Dotacje',
     'cb_promo' => '🎁 Kody promocyjne',
     'cb_display' => '🎨 Styl wiadomości',

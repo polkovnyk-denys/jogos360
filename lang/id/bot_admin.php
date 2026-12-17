@@ -208,6 +208,7 @@ return [
     'cb_protect' => '🛡️ Proteksi konten',
     'cb_sub' => '🎫 Langganan wajib',
     'cb_gift' => '🎊 Hadiah langganan',
+    'cb_gift_locked_alert' => '🔒 Menu "Hadiah langganan" untuk sementara tidak tersedia.',
     'cb_donate' => '💸 Donasi',
     'cb_promo' => '🎁 Kode promo',
     'cb_display' => '🎨 Gaya pesan',

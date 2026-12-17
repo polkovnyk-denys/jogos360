@@ -939,6 +939,14 @@ final class BotTest extends TestCase
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
             && $request['chat_id'] === 17 && str_contains($request['text'], 'заглушка'));
 
+        $sentCountBeforeGift = Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->count();
+        $push($this->telegramCallback(17, 'cb_gift', 99));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerCallbackQuery')
+            && ($request['callback_query_id'] ?? null) === 'query-99'
+            && ($request['show_alert'] ?? false) === true
+            && str_contains((string) ($request['text'] ?? ''), 'Подарить подписку'));
+        $this->assertSame($sentCountBeforeGift, Http::recorded(fn ($request) => str_ends_with($request->url(), '/sendMessage'))->count());
+
         $push($this->telegramCallback(17, 'cb_tz_set:Europe/Kyiv', 3));
         $this->assertDatabaseHas('bot_bot_settings', ['store_id' => 0, 'name' => 'timezone', 'value' => 'Europe/Kyiv']);
 
@@ -7456,6 +7464,11 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(595, "p{$projectId}|cb_promo_tariffs_all:1", 49));
         $this->assertDatabaseMissing('bot_promo_tariffs', ['store_id' => $projectId, 'promo_id' => 1]);
+        $push($this->telegramCallback(595, "p{$projectId}|cb_gift", 50));
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/answerCallbackQuery')
+            && ($request['callback_query_id'] ?? null) === 'query-50'
+            && ($request['show_alert'] ?? false) === true
+            && str_contains((string) ($request['text'] ?? ''), 'Подарить подписку'));
         $buyerBot($this->telegramCallback(860, 'product:2', 9));
         $this->assertContains('promo_prod:2', $callbacks($lastFor(860)));
 

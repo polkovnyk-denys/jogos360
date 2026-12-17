@@ -213,6 +213,7 @@ return [
     'cb_protect' => '🛡️ Protection du contenu',
     'cb_sub' => '🎫 Abonnement obligatoire',
     'cb_gift' => '🎊 Offrir un abonnement',
+    'cb_gift_locked_alert' => '🔒 « Offrir un abonnement » est temporairement indisponible.',
     'cb_donate' => '💸 Dons',
     'cb_promo' => '🎁 Codes promo',
     'cb_display' => '🎨 Style des messages',

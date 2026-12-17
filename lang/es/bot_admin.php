@@ -208,6 +208,7 @@ return [
     'cb_protect' => '🛡️ Protección de contenido',
     'cb_sub' => '🎫 Suscripción obligatoria',
     'cb_gift' => '🎊 Regalar suscripción',
+    'cb_gift_locked_alert' => '🔒 "Regalar suscripción" no está disponible temporalmente.',
     'cb_donate' => '💸 Donaciones',
     'cb_promo' => '🎁 Códigos promocionales',
     'cb_display' => '🎨 Estilo de mensajes',

@@ -34,20 +34,7 @@ trait GiftsAndDonations
 
     private function giftSettingsMenu(int $user): void
     {
-        $this->saveSession($user, null);
-        $enabled = $this->giftsEnabled();
-        $active = (int) $this->query("SELECT COUNT(*) FROM {{read:gifts}} WHERE state = 'active'")->fetchColumn();
-        $claimed = (int) $this->query("SELECT COUNT(*) FROM {{read:gifts}} WHERE state = 'claimed'")->fetchColumn();
-        $text = $this->adminUi($user, 'gifts_card', [
-            'status' => $this->adminUi($user, $enabled ? 'gift_on' : 'gift_off'),
-            'active' => $active,
-            'claimed' => $claimed,
-        ]);
-        $toggle = $enabled ? 'off' : 'on';
-        $this->send($user, $text, [
-            [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_gift_toggle:{$toggle}")],
-            [$this->button($this->adminUi($user, 'btn_back'), 'cb_menu')],
-        ]);
+        $this->answerCallbackAlert($this->adminUi($user, 'cb_gift_locked_alert'), true);
     }
 
     private function toggleGifts(int $user, string $argument): void
