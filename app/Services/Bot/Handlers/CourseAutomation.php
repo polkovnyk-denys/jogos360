@@ -269,17 +269,227 @@ trait CourseAutomation
 
             return;
         }
+        if ($scope === 'lang') {
+            $this->openBroadcastLangPicker($user);
+
+            return;
+        }
+        if ($scope === 'course') {
+            $this->openBroadcastCoursePicker($user, 0);
+
+            return;
+        }
         if ($scope === 'all') {
             $this->promptBroadcastTextStep($user, ['scope' => 'all', 'filter' => '']);
 
             return;
         }
-        $this->saveSession($user, ['type' => 'broadcast', 'scope' => $scope, 'step' => 'filter', 'filter' => '']);
-        $prompt = match ($scope) {
-            'lang' => $this->adminUi($user, 'bc_prompt_lang', ['codes' => implode(', ', array_keys(BotLocale::NAMES))]),
-            default => $this->adminUi($user, 'bc_prompt_course'),
-        };
-        $this->send($user, $prompt, [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
+    }
+
+    private function openBroadcastLangPicker(int $user): void
+    {
+        $counts = $this->broadcastLangRecipientCounts();
+        $this->saveSession($user, ['type' => 'broadcast', 'scope' => 'lang', 'step' => 'filter', 'filter' => '']);
+        $buttons = [];
+        if ($counts !== []) {
+            $langButtons = [];
+            foreach ($counts as $lang => $count) {
+                $label = BotLocale::NAMES[$lang] ?? $lang;
+                $langButtons[] = $this->button("{$label} ({$count})", "broadcast_lang:{$lang}");
+            }
+            $buttons = array_chunk($langButtons, 2);
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')];
+        $prompt = $this->adminUi(
+            $user,
+            $counts !== [] ? 'bc_prompt_lang_pick' : 'bc_prompt_lang',
+            ['codes' => implode(', ', array_keys(BotLocale::NAMES))],
+        );
+        $this->send($user, $prompt, $buttons);
+    }
+
+    /** Count active, unmuted subscribers per supported language for the current store. */
+    private function broadcastLangRecipientCounts(): array
+    {
+        $rows = $this->query(
+            "SELECT s.lang, COUNT(*) AS cnt
+             FROM {{read:subscribers:s}}
+             WHERE s.started_at IS NOT NULL
+               AND s.lang IS NOT NULL
+               AND s.lang <> ''
+               AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
+             GROUP BY s.lang
+             ORDER BY cnt DESC, s.lang ASC",
+        )->fetchAll();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $lang = trim((string) ($row['lang'] ?? ''));
+            if (BotLocale::supports($lang)) {
+                $counts[$lang] = (int) ($row['cnt'] ?? 0);
+            }
+        }
+
+        return $counts;
+    }
+
+    private function selectBroadcastLang(int $user, string $argument): void
+    {
+        if (! $this->canManageInChat($user) || ! BotLocale::supports($argument)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'broadcast'
+            || ($session['scope'] ?? '') !== 'lang'
+            || ($session['step'] ?? '') !== 'filter') {
+            return;
+        }
+        $this->promptBroadcastTextStep($user, ['scope' => 'lang', 'filter' => $argument]);
+    }
+
+    private function openBroadcastCoursePicker(int $user, int $page): void
+    {
+        $items = $this->collectBroadcastCourseTargets();
+        $this->saveSession($user, ['type' => 'broadcast', 'scope' => 'course', 'step' => 'filter', 'filter' => '']);
+        if ($items === []) {
+            $this->send($user, $this->adminUi($user, 'bc_prompt_course'), [
+                [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
+            ]);
+
+            return;
+        }
+        $maxPage = max(0, (int) ceil(count($items) / BotConfig::PAGE) - 1);
+        $page = max(0, min($page, $maxPage));
+        $slice = array_slice($items, $page * BotConfig::PAGE, BotConfig::PAGE);
+        $buttons = [];
+        foreach ($slice as $item) {
+            $prefix = $item['kind'] === 'product' ? 'p' : 'c';
+            $label = '🎓 '.mb_strimwidth($item['title'], 0, 32, '…')." ({$item['count']})";
+            $buttons[] = [$this->button($label, "broadcast_course:{$prefix}{$item['id']}")];
+        }
+        if ($page > 0 || $page < $maxPage) {
+            $nav = [];
+            if ($page > 0) {
+                $nav[] = $this->button('◀️', 'broadcast_course:page_'.($page - 1));
+            }
+            if ($page < $maxPage) {
+                $nav[] = $this->button('▶️', 'broadcast_course:page_'.($page + 1));
+            }
+            $buttons[] = $nav;
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')];
+        $this->send($user, $this->adminUi($user, 'bc_prompt_course_pick'), $buttons);
+    }
+
+    /** Collect products and standalone courses available in the store with active student counts. */
+    private function collectBroadcastCourseTargets(): array
+    {
+        $products = $this->query('SELECT id, title FROM {{read:products}} ORDER BY id DESC')->fetchAll();
+        $courses = $this->query(
+            'SELECT c.id, c.title
+             FROM {{read:courses:c}}
+             WHERE c.product_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM {{read:product_resources:pr}} WHERE pr.course_id = c.id)
+             ORDER BY c.id DESC',
+        )->fetchAll();
+
+        $productCounts = $products !== [] ? $this->broadcastProductRecipientCounts() : [];
+        $courseCounts = $courses !== [] ? $this->broadcastCourseRecipientCounts() : [];
+        $items = [];
+        foreach ($products as $product) {
+            $id = (int) $product['id'];
+            $items[] = ['kind' => 'product', 'id' => $id, 'title' => (string) $product['title'], 'count' => (int) ($productCounts[$id] ?? 0)];
+        }
+        foreach ($courses as $course) {
+            $id = (int) $course['id'];
+            $items[] = ['kind' => 'course', 'id' => $id, 'title' => (string) $course['title'], 'count' => (int) ($courseCounts[$id] ?? 0)];
+        }
+
+        return $items;
+    }
+
+    private function broadcastProductRecipientCounts(): array
+    {
+        $rows = $this->query(
+            'SELECT r.product_id, COUNT(DISTINCT s.user_id) AS cnt
+             FROM (
+                 SELECT ps.product_id AS product_id, ps.user_id AS user_id
+                 FROM {{read:product_subscriptions:ps}}
+                 WHERE ps.revoked = 0 AND (ps.expires_at IS NULL OR ps.expires_at > ?)
+                 UNION ALL
+                 SELECT pr.product_id AS product_id, a.user_id AS user_id
+                 FROM {{read:product_resources:pr}}
+                 JOIN {{read:active_access:a}} ON a.course_id = pr.course_id
+                 UNION ALL
+                 SELECT c.product_id AS product_id, a.user_id AS user_id
+                 FROM {{read:courses:c}}
+                 JOIN {{read:active_access:a}} ON a.course_id = c.id
+                 WHERE c.product_id IS NOT NULL
+             ) r
+             JOIN {{read:subscribers:s}} ON s.user_id = r.user_id
+             WHERE s.started_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
+             GROUP BY r.product_id',
+            [time()],
+        )->fetchAll();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['product_id']] = (int) ($row['cnt'] ?? 0);
+        }
+
+        return $counts;
+    }
+
+    private function broadcastCourseRecipientCounts(): array
+    {
+        $rows = $this->query(
+            'SELECT a.course_id, COUNT(DISTINCT s.user_id) AS cnt
+             FROM {{read:active_access:a}}
+             JOIN {{read:subscribers:s}} ON s.user_id = a.user_id
+             WHERE s.started_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
+             GROUP BY a.course_id',
+        )->fetchAll();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['course_id']] = (int) ($row['cnt'] ?? 0);
+        }
+
+        return $counts;
+    }
+
+    private function selectBroadcastCourse(int $user, string $argument): void
+    {
+        if (! $this->canManageInChat($user)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'broadcast'
+            || ($session['scope'] ?? '') !== 'course'
+            || ($session['step'] ?? '') !== 'filter') {
+            return;
+        }
+        if (preg_match('/^page_([0-9]{1,7})$/D', $argument, $match)) {
+            $this->openBroadcastCoursePicker($user, (int) $match[1]);
+
+            return;
+        }
+        if (! preg_match('/^([pc])([1-9][0-9]{0,17})$/D', $argument, $match)) {
+            return;
+        }
+        $kind = $match[1] === 'p' ? 'product' : 'course';
+        $targetId = (int) $match[2];
+        $record = $kind === 'product' ? $this->getProduct($targetId) : $this->getCourse($targetId);
+        if (! $record) {
+            return;
+        }
+        $this->promptBroadcastTextStep($user, [
+            'scope' => $kind,
+            'filter' => (string) $targetId,
+            'label' => (string) $record['title'],
+        ]);
     }
 
     /** Count active, unmuted subscribers per tag for the current store. */
@@ -336,9 +546,25 @@ trait CourseAutomation
             'kind' => 'message',
         ]);
         if ($scope === 'tag') {
-            [$audience, $params] = $this->broadcastAudience('tag', $filter);
-            $count = (int) $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
-            $text = $this->adminUi($user, 'bc_prompt_tag_text', ['tag' => $filter, 'count' => $count]);
+            $text = $this->adminUi($user, 'bc_prompt_tag_text', [
+                'tag' => $filter,
+                'count' => $this->broadcastRecipientCount('tag', $filter),
+            ]);
+        } elseif ($scope === 'lang') {
+            $text = $this->adminUi($user, 'bc_prompt_lang_text', [
+                'language' => BotLocale::NAMES[$filter] ?? $filter,
+                'count' => $this->broadcastRecipientCount('lang', $filter),
+            ]);
+        } elseif ($scope === 'product' || $scope === 'course') {
+            $label = trim((string) ($session['label'] ?? ''));
+            if ($label === '') {
+                $record = $scope === 'product' ? $this->getProduct((int) $filter) : $this->getCourse((int) $filter);
+                $label = (string) ($record['title'] ?? "#{$filter}");
+            }
+            $text = $this->adminUi($user, 'bc_prompt_course_text', [
+                'title' => $label,
+                'count' => $this->broadcastRecipientCount($scope, $filter),
+            ]);
         } else {
             $text = $this->adminUi($user, 'bc_prompt_text');
         }
@@ -346,6 +572,13 @@ trait CourseAutomation
             [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
             [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
         ]);
+    }
+
+    private function broadcastRecipientCount(string $scope, string $filter): int
+    {
+        [$audience, $params] = $this->broadcastAudience($scope, $filter);
+
+        return (int) $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
     }
 
     private function handleBroadcastFormAction(int $user, string $argument): void
@@ -501,6 +734,23 @@ trait CourseAutomation
         return match ($scope) {
             'lang' => [$sql.' AND s.lang = ?', [$filter]],
             'tag' => [$sql.' AND EXISTS (SELECT 1 FROM {{read:subscriber_tags:t}} WHERE t.user_id = s.user_id AND t.tag = ?)', [$filter]],
+            'product' => [
+                $sql.' AND (
+                    EXISTS (
+                        SELECT 1 FROM {{read:product_subscriptions:ps}}
+                        WHERE ps.user_id = s.user_id AND ps.product_id = ? AND ps.revoked = 0 AND (ps.expires_at IS NULL OR ps.expires_at > ?)
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM {{read:active_access:a}}
+                        WHERE a.user_id = s.user_id
+                          AND (
+                              a.course_id IN (SELECT course_id FROM {{read:product_resources}} WHERE product_id = ?)
+                              OR a.course_id IN (SELECT id FROM {{read:courses}} WHERE product_id = ?)
+                          )
+                    )
+                )',
+                [(int) $filter, time(), (int) $filter, (int) $filter],
+            ],
             'course' => [$sql.' AND EXISTS (SELECT 1 FROM {{read:active_access:a}} WHERE a.user_id = s.user_id AND a.course_id = ?)', [(int) $filter]],
             default => [$sql, []],
         };
