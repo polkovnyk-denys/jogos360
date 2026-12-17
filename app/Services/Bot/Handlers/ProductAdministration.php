@@ -561,6 +561,24 @@ trait ProductAdministration
         ], entities: $entities ?: null);
     }
 
+    /** Build bold line/term entities and support link entity for community attach guides. */
+    private function communityGuideEntities(int $user, string $text, string $supportWord, array $prefixes = ['🗂', '🆕', '🎫']): array
+    {
+        $entities = $this->boldEntitiesForLines($text, $prefixes);
+        foreach (explode('|', $this->adminUi($user, 'community_attach_bold_terms')) as $term) {
+            $entity = TelegramApi::inlineEntity($text, trim($term));
+            if ($entity !== null) {
+                $entities[] = $entity;
+            }
+        }
+        $supportLink = TelegramApi::inlineEntity($text, $supportWord, 'text_link', $this->cryptoSupportUrl());
+        if ($supportLink !== null) {
+            $entities[] = $supportLink;
+        }
+
+        return $entities;
+    }
+
     /** Send the instruction screen asking the seller to add @jogos360bot and submit the /get_id value. */
     private function sendCommunityAttachGuide(int $user, int $productId, string $botUsername): void
     {
@@ -572,17 +590,7 @@ trait ProductAdministration
             'bot' => $botUsername,
             'support_word' => $supportWord,
         ]);
-        $entities = $this->boldEntitiesForLines($text, ['🗂', '🆕']);
-        foreach (explode('|', $this->adminUi($user, 'community_attach_bold_terms')) as $term) {
-            $entity = TelegramApi::inlineEntity($text, trim($term));
-            if ($entity !== null) {
-                $entities[] = $entity;
-            }
-        }
-        $supportLink = TelegramApi::inlineEntity($text, $supportWord, 'text_link', $this->cryptoSupportUrl());
-        if ($supportLink !== null) {
-            $entities[] = $supportLink;
-        }
+        $entities = $this->communityGuideEntities($user, $text, $supportWord, ['🗂', '🆕']);
         $this->send($user, $text, [
             [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_resources:{$productId}.0")],
         ], entities: $entities ?: null);

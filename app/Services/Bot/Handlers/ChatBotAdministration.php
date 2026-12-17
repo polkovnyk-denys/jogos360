@@ -231,6 +231,9 @@ trait ChatBotAdministration
         ];
         if (count($chats) < 5) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_sub_add'), 'cb_sub_add')];
+            if ($this->resourceCommunityChats() !== []) {
+                $buttons[] = [$this->button($this->adminUi($user, 'btn_sub_from_res'), 'cb_sub_res:0')];
+            }
         }
         foreach ($chats as $chat) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_sub_del', ['title' => $chat['title']]), "cb_sub_del:{$chat['chat_id']}")];
@@ -279,9 +282,213 @@ trait ChatBotAdministration
             return;
         }
         $this->saveSession($user, ['type' => 'required_chat']);
-        $this->send($user, $this->adminUi($user, 'sub_add_prompt'), [
-            [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_sub')],
+        $botUsername = $this->hasCommunityBot() ? ltrim($this->communityBotUsername(), '@') : '';
+        $cancel = [[$this->button($this->adminUi($user, 'btn_cancel'), 'cb_sub')]];
+        if ($botUsername === '') {
+            $this->send($user, $this->adminUi($user, 'sub_add_prompt'), $cancel);
+
+            return;
+        }
+        $supportWord = $this->adminUi($user, 'pay_crypto_support_word');
+        $text = $this->adminUi($user, 'sub_add_guide', [
+            'bot' => $botUsername,
+            'support_word' => $supportWord,
         ]);
+        $entities = $this->communityGuideEntities($user, $text, $supportWord, ['🎫']);
+        $this->send($user, $text, $cancel, entities: $entities ?: null);
+    }
+
+    /** Return unique attached Telegram group/channel resources for this store ordered from newest to oldest. */
+    private function resourceCommunityChats(): array
+    {
+        $rows = $this->query(
+            'SELECT id, chat_id, chat_type, title FROM {{read:courses}} WHERE chat_id IS NOT NULL ORDER BY id DESC',
+        )->fetchAll();
+        $seen = [];
+        $result = [];
+        foreach ($rows as $row) {
+            $chatId = (int) $row['chat_id'];
+            if (isset($seen[$chatId])) {
+                continue;
+            }
+            $seen[$chatId] = true;
+            $result[] = $row;
+        }
+
+        return $result;
+    }
+
+    private function requiredSubscriptionResourcePicker(int $user, int $page = 0): void
+    {
+        $this->saveSession($user, null);
+        $resources = $this->resourceCommunityChats();
+        if ($resources === []) {
+            $this->requiredSubscriptionMenu($user);
+
+            return;
+        }
+        $existing = array_flip(array_map(
+            'intval',
+            $this->query('SELECT chat_id FROM {{read:required_chats}}')->fetchAll(PDO::FETCH_COLUMN),
+        ));
+        $total = count($resources);
+        $maxPage = max(0, (int) ceil($total / BotConfig::PAGE) - 1);
+        $page = max(0, min($page, $maxPage));
+        $slice = array_slice($resources, $page * BotConfig::PAGE, BotConfig::PAGE);
+        $buttons = [];
+        foreach ($slice as $resource) {
+            $icon = ($resource['chat_type'] ?? '') === 'channel' ? '📢' : '👥';
+            $added = isset($existing[(int) $resource['chat_id']]);
+            $label = ($added ? '✅ ' : '')."{$icon} {$resource['title']}";
+            $buttons[] = [$this->button($label, "cb_sub_pick:{$resource['id']}.{$page}")];
+        }
+        if ($page > 0 || $page < $maxPage) {
+            $nav = [];
+            if ($page > 0) {
+                $nav[] = $this->button('◀️', 'cb_sub_res:'.($page - 1));
+            }
+            if ($page < $maxPage) {
+                $nav[] = $this->button('▶️', 'cb_sub_res:'.($page + 1));
+            }
+            $buttons[] = $nav;
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'cb_sub')];
+        $this->send($user, $this->adminUi($user, 'sub_res_pick'), $buttons);
+    }
+
+    private function toggleRequiredResourceChat(int $user, string $argument): void
+    {
+        $parts = explode('.', $argument, 2);
+        $courseId = ctype_digit($parts[0] ?? '') ? (int) $parts[0] : 0;
+        $page = ctype_digit($parts[1] ?? '') ? min((int) $parts[1], 1_000_000) : 0;
+        $course = $this->getCourse($courseId);
+        if (! $course || empty($course['chat_id'])) {
+            $this->requiredSubscriptionMenu($user);
+
+            return;
+        }
+        $chatId = (int) $course['chat_id'];
+        $exists = $this->row('SELECT 1 FROM {{read:required_chats}} WHERE chat_id = ?', [$chatId]) !== null;
+        if ($exists) {
+            $this->query('DELETE FROM bot_required_chats WHERE {{store}} = store_id AND chat_id = ?', [$chatId]);
+            $this->requiredSubscriptionResourcePicker($user, $page);
+
+            return;
+        }
+        $count = (int) $this->query('SELECT COUNT(*) FROM {{read:required_chats}}')->fetchColumn();
+        if ($count >= 5) {
+            $this->answerCallbackAlert($this->adminUi($user, 'sub_limit_reached'), true);
+
+            return;
+        }
+        $check = $this->inspectRequiredChat($chatId, '', preferCommunity: true);
+        if (! $check['ok']) {
+            $key = match ($check['reason']) {
+                'need_invite' => 'sub_need_invite',
+                'not_admin' => 'sub_not_admin',
+                default => 'sub_check_failed',
+            };
+            $this->answerCallbackAlert($this->adminUi($user, $key), true);
+
+            return;
+        }
+        $title = trim((string) ($course['title'] ?? '')) ?: $check['title'];
+        $this->upsertRequiredChat($check['chat_id'], $title, $check['invite_url']);
+        $this->requiredSubscriptionResourcePicker($user, $page);
+    }
+
+    /** @return array<int, callable> */
+    private function requiredChatCandidateApis(bool $preferCommunity): array
+    {
+        $apis = [];
+        $community = $this->hasCommunityBot() ? $this->communityApi() : null;
+        if ($preferCommunity && $community !== null) {
+            $apis[] = $community;
+        }
+        if ($this->hasBot() && $this->api !== $community) {
+            $apis[] = $this->api;
+        }
+        if (! $preferCommunity && $community !== null && ! in_array($community, $apis, true)) {
+            $apis[] = $community;
+        }
+
+        return $apis;
+    }
+
+    private function inspectRequiredChat(int|string $target, string $explicitInviteUrl = '', bool $preferCommunity = true): array
+    {
+        $chatArg = is_int($target) ? $target : ($target[0] === '@' ? $target : (int) $target);
+        $sawNotAdmin = false;
+        $sawNeedInvite = false;
+        foreach ($this->requiredChatCandidateApis($preferCommunity) as $api) {
+            try {
+                $info = $api('getChat', ['chat_id' => $chatArg]);
+                $me = $api('getMe');
+                if (! is_array($info) || ! isset($info['id']) || ! is_array($me) || ! isset($me['id'])) {
+                    continue;
+                }
+                $member = $api('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
+            } catch (TelegramError $exception) {
+                if (! in_array($exception->getCode(), [400, 403], true)) {
+                    throw $exception;
+                }
+
+                continue;
+            }
+            if (! is_array($member)
+                || ! in_array($info['type'] ?? '', ['channel', 'supergroup', 'group'], true)
+                || ! in_array($member['status'] ?? '', ['administrator', 'creator'], true)) {
+                $sawNotAdmin = true;
+
+                continue;
+            }
+            $inviteUrl = $explicitInviteUrl;
+            if ($inviteUrl === '' && ! empty($info['username'])) {
+                $inviteUrl = 'https://t.me/'.$info['username'];
+            }
+            if ($inviteUrl === '' && ! empty($info['invite_link'])) {
+                $inviteUrl = (string) $info['invite_link'];
+            }
+            if ($inviteUrl === '' && ! empty($member['can_invite_users'])) {
+                try {
+                    $inviteUrl = (string) ($api('createChatInviteLink', ['chat_id' => $info['id']])['invite_link'] ?? '');
+                } catch (TelegramError $exception) {
+                    if (! in_array($exception->getCode(), [400, 403], true)) {
+                        throw $exception;
+                    }
+                }
+            }
+            if (! BotConfig::https($inviteUrl)) {
+                $sawNeedInvite = true;
+
+                continue;
+            }
+
+            return [
+                'ok' => true,
+                'chat_id' => (int) $info['id'],
+                'title' => (string) ($info['title'] ?? $target),
+                'invite_url' => $inviteUrl,
+            ];
+        }
+        if ($sawNeedInvite) {
+            return ['ok' => false, 'reason' => 'need_invite'];
+        }
+        if ($sawNotAdmin) {
+            return ['ok' => false, 'reason' => 'not_admin'];
+        }
+
+        return ['ok' => false, 'reason' => 'check_failed'];
+    }
+
+    private function upsertRequiredChat(int $chatId, string $title, string $inviteUrl): void
+    {
+        $trimmed = mb_strimwidth(trim($title) !== '' ? trim($title) : (string) $chatId, 0, 60, '…');
+        $this->query(
+            'INSERT INTO bot_required_chats (store_id, chat_id, title, invite_url) VALUES ({{store}}, ?, ?, ?)
+             ON CONFLICT(store_id, chat_id) DO UPDATE SET title = excluded.title, invite_url = excluded.invite_url',
+            [$chatId, $trimmed, $inviteUrl],
+        );
     }
 
     private function saveRequiredChat(int $user, string $text): void
@@ -299,43 +506,19 @@ trait ChatBotAdministration
 
             return;
         }
-        try {
-            $info = ($this->api)('getChat', ['chat_id' => $target[0] === '@' ? $target : (int) $target]);
-            $me = ($this->api)('getMe');
-            $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
-            if (! in_array($info['type'] ?? '', ['channel', 'supergroup', 'group'], true)
-                || ! in_array($member['status'] ?? '', ['administrator', 'creator'], true)) {
-                $this->send($user, $this->adminUi($user, 'sub_not_admin'));
+        $check = $this->inspectRequiredChat($target, $inviteUrl, preferCommunity: true);
+        if (! $check['ok']) {
+            $key = match ($check['reason']) {
+                'need_invite' => 'sub_need_invite',
+                'not_admin' => 'sub_not_admin',
+                default => 'sub_check_failed',
+            };
+            $this->send($user, $this->adminUi($user, $key));
 
-                return;
-            }
-            if ($inviteUrl === '' && ! empty($info['username'])) {
-                $inviteUrl = 'https://t.me/'.$info['username'];
-            }
-            if ($inviteUrl === '' && ! empty($info['invite_link'])) {
-                $inviteUrl = $info['invite_link'];
-            }
-            if ($inviteUrl === '' && ! empty($member['can_invite_users'])) {
-                $inviteUrl = ($this->api)('createChatInviteLink', ['chat_id' => $info['id']])['invite_link'] ?? '';
-            }
-            if (! BotConfig::https($inviteUrl)) {
-                $this->send($user, $this->adminUi($user, 'sub_need_invite'));
-
-                return;
-            }
-            $title = mb_strimwidth((string) ($info['title'] ?? $target), 0, 60, '…');
-            $this->query(
-                'INSERT INTO bot_required_chats (store_id, chat_id, title, invite_url) VALUES ({{store}}, ?, ?, ?)
-                 ON CONFLICT(store_id, chat_id) DO UPDATE SET title = excluded.title, invite_url = excluded.invite_url',
-                [(int) $info['id'], $title, $inviteUrl],
-            );
-            $this->requiredSubscriptionMenu($user);
-        } catch (TelegramError $exception) {
-            if (! in_array($exception->getCode(), [400, 403], true)) {
-                throw $exception;
-            }
-            $this->send($user, $this->adminUi($user, 'sub_check_failed'));
+            return;
         }
+        $this->upsertRequiredChat($check['chat_id'], $check['title'], $check['invite_url']);
+        $this->requiredSubscriptionMenu($user);
     }
 
     private function deleteRequiredChat(int $user, string $argument): void

@@ -7497,6 +7497,177 @@ final class BotTest extends TestCase
         $this->assertSame('10 USD', $entitySub($photoWithPromo['caption'], $captionStrikes[1]));
     }
 
+    public function test_mandatory_subscription_supports_resource_picker_and_community_bot_guide(): void
+    {
+        $buyerSubscribed = false;
+        $mainPrefix = '/bot'.config('bot.bot_token').'/';
+        Http::swap(new Factory());
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$buyerSubscribed, $mainPrefix) {
+            $url = $request->url();
+            $data = $request->data();
+            $isProjectBot = str_contains($url, '/bot988:');
+            $isMainBot = str_contains($url, $mainPrefix);
+            if (str_ends_with($url, '/getMe')) {
+                return Http::response([
+                    'ok' => true,
+                    'result' => $isProjectBot
+                        ? ['id' => 988, 'username' => 'sub_proj_bot', 'is_bot' => true]
+                        : ['id' => 1000, 'username' => 'jogos360bot', 'is_bot' => true],
+                ]);
+            }
+            if (str_ends_with($url, '/getWebhookInfo')) {
+                return Http::response(['ok' => true, 'result' => ['url' => '']]);
+            }
+            if ($isProjectBot && (str_ends_with($url, '/getChat') || str_ends_with($url, '/getChatMember') || str_ends_with($url, '/createChatInviteLink'))) {
+                return Http::response(['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: bot is not a member of the chat'], 403);
+            }
+            if (str_ends_with($url, '/getChat')) {
+                return match ((int) ($data['chat_id'] ?? 0)) {
+                    -100111222333 => Http::response(['ok' => true, 'result' => ['id' => -100111222333, 'type' => 'supergroup', 'title' => 'Чат клуба']]),
+                    -100444555666 => Http::response(['ok' => true, 'result' => ['id' => -100444555666, 'type' => 'channel', 'title' => 'Закрытый канал']]),
+                    default => Http::response(['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: chat not found'], 400),
+                };
+            }
+            if (str_ends_with($url, '/getChatMember')) {
+                $uid = (int) ($data['user_id'] ?? 0);
+                if ($isMainBot && $uid === 1000) {
+                    return Http::response([
+                        'ok' => true,
+                        'result' => ['status' => 'administrator', 'can_invite_users' => true, 'can_restrict_members' => true],
+                    ]);
+                }
+                if ($uid === 870) {
+                    return Http::response(['ok' => true, 'result' => ['status' => $buyerSubscribed ? 'member' : 'left']]);
+                }
+
+                return Http::response(['ok' => true, 'result' => ['status' => 'left']]);
+            }
+            if (str_ends_with($url, '/createChatInviteLink')) {
+                $chatId = (int) ($data['chat_id'] ?? 0);
+                $prefix = ! empty($data['creates_join_request']) ? 'https://t.me/+req_' : 'https://t.me/+direct_';
+
+                return Http::response(['ok' => true, 'result' => ['invite_link' => $prefix.abs($chatId)]]);
+            }
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 1]]);
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $callbacks = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $out[] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $out;
+        };
+        $labels = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    $out[] = $btn['text'];
+                }
+            }
+
+            return $out;
+        };
+
+        // Seller creates project with bot, product, and group/channel resources attached via @jogos360bot
+        $push($this->message(596, '/start', 1));
+        $push($this->telegramCallback(596, 'set_language:ru', 2));
+        $push($this->message(596, '🗂️ Мои проекты', 3));
+        $push($this->telegramCallback(596, 'connect_project', 4));
+        $push($this->message(596, 'Sub Club', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Sub Club')->value('id');
+        $push($this->telegramCallback(596, "p{$projectId}|connect_bot", 6));
+        $push($this->message(596, '988:sub_proj_bot_secret_12', 7));
+
+        $push($this->telegramCallback(596, "p{$projectId}|new_product", 8));
+        $push($this->message(596, 'Флагман', 9));
+        $push($this->telegramCallback(596, "p{$projectId}|prod_res_community:1", 10));
+        $push($this->message(596, 'Чат клуба', 11));
+        $push($this->message(596, '-100111222333', 12));
+        $push($this->telegramCallback(596, "p{$projectId}|prod_res_community:1", 13));
+        $push($this->message(596, 'Канал клуба', 14));
+        $push($this->message(596, '-100444555666', 15));
+        $push($this->telegramCallback(596, "p{$projectId}|prod_toggle:1", 16));
+
+        $groupCourseId = (int) DB::table('bot_courses')->where('store_id', $projectId)->where('chat_id', -100111222333)->value('id');
+        $channelCourseId = (int) DB::table('bot_courses')->where('store_id', $projectId)->where('chat_id', -100444555666)->value('id');
+
+        // Required subscription menu shows "📁 Выбрать из ресурсов"
+        $push($this->telegramCallback(596, "p{$projectId}|cb_sub", 17));
+        $subMenu = $lastFor(596);
+        $this->assertContains('📁 Выбрать из ресурсов', $labels($subMenu));
+        $this->assertContains("p{$projectId}|cb_sub_res:0", $callbacks($subMenu));
+
+        // Resource picker lists attached group & channel, toggles via 1 click using direct (non-join-request) invite URL
+        $push($this->telegramCallback(596, "p{$projectId}|cb_sub_res:0", 18));
+        $picker = $lastFor(596);
+        $this->assertStringContainsString('📁 Выбрать из ресурсов', $picker['text']);
+        $this->assertContains('📢 Канал клуба', $labels($picker));
+        $this->assertContains('👥 Чат клуба', $labels($picker));
+        $this->assertContains("p{$projectId}|cb_sub_pick:{$channelCourseId}.0", $callbacks($picker));
+        $this->assertContains("p{$projectId}|cb_sub_pick:{$groupCourseId}.0", $callbacks($picker));
+
+        $push($this->telegramCallback(596, "p{$projectId}|cb_sub_pick:{$groupCourseId}.0", 19));
+        $toggled = $lastFor(596);
+        $this->assertContains('✅ 👥 Чат клуба', $labels($toggled));
+        $this->assertDatabaseHas('bot_required_chats', [
+            'store_id' => $projectId,
+            'chat_id' => -100111222333,
+            'title' => 'Чат клуба',
+            'invite_url' => 'https://t.me/+direct_100111222333',
+        ]);
+
+        // Manual "➕ Добавить канал или группу" shows @jogos360bot + /get_id guide and adds channel by numeric ID alone
+        $push($this->telegramCallback(596, "p{$projectId}|cb_sub_add", 20));
+        $guide = $lastFor(596);
+        $this->assertStringContainsString('@jogos360bot', $guide['text']);
+        $this->assertStringContainsString('/get_id', $guide['text']);
+        $this->assertSame('bold', $guide['entities'][0]['type'] ?? null);
+        $this->assertSame('text_link', end($guide['entities'])['type'] ?? null);
+
+        $push($this->message(596, '-100444555666', 21));
+        $updatedMenu = $lastFor(596);
+        $this->assertStringContainsString('Каналов/групп в списке: 2', $updatedMenu['text']);
+        $this->assertDatabaseHas('bot_required_chats', [
+            'store_id' => $projectId,
+            'chat_id' => -100444555666,
+            'title' => 'Закрытый канал',
+            'invite_url' => 'https://t.me/+direct_100444555666',
+        ]);
+
+        $push($this->telegramCallback(596, "p{$projectId}|cb_sub_toggle:on", 22));
+
+        // Buyer starting project bot gets checked via @jogos360bot even when project bot is not in those chats
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(870, '/start', 1));
+        $buyerBot($this->telegramCallback(870, 'set_language:ru', 2));
+        $gateMsg = $lastFor(870);
+        $this->assertStringContainsString('подпишитесь на каналы', $gateMsg['text']);
+        $this->assertSame('Закрытый канал', $gateMsg['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame('https://t.me/+direct_100444555666', $gateMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+        $this->assertSame('Чат клуба', $gateMsg['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertSame('https://t.me/+direct_100111222333', $gateMsg['reply_markup']['inline_keyboard'][1][0]['url'] ?? null);
+
+        $buyerSubscribed = true;
+        $buyerBot($this->telegramCallback(870, 'check_sub', 3));
+        $unlockedMsg = $lastFor(870);
+        $this->assertStringNotContainsString('подпишитесь на каналы', $unlockedMsg['text']);
+        $this->assertStringContainsString('Флагман', $unlockedMsg['text']);
+    }
+
     private function enableServiceNotifications(): void
     {
         config(['bot.service_bot_token' => '777:service_token', 'bot.service_chat_id' => '-1001234567890']);

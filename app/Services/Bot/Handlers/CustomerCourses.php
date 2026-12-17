@@ -304,19 +304,33 @@ trait CustomerCourses
         }
         $missing = [];
         foreach ($chats as $chat) {
-            try {
-                $member = ($this->api)('getChatMember', ['chat_id' => $chat['chat_id'], 'user_id' => $user]);
-                $status = $member['status'] ?? '';
-                $active = in_array($status, ['member', 'administrator', 'creator'], true)
-                    || ($status === 'restricted' && ! empty($member['is_member']));
-                if (! $active) {
-                    $missing[] = $chat;
+            $apis = [$this->api];
+            if ($this->hasCommunityBot() && $this->communityApi() !== $this->api) {
+                $isManaged = $this->row('SELECT 1 FROM {{read:managed_chats}} WHERE chat_id = ?', [$chat['chat_id']]) !== null
+                    || $this->row('SELECT 1 FROM {{read:courses}} WHERE chat_id = ?', [$chat['chat_id']]) !== null;
+                $apis = $isManaged ? [$this->communityApi(), $this->api] : [$this->api, $this->communityApi()];
+            }
+            $lastError = null;
+            foreach ($apis as $api) {
+                try {
+                    $member = $api('getChatMember', ['chat_id' => $chat['chat_id'], 'user_id' => $user]);
+                    $status = $member['status'] ?? '';
+                    $active = in_array($status, ['member', 'administrator', 'creator'], true)
+                        || ($status === 'restricted' && ! empty($member['is_member']));
+                    if (! $active) {
+                        $missing[] = $chat;
+                    }
+                    $lastError = null;
+                    break;
+                } catch (TelegramError $exception) {
+                    if (! in_array($exception->getCode(), [400, 403], true)) {
+                        throw $exception;
+                    }
+                    $lastError = $exception;
                 }
-            } catch (TelegramError $exception) {
-                if (! in_array($exception->getCode(), [400, 403], true)) {
-                    throw $exception;
-                }
-                error_log($exception->getMessage());
+            }
+            if ($lastError !== null) {
+                error_log($lastError->getMessage());
             }
         }
 

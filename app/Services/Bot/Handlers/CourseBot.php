@@ -344,7 +344,7 @@ final class CourseBot
                 'cb_msg_delay', 'cb_msg_delay_set', 'cb_msg_required',
                 'cb_utm', 'cb_utm_new', 'cb_utm_target', 'cb_utm_info', 'cb_utm_del',
                 'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_toggle', 'cb_form_del',
-                'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_del',
+                'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_res', 'cb_sub_pick', 'cb_sub_del',
                 'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs', 'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
                 'cb_display', 'cb_display_set',

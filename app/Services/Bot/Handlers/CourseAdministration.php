@@ -180,6 +180,8 @@ trait CourseAdministration
             'cb_sub' => $this->requiredSubscriptionMenu($user),
             'cb_sub_toggle' => $this->toggleRequiredSubscription($user, $argument),
             'cb_sub_add' => $this->beginAddRequiredChat($user),
+            'cb_sub_res' => $this->requiredSubscriptionResourcePicker($user, min($id, 1_000_000)),
+            'cb_sub_pick' => $this->toggleRequiredResourceChat($user, $argument),
             'cb_sub_del' => $this->deleteRequiredChat($user, $argument),
             'cb_ref' => $this->referralStub($user),
             'cb_forms' => $this->formsList($user, min($id, 1_000_000)),
