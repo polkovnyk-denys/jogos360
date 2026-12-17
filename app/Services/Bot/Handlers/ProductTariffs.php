@@ -1052,7 +1052,7 @@ trait ProductTariffs
         $buttons = [];
         foreach (array_slice($resources, 0, BotConfig::PAGE) as $res) {
             $prefix = isset($selected[(int) $res['id']]) ? '✅ ' : '';
-            $buttons[] = [$this->button($prefix.$res['title'], "tariff_res_toggle:{$tariffId}.{$res['id']}.{$page}")];
+            $buttons[] = [$this->button($prefix.$this->resourceButtonLabel($res, false, false), "tariff_res_toggle:{$tariffId}.{$res['id']}.{$page}")];
         }
         if ($resources === [] && $page === 0) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_resources'), "prod_resources:{$productId}.0")];

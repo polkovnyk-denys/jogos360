@@ -18,8 +18,10 @@ trait TelegramCommunities
             $info = ($this->api)('getChat', ['chat_id' => $chat[0] === '@' ? $chat : (int) $chat]);
             $me = ($this->api)('getMe');
             $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
-            if (in_array($info['type'], ['supergroup', 'channel'], true) && $member['status'] === 'administrator'
-                && ! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])) {
+            if (in_array($info['type'] ?? '', ['group', 'supergroup', 'channel'], true)
+                && in_array($member['status'] ?? '', ['administrator', 'creator'], true)
+                && (($member['status'] ?? '') === 'creator'
+                    || (! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])))) {
                 return (string) $info['id'];
             }
         } catch (TelegramError $exception) {
@@ -31,14 +33,80 @@ trait TelegramCommunities
         return '';
     }
 
-    private function invite(int $user, int $course, int $chat): void
+    /** Ensure a join-request invite link exists in bot_managed_chats and return it. */
+    private function ensureManagedChatInvite(int $chat, ?string $fallbackInvite = null): string
     {
         $invite = $this->row('SELECT invite FROM {{read:managed_chats}} WHERE chat_id = ?', [$chat])['invite'] ?? '';
-        if ($invite === '') {
-            $link = ($this->api)('createChatInviteLink', ['chat_id' => $chat, 'name' => 'Jogos', 'creates_join_request' => true]);
-            $invite = $link['invite_link'];
-            $this->query('INSERT INTO bot_managed_chats (store_id, chat_id, invite) VALUES ({{store}}, ?, ?)', [$chat, $invite]);
+        if ($invite !== '') {
+            return $invite;
         }
+        if ($this->hasBot()) {
+            try {
+                $link = ($this->api)('createChatInviteLink', ['chat_id' => $chat, 'name' => 'Jogos', 'creates_join_request' => true]);
+                $invite = (string) ($link['invite_link'] ?? '');
+            } catch (TelegramError $exception) {
+                if (! in_array($exception->getCode(), [400, 403], true)) {
+                    throw $exception;
+                }
+            }
+        }
+        if ($invite === '' && is_string($fallbackInvite) && $fallbackInvite !== '') {
+            $invite = $fallbackInvite;
+        }
+        if ($invite !== '') {
+            $this->query(
+                'INSERT OR IGNORE INTO bot_managed_chats (store_id, chat_id, invite) VALUES ({{store}}, ?, ?)',
+                [$chat, $invite],
+            );
+        }
+
+        return $invite;
+    }
+
+    /** Reply with the current group/supergroup/channel numeric ID when an admin posts /get_id. */
+    private function handleCommunityGetIdCommand(array $post): void
+    {
+        if (! $this->hasBot()) {
+            return;
+        }
+        $chat = $post['chat'] ?? null;
+        $chatType = is_array($chat) ? ($chat['type'] ?? '') : '';
+        $chatId = is_array($chat) ? ($chat['id'] ?? null) : null;
+        if (! is_int($chatId) || ! in_array($chatType, ['group', 'supergroup', 'channel'], true)) {
+            return;
+        }
+        $rawText = trim((string) ($post['text'] ?? ''));
+        if (! preg_match('/^\/get_id(?:@([A-Za-z0-9_]{4,32}))?(?:\s|$)/iD', $rawText, $match)) {
+            return;
+        }
+        if (isset($match[1]) && $match[1] !== '' && strcasecmp($match[1], $this->botUsername()) !== 0) {
+            return;
+        }
+        if ($chatType !== 'channel') {
+            $senderId = $post['from']['id'] ?? null;
+            $senderChatId = $post['sender_chat']['id'] ?? null;
+            if ($senderChatId !== $chatId && (! is_int($senderId) || ! in_array($senderId, $this->admins, true))) {
+                if (! is_int($senderId)) {
+                    return;
+                }
+                $member = ($this->api)('getChatMember', ['chat_id' => $chatId, 'user_id' => $senderId]);
+                if (! in_array($member['status'] ?? '', ['administrator', 'creator'], true)) {
+                    return;
+                }
+            }
+        }
+        $idText = (string) $chatId;
+        ($this->api)('sendMessage', array_filter([
+            'chat_id' => $chatId,
+            'text' => $idText,
+            'entities' => [['offset' => 0, 'length' => strlen($idText), 'type' => 'code']],
+            'message_thread_id' => is_int($post['message_thread_id'] ?? null) ? $post['message_thread_id'] : null,
+        ], static fn (mixed $v): bool => $v !== null));
+    }
+
+    private function invite(int $user, int $course, int $chat): void
+    {
+        $invite = $this->ensureManagedChatInvite($chat);
 
         $this->query('INSERT OR IGNORE INTO bot_managed_access (store_id, user_id, chat_id, course_id) VALUES ({{store}}, ?, ?, ?)', [$user, $chat, $course]);
         $this->send($user, $this->ui($user, 'community_intro'), [

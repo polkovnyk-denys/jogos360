@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class BotConfig
 {
-    public const UPDATES = ['message', 'callback_query', 'pre_checkout_query', 'chat_join_request'];
+    public const UPDATES = ['message', 'channel_post', 'callback_query', 'pre_checkout_query', 'chat_join_request'];
 
     public const DAY = 86400;
 

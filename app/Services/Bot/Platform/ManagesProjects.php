@@ -121,6 +121,15 @@ trait ManagesProjects
                 'username' => $project['username'] ?? null,
                 'has_bot' => $hasBot,
             ],
+            webhookSync: $managed && $api !== null && ($project['route'] ?? '') !== '' && ($project['secret'] ?? '') !== '' ? function () use ($api, $project): void {
+                $expectedUrl = $this->url.'?project='.$project['route'];
+                $info = $api('getWebhookInfo');
+                $currentUrl = (string) ($info['url'] ?? '');
+                $allowed = is_array($info['allowed_updates'] ?? null) ? $info['allowed_updates'] : [];
+                if ($currentUrl === $expectedUrl && ! in_array('channel_post', $allowed, true)) {
+                    $api('setWebhook', ['url' => $expectedUrl, 'secret_token' => $project['secret'], 'allowed_updates' => BotConfig::UPDATES, 'max_connections' => 1]);
+                }
+            } : null,
         );
     }
 

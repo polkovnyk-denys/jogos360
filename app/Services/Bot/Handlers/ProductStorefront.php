@@ -1843,7 +1843,7 @@ trait ProductStorefront
         }
         $placeholders = implode(', ', array_fill(0, count($courseIds), '?'));
         $courses = $this->query(
-            "SELECT id, title FROM {{read:courses}} WHERE id IN ({$placeholders}) ORDER BY id",
+            "SELECT id, title, chat_id, chat_type FROM {{read:courses}} WHERE id IN ({$placeholders}) ORDER BY id",
             array_values($courseIds),
         )->fetchAll();
         if ($courses === []) {
@@ -1851,7 +1851,7 @@ trait ProductStorefront
         }
         $block = "\n\n".$this->ui($user, 'product_resources_header');
         foreach ($courses as $course) {
-            $block .= "\n• ".$course['title'];
+            $block .= "\n• ".$this->resourceButtonLabel($course, false, false);
         }
 
         return $block;

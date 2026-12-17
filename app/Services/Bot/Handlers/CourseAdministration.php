@@ -53,6 +53,8 @@ trait CourseAdministration
             'prod_resources' => $this->productResourcesPair($user, $argument),
             'prod_res_new' => $this->beginProductResourceCreate($user, $id),
             'prod_res_quick' => $this->quickAddProductLesson($user, $id),
+            'prod_res_community' => $this->beginProductCommunityAttach($user, $id),
+            'check_community' => $this->checkProductCommunity($user, $id),
             'prod_res_link' => $this->productResourcesLinkPair($user, $argument),
             'prod_res_toggle' => $this->toggleProductResource($user, $argument),
             'prod_tariffs' => $this->productTariffs($user, $argument),
@@ -292,7 +294,7 @@ trait CourseAdministration
         )->fetchAll();
         $buttons = [[$this->button($this->adminUi($user, 'btn_create_course'), 'new_course')]];
         foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
-            $buttons[] = [$this->button($course['title'], "admin_course:{$course['id']}")];
+            $buttons[] = [$this->button($this->resourceButtonLabel($course, false, false), "admin_course:{$course['id']}")];
         }
         $this->send(
             $user,
@@ -317,6 +319,62 @@ trait CourseAdministration
         if ($ownerProductId <= 0) {
             $ownerProductId = (int) ($this->row('SELECT product_id FROM {{read:product_resources}} WHERE course_id = ? LIMIT 1', [$id])['product_id'] ?? 0);
         }
+        $backRow = $ownerProductId > 0
+            ? [$this->button($this->adminUi($user, 'btn_to_product_resources'), "prod_resources:{$ownerProductId}.0"), $this->button($this->adminUi($user, 'btn_to_product_card'), "admin_product:{$ownerProductId}")]
+            : [$this->button($this->adminUi($user, 'btn_to_products'), 'products:0'), $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')];
+        if (! empty($course['chat_id'])) {
+            $chatId = (int) $course['chat_id'];
+            $publicId = trim((string) ($course['public_id'] ?? ''));
+            if ($publicId === '') {
+                $publicId = $this->generatePublicId('cha_', 'courses');
+                $this->query('UPDATE bot_courses SET public_id = ? WHERE {{store}} = store_id AND id = ?', [$publicId, $id]);
+            }
+            $invite = $this->ensureManagedChatInvite($chatId) ?: $this->adminUi($user, 'pay_ps_none');
+            $kindLabel = $this->adminUi($user, ($course['chat_type'] ?? '') === 'channel' ? 'community_kind_channel' : 'community_kind_group');
+            $header = $this->project !== null
+                ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+                : '';
+            $text = $header.$this->adminUi($user, 'community_course_card', [
+                'kind' => $kindLabel,
+                'title' => $course['title'],
+                'public_id' => $publicId,
+                'chat_id' => $chatId,
+                'invite' => $invite,
+            ]);
+            $entities = [];
+            foreach ([
+                $this->adminUi($user, 'community_lbl_project'),
+                $this->adminUi($user, 'community_lbl_resource'),
+                $this->adminUi($user, 'product_info_heading'),
+            ] as $boldLabel) {
+                $entity = TelegramApi::inlineEntity($text, $boldLabel, 'bold');
+                if ($entity !== null) {
+                    $entities[] = $entity;
+                }
+            }
+            foreach ([
+                '— '.$this->adminUi($user, 'community_lbl_id') => $this->adminUi($user, 'community_lbl_id'),
+                '— '.$this->adminUi($user, 'community_lbl_telegram_id') => $this->adminUi($user, 'community_lbl_telegram_id'),
+                '— '.$this->adminUi($user, 'community_lbl_link') => $this->adminUi($user, 'community_lbl_link'),
+            ] as $lineNeedle => $italicLabel) {
+                $lineEntity = TelegramApi::inlineEntity($text, $lineNeedle);
+                if ($lineEntity === null) {
+                    continue;
+                }
+                $prefixLen = mb_strlen(mb_convert_encoding('— ', 'UTF-16BE', 'UTF-8'), '8bit') / 2;
+                $labelLen = mb_strlen(mb_convert_encoding($italicLabel, 'UTF-16BE', 'UTF-8'), '8bit') / 2;
+                $entities[] = ['offset' => $lineEntity['offset'] + (int) $prefixLen, 'length' => (int) $labelLen, 'type' => 'italic'];
+            }
+            $backAction = $ownerProductId > 0 ? "prod_resources:{$ownerProductId}.0" : 'products:0';
+            $buttons = [
+                [$this->button($this->adminUi($user, 'btn_community_check'), "check_community:{$id}")],
+                [$this->button($this->adminUi($user, 'btn_prod_delete'), "del_course:{$id}")],
+                [$this->button($this->adminUi($user, 'btn_back'), $backAction)],
+            ];
+            $this->send($user, $text, $buttons, entities: $entities ?: null);
+
+            return;
+        }
         $text = $this->adminUi($user, 'course_card', [
             'title' => $course['title'],
             'id' => $id,
@@ -324,9 +382,6 @@ trait CourseAdministration
             'students' => $students,
             'products' => $products,
         ]);
-        $backRow = $ownerProductId > 0
-            ? [$this->button($this->adminUi($user, 'btn_to_product_resources'), "prod_resources:{$ownerProductId}.0"), $this->button($this->adminUi($user, 'btn_to_product_card'), "admin_product:{$ownerProductId}")]
-            : [$this->button($this->adminUi($user, 'btn_to_products'), 'products:0'), $this->button($this->adminUi($user, 'btn_admin_cabinet'), 'admin:0')];
         $buttons = [
             [$this->button($this->adminUi($user, 'btn_add_lesson'), "new_lesson:{$id}")],
             [$this->button($this->adminUi($user, 'btn_edit_lessons'), "edit_lessons:{$id}.0")],
@@ -551,7 +606,8 @@ trait CourseAdministration
             return;
         }
         if (! $confirmed) {
-            $this->send($user, $this->adminUi($user, 'course_delete_confirm', ['title' => $course['title']]), [
+            $confirmKey = ! empty($course['chat_id']) ? 'community_delete_confirm' : 'course_delete_confirm';
+            $this->send($user, $this->adminUi($user, $confirmKey, ['title' => $course['title']]), [
                 [$this->button($this->adminUi($user, 'btn_confirm_delete'), "del_course_yes:{$id}")],
                 [$this->button($this->adminUi($user, 'btn_cancel'), "admin_course:{$id}")],
             ]);
@@ -559,7 +615,8 @@ trait CourseAdministration
             return;
         }
         $ownerProductId = (int) ($course['product_id'] ?? 0);
-        $this->transaction(function () use ($id): void {
+        $chatId = ! empty($course['chat_id']) ? (int) $course['chat_id'] : null;
+        $this->transaction(function () use ($id, $chatId): void {
             $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_product_resources WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_progress WHERE {{store}} = store_id AND lesson_id IN (SELECT id FROM {{read:lessons}} WHERE course_id = ?)', [$id]);
@@ -569,6 +626,9 @@ trait CourseAdministration
             $this->query('DELETE FROM bot_access_grants WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_enrollments WHERE {{store}} = store_id AND course_id = ?', [$id]);
             $this->query('DELETE FROM bot_courses WHERE {{store}} = store_id AND id = ?', [$id]);
+            if ($chatId !== null && ! $this->row('SELECT 1 FROM {{read:courses}} WHERE chat_id = ? LIMIT 1', [$chatId])) {
+                $this->query('DELETE FROM bot_managed_chats WHERE {{store}} = store_id AND chat_id = ?', [$chatId]);
+            }
         });
         $ownerProductId > 0 ? $this->productResources($user, $ownerProductId, 0) : $this->productsList($user, 0);
     }
@@ -626,6 +686,7 @@ trait CourseAdministration
             'prod_notify_days' => fn () => $this->saveNotificationDays($user, (int) ($session['notification_id'] ?? 0), $text),
             'prod_notify_create' => fn () => $this->notificationCreateInput($user, $session, $text),
             'course_field' => fn () => $this->saveCourseFieldEdit($user, $session, $text),
+            'prod_res_community' => fn () => $this->saveProductCommunity($user, $session, $text),
             'support_agent' => fn () => $this->saveSupportAgent($user, $text),
             'ps_rename' => fn () => $this->savePaymentSystemTitle($user, $session, $text),
             'ps_stars_rate' => fn () => $this->savePaymentSystemStarsRate($user, $session, $text),

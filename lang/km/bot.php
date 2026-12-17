@@ -224,6 +224,7 @@ return [
     'my_resources_empty' => "Resources available under your tariff plan will appear here.\n\nOnce you activate a subscription or a scheduled day unlocks, your materials will show up right here.",
     'product_default_desc' => 'Explore the tariff plans below to check details, see included resources, and unlock access.',
     'resource_default_unlocked' => 'All unlocked materials for this resource are ready inside — press “📖 Open materials” below to begin.',
+    'community_default_unlocked' => 'Your access is unlocked — tap the button below to request entry and open the community.',
     'resource_default_offer' => 'Review the access details below and choose a convenient option to unlock the materials right away.',
     'account_notifications' => 'ការជូនដំណឹង',
     'account_notifications_on' => 'បានបើក',

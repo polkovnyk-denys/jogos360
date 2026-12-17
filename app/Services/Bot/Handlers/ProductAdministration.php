@@ -483,11 +483,11 @@ trait ProductAdministration
 
         $buttons = [];
         foreach (array_slice($resources, 0, BotConfig::PAGE) as $res) {
-            $buttons[] = [$this->button("📁 {$res['title']} ({$res['lessons_count']})", "admin_course:{$res['id']}")];
+            $buttons[] = [$this->button($this->resourceButtonLabel($res, true, true), "admin_course:{$res['id']}")];
         }
         $buttons[] = [
             $this->button($this->adminUi($user, 'btn_create_resource'), "prod_res_new:{$productId}"),
-            $this->button($this->adminUi($user, 'btn_add_lesson'), "prod_res_quick:{$productId}"),
+            $this->button($this->adminUi($user, 'btn_add_community'), "prod_res_community:{$productId}"),
         ];
         if ($this->row('SELECT 1 FROM {{read:courses}} WHERE product_id IS NULL LIMIT 1')) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_attach_existing_res'), "prod_res_link:{$productId}.0")];
@@ -507,12 +507,207 @@ trait ProductAdministration
         );
     }
 
+    /** Format resource button text using Group/Channel icons without lesson counts for Telegram communities. */
+    private function resourceButtonLabel(array $resource, bool $folderIcon = true, bool $withCount = true): string
+    {
+        if (! empty($resource['chat_id'])) {
+            $icon = ($resource['chat_type'] ?? '') === 'channel' ? '📢 ' : '👥 ';
+
+            return $icon.$resource['title'];
+        }
+        $prefix = $folderIcon ? '📁 ' : '';
+        $suffix = $withCount ? ' ('.(int) ($resource['lessons_count'] ?? 0).')' : '';
+
+        return $prefix.$resource['title'].$suffix;
+    }
+
     private function beginProductResourceCreate(int $user, int $productId): void
     {
         if (! $this->getProduct($productId)) {
             return;
         }
         $this->beginCourse($user, null, $productId);
+    }
+
+    private function beginProductCommunityAttach(int $user, int $productId): void
+    {
+        if (! $this->getProduct($productId)) {
+            return;
+        }
+        $botUsername = ltrim($this->botUsername(), '@');
+        if (! $this->hasBot() || $botUsername === '') {
+            $this->sendBotRequired($user, "prod_resources:{$productId}.0");
+
+            return;
+        }
+        if ($this->webhookSync !== null) {
+            try {
+                ($this->webhookSync)();
+            } catch (TelegramError) {
+            }
+        }
+        $this->saveSession($user, ['type' => 'prod_res_community', 'product_id' => $productId]);
+        $supportWord = $this->adminUi($user, 'pay_crypto_support_word');
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'community_attach_guide', [
+            'bot' => $botUsername,
+            'support_word' => $supportWord,
+        ]);
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '🆕']);
+        foreach (explode('|', $this->adminUi($user, 'community_attach_bold_terms')) as $term) {
+            $entity = TelegramApi::inlineEntity($text, trim($term));
+            if ($entity !== null) {
+                $entities[] = $entity;
+            }
+        }
+        $supportLink = TelegramApi::inlineEntity($text, $supportWord, 'text_link', $this->cryptoSupportUrl());
+        if ($supportLink !== null) {
+            $entities[] = $supportLink;
+        }
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_resources:{$productId}.0")],
+        ], entities: $entities ?: null);
+    }
+
+    private function saveProductCommunity(int $user, array $session, string $text): void
+    {
+        $productId = (int) ($session['product_id'] ?? 0);
+        if (! $this->getProduct($productId)) {
+            $this->saveSession($user, null);
+            $this->productsList($user, 0);
+
+            return;
+        }
+        if (! $this->hasBot()) {
+            $this->sendBotRequired($user, "prod_resources:{$productId}.0");
+
+            return;
+        }
+        $target = trim($text);
+        $cancel = [[$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_resources:{$productId}.0")]];
+        if (! preg_match('/^(?:-[1-9][0-9]{1,17}|@[A-Za-z0-9_]{4,32})$/D', $target)) {
+            $this->send($user, $this->adminUi($user, 'community_target_invalid'), $cancel);
+
+            return;
+        }
+        try {
+            $info = ($this->api)('getChat', ['chat_id' => $target[0] === '@' ? $target : (int) $target]);
+            $me = ($this->api)('getMe');
+            $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
+        } catch (TelegramError $exception) {
+            if (! in_array($exception->getCode(), [400, 403], true)) {
+                throw $exception;
+            }
+            $this->send($user, $this->adminUi($user, 'community_check_failed'), $cancel);
+
+            return;
+        }
+        $chatType = (string) ($info['type'] ?? '');
+        $status = (string) ($member['status'] ?? '');
+        $canManage = in_array($chatType, ['group', 'supergroup', 'channel'], true)
+            && in_array($status, ['administrator', 'creator'], true)
+            && ($status === 'creator' || (! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])));
+        if (! $canManage) {
+            $this->send($user, $this->adminUi($user, 'community_need_admin_rights', [
+                'bot' => ltrim($this->botUsername(), '@'),
+            ]), $cancel);
+
+            return;
+        }
+        $chatId = (int) $info['id'];
+        $title = mb_strimwidth(trim((string) ($info['title'] ?? '')) ?: $target, 0, 40, '…');
+        $fallbackInvite = is_string($info['invite_link'] ?? null) && $info['invite_link'] !== ''
+            ? $info['invite_link']
+            : (! empty($info['username']) ? 'https://t.me/'.$info['username'] : null);
+        $this->ensureManagedChatInvite($chatId, $fallbackInvite);
+
+        $courseId = $this->transaction(function () use ($user, $productId, $chatId, $chatType, $title): int {
+            $existing = $this->row(
+                'SELECT c.id, c.public_id FROM {{read:courses:c}}
+                 JOIN {{read:product_resources:r}} ON r.course_id = c.id
+                 WHERE r.product_id = ? AND c.chat_id = ?
+                 LIMIT 1',
+                [$productId, $chatId],
+            );
+            if ($existing) {
+                $courseId = (int) $existing['id'];
+                $publicId = trim((string) ($existing['public_id'] ?? '')) !== ''
+                    ? $existing['public_id']
+                    : $this->generatePublicId('cha_', 'courses');
+                $this->query(
+                    'UPDATE bot_courses SET public_id = ?, title = ?, chat_type = ? WHERE {{store}} = store_id AND id = ?',
+                    [$publicId, $title, $chatType, $courseId],
+                );
+            } else {
+                $publicId = $this->generatePublicId('cha_', 'courses');
+                $this->query(
+                    'INSERT INTO bot_courses (store_id, id, public_id, product_id, title, description, stars, days, chat_id, chat_type)
+                     VALUES ({{store}}, {{next:courses}}, ?, ?, ?, ?, 0, 0, ?, ?)',
+                    [$publicId, $productId, $title, '', $chatId, $chatType],
+                );
+                $courseId = (int) $this->database->lastInsertId();
+                $this->query(
+                    'INSERT OR IGNORE INTO bot_product_resources (store_id, product_id, course_id) VALUES ({{store}}, ?, ?)',
+                    [$productId, $courseId],
+                );
+            }
+            $this->saveSession($user, null);
+
+            return $courseId;
+        });
+        $this->adminCourse($user, $courseId);
+    }
+
+    private function checkProductCommunity(int $user, int $courseId): void
+    {
+        $course = $this->getCourse($courseId);
+        if (! $course || empty($course['chat_id'])) {
+            return;
+        }
+        if (! $this->hasBot()) {
+            $this->answerCallbackAlert($this->adminUi($user, 'bot_required_for_action'), true);
+
+            return;
+        }
+        $chatId = (int) $course['chat_id'];
+        try {
+            $info = ($this->api)('getChat', ['chat_id' => $chatId]);
+            $me = ($this->api)('getMe');
+            $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
+        } catch (TelegramError $exception) {
+            if (! in_array($exception->getCode(), [400, 403], true)) {
+                throw $exception;
+            }
+            $this->answerCallbackAlert($this->adminUi($user, 'community_check_failed'), true);
+
+            return;
+        }
+        $chatType = (string) ($info['type'] ?? '');
+        $status = (string) ($member['status'] ?? '');
+        $canManage = in_array($chatType, ['group', 'supergroup', 'channel'], true)
+            && in_array($status, ['administrator', 'creator'], true)
+            && ($status === 'creator' || (! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])));
+        if (! $canManage) {
+            $this->answerCallbackAlert($this->adminUi($user, 'community_need_admin_rights', [
+                'bot' => ltrim($this->botUsername(), '@'),
+            ]), true);
+
+            return;
+        }
+        $title = mb_strimwidth(trim((string) ($info['title'] ?? '')) ?: $course['title'], 0, 40, '…');
+        $fallbackInvite = is_string($info['invite_link'] ?? null) && $info['invite_link'] !== ''
+            ? $info['invite_link']
+            : (! empty($info['username']) ? 'https://t.me/'.$info['username'] : null);
+        $this->ensureManagedChatInvite($chatId, $fallbackInvite);
+        if ($title !== $course['title'] || $chatType !== ($course['chat_type'] ?? '')) {
+            $this->query(
+                'UPDATE bot_courses SET title = ?, chat_type = ? WHERE {{store}} = store_id AND id = ?',
+                [$title, $chatType, $courseId],
+            );
+        }
+        $this->answerCallbackAlert($this->adminUi($user, $chatType === 'channel' ? 'community_check_ok_channel' : 'community_check_ok_group'), true);
     }
 
     private function quickAddProductLesson(int $user, int $productId): void
@@ -581,7 +776,7 @@ trait ProductAdministration
         $buttons = [];
         foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
             $prefix = isset($selected[(int) $course['id']]) ? '✅ ' : '';
-            $buttons[] = [$this->button($prefix.$course['title'], "prod_res_toggle:{$productId}.{$course['id']}.{$page}")];
+            $buttons[] = [$this->button($prefix.$this->resourceButtonLabel($course, false, false), "prod_res_toggle:{$productId}.{$course['id']}.{$page}")];
         }
         $header = ($this->project !== null ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n" : '')
             .$this->adminUi($user, 'prod_edit_heading', ['title' => $product['title']]);

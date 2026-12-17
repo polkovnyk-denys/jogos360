@@ -109,7 +109,7 @@ trait LearnerAccount
         $limit = BotConfig::PAGE + 1;
         $now = time();
         $active = $this->query(
-            'SELECT c.id, c.title, a.expires_at
+            'SELECT c.id, c.title, c.chat_id, c.chat_type, a.expires_at
              FROM {{read:active_access:a}}
              JOIN {{read:courses:c}} ON c.id = a.course_id
              LEFT JOIN {{read:enrollments:e}} ON e.user_id = a.user_id AND e.course_id = c.id
@@ -145,8 +145,9 @@ trait LearnerAccount
             $expiry = $item['expires_at'] !== null
                 ? $this->ui($user, 'access_until').$this->date((int) $item['expires_at'], $user)
                 : $this->ui($user, 'access_unlimited');
-            $lines[] = "• {$item['title']} — {$expiry}";
-            $buttons[] = [$this->button($item['title'], "course:{$item['id']}")];
+            $label = $this->resourceButtonLabel($item, false, false);
+            $lines[] = "• {$label} — {$expiry}";
+            $buttons[] = [$this->button($label, "course:{$item['id']}")];
         }
         $buttons[] = [$this->button($this->ui($user, 'plans_button'), 'catalog:0')];
 

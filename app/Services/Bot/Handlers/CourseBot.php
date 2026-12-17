@@ -74,6 +74,7 @@ final class CourseBot
         private readonly ?array $projectMeta = null,
         private readonly ?Closure $previewTransfer = null,
         private readonly ?Closure $adminNotifier = null,
+        private readonly ?Closure $webhookSync = null,
     ) {
         $this->checkout = $checkoutConfig ? new CheckoutService($this->database, ...$checkoutConfig) : null;
     }
@@ -253,6 +254,10 @@ final class CourseBot
                 $this->callback($update['callback_query']);
             } elseif (($update['message']['chat']['type'] ?? null) === 'private') {
                 $this->message($update['message'], $id);
+            } elseif (in_array($update['message']['chat']['type'] ?? null, ['group', 'supergroup', 'channel'], true)) {
+                $this->handleCommunityGetIdCommand($update['message']);
+            } elseif (is_array($update['channel_post'] ?? null)) {
+                $this->handleCommunityGetIdCommand($update['channel_post']);
             }
         } catch (TelegramError $exception) {
             if (! in_array($exception->getCode(), [400, 403], true)) {
@@ -278,7 +283,7 @@ final class CourseBot
             if (! in_array($action, [
                 'admin', 'courses', 'products', 'new_product', 'admin_product', 'prod_email', 'prod_toggle', 'prod_media_add',
                 'prod_media_del', 'prod_desc_add', 'prod_desc_del', 'prod_rename', 'prod_preview', 'prod_delete',
-                'prod_delete_yes', 'prod_resources', 'prod_res_new', 'prod_res_quick', 'prod_res_link', 'prod_res_toggle',
+                'prod_delete_yes', 'prod_resources', 'prod_res_new', 'prod_res_quick', 'prod_res_community', 'check_community', 'prod_res_link', 'prod_res_toggle',
                 'prod_tariffs', 'prod_tariff_new',
                 'prod_tariff_kind', 'prod_tariff_cur', 'prod_tariff_days', 'prod_tariff', 'tariff_edit', 'tariff_cur',
                 'tariff_cur_set', 'tariff_folder', 'tariff_folder_set', 'tariff_vis', 'tariff_vis_set', 'tariff_vis_tag', 'tariff_toggle', 'tariff_ext', 'tariff_ext_set',

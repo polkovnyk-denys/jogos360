@@ -466,7 +466,7 @@ trait CustomerCourses
             )->fetchAll();
             $buttons = [];
             foreach (array_slice($courses, 0, BotConfig::PAGE) as $course) {
-                $buttons[] = [$this->button($course['title'], "course:{$course['id']}")];
+                $buttons[] = [$this->button($this->resourceButtonLabel($course, false, false), "course:{$course['id']}")];
             }
             $title = $this->ui($user, 'my_courses');
             $body = $courses !== []
@@ -553,16 +553,31 @@ trait CustomerCourses
         }
         $description = trim((string) ($course['description'] ?? ''));
         if ($description === '' || $description === trim((string) $course['title'])) {
-            $description = $this->ui($user, $access ? 'resource_default_unlocked' : 'resource_default_offer');
+            $description = $this->ui($user, $access
+                ? (! empty($course['chat_id']) ? 'community_default_unlocked' : 'resource_default_unlocked')
+                : 'resource_default_offer');
         }
-        $text = "{$course['title']}\n\n{$description}";
+        $heading = $this->resourceButtonLabel($course, false, false);
+        $text = "{$heading}\n\n{$description}";
         if ($access) {
             $text .= $access['expires_at']
                 ? "\n\n".$this->ui($user, 'access_until').$this->date($access['expires_at'], $user)
                 : "\n\n".$this->ui($user, 'access_unlimited');
-            $buttons = [[$this->button($this->ui($user, 'open_lessons'), "learn:{$id}.0")]];
-            if ($this->row('SELECT 1 FROM {{read:managed_access}} WHERE user_id = ? AND course_id = ?', [$user, $id])) {
-                $buttons[] = [$this->button($this->ui($user, 'community'), "communities:{$id}")];
+            if (! empty($course['chat_id'])) {
+                $chatId = (int) $course['chat_id'];
+                $this->query(
+                    'INSERT OR IGNORE INTO bot_managed_access (store_id, user_id, chat_id, course_id) VALUES ({{store}}, ?, ?, ?)',
+                    [$user, $chatId, $id],
+                );
+                $inviteUrl = $this->ensureManagedChatInvite($chatId);
+                $buttons = $inviteUrl !== ''
+                    ? [[['text' => $this->ui($user, 'request_access'), 'url' => $inviteUrl]]]
+                    : [[$this->button($this->ui($user, 'community'), "communities:{$id}")]];
+            } else {
+                $buttons = [[$this->button($this->ui($user, 'open_lessons'), "learn:{$id}.0")]];
+                if ($this->row('SELECT 1 FROM {{read:managed_access}} WHERE user_id = ? AND course_id = ?', [$user, $id])) {
+                    $buttons[] = [$this->button($this->ui($user, 'community'), "communities:{$id}")];
+                }
             }
         } else {
             $text .= "\n\n".$this->ui($user, 'access_period').$this->duration($course['days'], $user);
@@ -595,6 +610,13 @@ trait CustomerCourses
              ON CONFLICT(store_id, user_id, course_id, source) DO UPDATE SET expires_at = excluded.expires_at',
             [$user, $course, $source, $days === 0 ? null : $at + $days * BotConfig::DAY],
         );
+        $chatId = $this->row('SELECT chat_id FROM {{read:courses}} WHERE id = ?', [$course])['chat_id'] ?? null;
+        if (! empty($chatId)) {
+            $this->query(
+                'INSERT OR IGNORE INTO bot_managed_access (store_id, user_id, chat_id, course_id) VALUES ({{store}}, ?, ?, ?)',
+                [$user, (int) $chatId, $course],
+            );
+        }
     }
 
     private function join(int $user, int $id): void
