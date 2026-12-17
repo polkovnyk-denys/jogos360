@@ -17,6 +17,7 @@ use App\Services\Bot\Payments\Gateways\StripeGateway;
 use App\Services\Bot\Payments\Gateways\WayForPayGateway;
 use App\Services\Bot\Payments\Gateways\YooMoneyGateway;
 use App\Services\Bot\Payments\OrderEmailMode;
+use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
 use Illuminate\Support\Facades\Cache;
 
@@ -106,9 +107,6 @@ trait ProductStorefront
             $description = trim((string) ($product['description'] ?? ''));
             $text .= "\n\n".($description !== '' ? $description : BotLocale::text($locale, 'product_default_desc'));
         }
-        if ($promo !== null) {
-            $text .= "\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
-        }
 
         $bypassVisibility = $preview || $this->isPreviewingProduct($user, $id);
         $allEnabledTariffs = $this->query(
@@ -159,6 +157,16 @@ trait ProductStorefront
         }
 
         $promoTariffIds = $promo !== null ? $this->promoTariffIds((int) $promo['id']) : null;
+        $promoEntities = [];
+        if ($promo !== null) {
+            [$text, $promoEntities] = $this->appendOfferPromoSection(
+                $text,
+                $locale,
+                $promo,
+                $folderId === 0 ? $visibleTariffs : $tariffs,
+                $promoTariffIds,
+            );
+        }
         foreach ($tariffs as $tariff) {
             $tariffPromo = ($promo !== null && ($promoTariffIds === null || isset($promoTariffIds[(int) $tariff['id']])))
                 ? $promo
@@ -201,11 +209,27 @@ trait ProductStorefront
         $mediaKind = $hasCustomMedia ? $tariffSlot['media_kind'] : ($product['media_kind'] ?? '');
         $fileId = $hasCustomMedia ? $tariffSlot['file_id'] : ($product['file_id'] ?? '');
         if ($mediaKind !== '' && $fileId !== '' && $this->hasBot()) {
-            $this->sendMaterial($user, $mediaKind, $fileId, $text, $buttons, ! $preview && $this->protectContentEnabled());
+            $this->sendMaterial(
+                $user,
+                $mediaKind,
+                $fileId,
+                $text,
+                $buttons,
+                ! $preview && $this->protectContentEnabled(),
+                $promoEntities !== [] ? $promoEntities : null,
+            );
 
             return;
         }
-        $this->send($user, $text, $buttons, protected: ! $preview && $this->protectContentEnabled(), boldHeading: ! $hasCustomBody);
+        $entities = array_merge(! $hasCustomBody ? TelegramApi::boldHeadingEntities($text) : [], $promoEntities);
+        $this->send(
+            $user,
+            $text,
+            $buttons,
+            protected: ! $preview && $this->protectContentEnabled(),
+            boldHeading: ! $hasCustomBody,
+            entities: $entities !== [] ? $entities : null,
+        );
     }
 
     private function buyerProductSubscriptionStatus(int $user, int $productId, int $now): array
@@ -310,13 +334,84 @@ trait ProductStorefront
             : CheckoutService::discountedProviderPrice($tariff['currency'], $baseAmount, (int) $promo['percent']);
     }
 
+    /**
+     * Format the effective tariff price and crossed-out original price when promo lowers a paid amount.
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    private function tariffPricePair(string $locale, array $tariff, ?array $promo): array
+    {
+        $baseAmount = $tariff['kind'] === 'trial' ? (int) $tariff['trial_amount'] : (int) $tariff['amount'];
+        $finalAmount = $this->tariffFinalAmount($tariff, $promo);
+        $newPrice = $finalAmount <= 0 || $tariff['currency'] === 'FREE'
+            ? BotLocale::text($locale, 'free_badge')
+            : $this->formatMoneyAmount($tariff['currency'], $finalAmount);
+        if ($promo === null || $baseAmount <= 0 || $tariff['currency'] === 'FREE' || $finalAmount >= $baseAmount) {
+            return [$newPrice, null];
+        }
+
+        return [$newPrice, $this->formatMoneyAmount($tariff['currency'], $baseAmount)];
+    }
+
+    /**
+     * Append applied promo tariff list to the offer text and build strikethrough entities for old prices.
+     *
+     * @return array{0: string, 1: list<array{type: string, offset: int, length: int}>}
+     */
+    private function appendOfferPromoSection(
+        string $text,
+        string $locale,
+        array $promo,
+        array $tariffs,
+        ?array $promoTariffIds,
+    ): array {
+        $lines = [];
+        foreach ($tariffs as $tariff) {
+            $tariffPromo = ($promoTariffIds === null || isset($promoTariffIds[(int) $tariff['id']]))
+                ? $promo
+                : null;
+            if ($tariffPromo === null) {
+                continue;
+            }
+            [$newPrice, $oldPrice] = $this->tariffPricePair($locale, $tariff, $tariffPromo);
+            if ($oldPrice === null) {
+                continue;
+            }
+            $lines[] = [
+                'prefix' => "- {$tariff['title']} — {$newPrice} (",
+                'old' => $oldPrice,
+                'suffix' => ')',
+            ];
+        }
+        if ($lines === []) {
+            return [
+                $text."\n\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]),
+                [],
+            ];
+        }
+
+        $text .= "\n\n".BotLocale::text($locale, 'promo_applied_for', [
+            'code' => $promo['code'],
+            'percent' => $promo['percent'],
+        ]);
+        $entities = [];
+        foreach ($lines as $line) {
+            $prefix = $text."\n".$line['prefix'];
+            $entities[] = [
+                'type' => 'strikethrough',
+                'offset' => TelegramApi::utf16Length($prefix),
+                'length' => TelegramApi::utf16Length($line['old']),
+            ];
+            $text = $prefix.$line['old'].$line['suffix'];
+        }
+
+        return [$text, $entities];
+    }
+
     private function buyerTariffButtonLabel(string $locale, array $tariff, ?array $promo = null): string
     {
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-        $amount = $this->tariffFinalAmount($tariff, $promo);
-        $price = $amount <= 0 || $tariff['currency'] === 'FREE'
-            ? BotLocale::text($locale, 'free_badge')
-            : $this->formatMoneyAmount($tariff['currency'], $amount);
+        [$price] = $this->tariffPricePair($locale, $tariff, $promo);
 
         return $days > 0
             ? "{$tariff['title']} · ".BotLocale::duration($locale, $days)." · {$price}"
@@ -344,13 +439,22 @@ trait ProductStorefront
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
         $amount = $this->tariffFinalAmount($tariff, $promo);
         $period = BotLocale::duration($locale, $days);
-        $price = $amount <= 0 || $tariff['currency'] === 'FREE'
-            ? BotLocale::text($locale, 'free_badge')
-            : $this->formatMoneyAmount($tariff['currency'], $amount);
+        [$price, $oldPrice] = $this->tariffPricePair($locale, $tariff, $promo);
 
-        $text = "{$product['title']} — {$tariff['title']}\n\n"
-            .$this->ui($user, 'access_period')."{$period}\n"
-            .$this->ui($user, 'tariff_price_line', ['price' => $price]);
+        $priceHeader = "{$product['title']} — {$tariff['title']}\n\n"
+            .$this->ui($user, 'access_period')."{$period}\n";
+        $promoEntities = [];
+        if ($oldPrice !== null) {
+            $promoEntities[] = [
+                'type' => 'strikethrough',
+                'offset' => TelegramApi::utf16Length($priceHeader.$this->ui($user, 'tariff_price_line', ['price' => "{$price} ("])),
+                'length' => TelegramApi::utf16Length($oldPrice),
+            ];
+            $priceText = "{$price} ({$oldPrice})";
+        } else {
+            $priceText = $price;
+        }
+        $text = $priceHeader.$this->ui($user, 'tariff_price_line', ['price' => $priceText]);
         if ($promo !== null) {
             $text .= "\n".BotLocale::text($locale, 'promo_applied', ['code' => $promo['code'], 'percent' => $promo['percent']]);
         }
@@ -433,7 +537,8 @@ trait ProductStorefront
         }
         $buttons[] = [$this->button($this->ui($user, 'back'), "product:{$product['id']}")];
 
-        $this->send($user, $text, $buttons);
+        $entities = array_merge(TelegramApi::boldHeadingEntities($text), $promoEntities);
+        $this->send($user, $text, $buttons, entities: $entities !== [] ? $entities : null);
     }
 
     private function webTariffButton(int $user, string $label, array $params, bool $answered = false): array

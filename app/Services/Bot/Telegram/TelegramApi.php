@@ -81,7 +81,7 @@ final class TelegramApi
         return $entity;
     }
 
-    private static function utf16Length(string $text): int
+    public static function utf16Length(string $text): int
     {
         return (int) (strlen(mb_convert_encoding($text, 'UTF-16BE', 'UTF-8')) / 2);
     }

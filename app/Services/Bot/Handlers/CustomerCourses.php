@@ -740,10 +740,10 @@ trait CustomerCourses
         $this->sendMaterial($user, $lesson['kind'], $lesson['file_id'], $lesson['body'], $buttons);
     }
 
-    private function sendMaterial(int $user, string $kind, ?string $file, string $body, array $buttons, bool $protected = true): void
+    private function sendMaterial(int $user, string $kind, ?string $file, string $body, array $buttons, bool $protected = true, ?array $entities = null): void
     {
         if ($kind === 'text') {
-            $this->send($user, $body, $buttons, $protected, boldHeading: false);
+            $this->send($user, $body, $buttons, $protected, boldHeading: false, entities: $entities);
 
             return;
         }
@@ -753,6 +753,9 @@ trait CustomerCourses
         }
         if ($body !== '' && $kind !== 'video_note') {
             $data['caption'] = $body;
+            if ($entities !== null && $entities !== []) {
+                $data['caption_entities'] = $entities;
+            }
         }
         if ($protected && $this->protectContentEnabled()) {
             $data['protect_content'] = true;

@@ -156,6 +156,7 @@ return [
     'promo_prompt' => "🎟 Enter promo code\n\nSend your promo code in a message and we will apply your discount right away.",
     'promo_invalid' => "😕 Promo code did not match\n\nIt may have a typo, expired, or not apply to this product. Try another code or go back.",
     'promo_applied' => 'Promo code :code applied (-:percent%).',
+    'promo_applied_for' => 'Promo code :code (-:percent%) applied to:',
     'apply_promo' => 'Apply',
     'promo_label' => 'Promo code',
     'promo_free_checkout' => 'Get for free with promo code',

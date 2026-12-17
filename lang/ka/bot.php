@@ -156,6 +156,7 @@ return [
     'promo_prompt' => "🎟 Enter promo code\n\nSend your promo code in a message and we will apply your discount right away.",
     'promo_invalid' => "😕 Promo code did not match\n\nIt may have a typo, expired, or not apply to this product. Try another code or go back.",
     'promo_applied' => 'პრომოკოდი :code გამოყენებულია (-:percent%).',
+    'promo_applied_for' => 'პრომოკოდი :code (-:percent%) გამოყენებულია:',
     'apply_promo' => 'გამოყენება',
     'promo_label' => 'პრომოკოდი',
     'promo_free_checkout' => 'უფასოდ მიღება პრომოკოდით',

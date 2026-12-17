@@ -7269,6 +7269,12 @@ final class BotTest extends TestCase
         $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
         $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
         $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $lastPhotoFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendPhoto') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $entitySub = static function (string $text, array $entity): string {
+            $utf16 = mb_convert_encoding($text, 'UTF-16BE', 'UTF-8');
+
+            return mb_convert_encoding(substr($utf16, $entity['offset'] * 2, $entity['length'] * 2), 'UTF-8', 'UTF-16BE');
+        };
         $labels = static function (array $msg): array {
             $out = [];
             foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
@@ -7400,9 +7406,29 @@ final class BotTest extends TestCase
         $this->assertSame(["tariff:{$t2}", "tariff:{$t1}.START50", 'promo_prod:1', 'catalog:0'], $callbacks($prodWithPromo));
         $this->assertStringContainsString('5 USD', implode("\n", $labels($prodWithPromo)));
         $this->assertStringContainsString('20 USD', implode("\n", $labels($prodWithPromo)));
+        $this->assertStringContainsString("Промокод START50 (-50%) применён для:\n- Базовый — 5 USD (10 USD)", $prodWithPromo['text']);
+        $this->assertStringNotContainsString('- VIP', $prodWithPromo['text']);
+        $offerStrike = array_values(array_filter(
+            $prodWithPromo['entities'] ?? [],
+            static fn (array $e): bool => ($e['type'] ?? '') === 'strikethrough',
+        ));
+        $this->assertCount(1, $offerStrike);
+        $this->assertSame('10 USD', $entitySub($prodWithPromo['text'], $offerStrike[0]));
+
+        // Eligible Tariff 1 shows discounted price with crossed-out old price inside tariff view
+        $buyerBot($this->telegramCallback(860, "tariff:{$t1}.START50", 7));
+        $tariffWithPromo = $lastFor(860);
+        $this->assertStringContainsString('Стоимость — 5 USD (10 USD)', $tariffWithPromo['text']);
+        $this->assertSame('bold', $tariffWithPromo['entities'][0]['type'] ?? null);
+        $tariffStrike = array_values(array_filter(
+            $tariffWithPromo['entities'] ?? [],
+            static fn (array $e): bool => ($e['type'] ?? '') === 'strikethrough',
+        ));
+        $this->assertCount(1, $tariffStrike);
+        $this->assertSame('10 USD', $entitySub($tariffWithPromo['text'], $tariffStrike[0]));
 
         // Replaying tariff:2.START50 does NOT apply discount to ineligible Tariff 2
-        $buyerBot($this->telegramCallback(860, "tariff:{$t2}.START50", 7));
+        $buyerBot($this->telegramCallback(860, "tariff:{$t2}.START50", 8));
         $this->assertStringContainsString('20 USD', $lastFor(860)['text']);
         $this->assertStringNotContainsString('START50', $lastFor(860)['text']);
 
@@ -7429,8 +7455,29 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(595, "p{$projectId}|cb_promo_tariffs_all:1", 49));
         $this->assertDatabaseMissing('bot_promo_tariffs', ['store_id' => $projectId, 'promo_id' => 1]);
-        $buyerBot($this->telegramCallback(860, 'product:2', 8));
+        $buyerBot($this->telegramCallback(860, 'product:2', 9));
         $this->assertContains('promo_prod:2', $callbacks($lastFor(860)));
+
+        // Cover-photo product offer lists all discounted tariffs and propagates strikethrough caption_entities
+        DB::table('bot_products')->where('store_id', $projectId)->where('id', 1)->update([
+            'media_kind' => 'photo',
+            'file_id' => 'AgAC_cover_promo',
+        ]);
+        $buyerBot($this->telegramCallback(860, 'product:1', 10));
+        $buyerBot($this->telegramCallback(860, 'promo_prod:1', 11));
+        $buyerBot($this->message(860, 'START50', 12));
+        $photoWithPromo = $lastPhotoFor(860);
+        $this->assertStringContainsString(
+            "Промокод START50 (-50%) применён для:\n- VIP — 10 USD (20 USD)\n- Базовый — 5 USD (10 USD)",
+            $photoWithPromo['caption'],
+        );
+        $captionStrikes = array_values(array_filter(
+            $photoWithPromo['caption_entities'] ?? [],
+            static fn (array $e): bool => ($e['type'] ?? '') === 'strikethrough',
+        ));
+        $this->assertCount(2, $captionStrikes);
+        $this->assertSame('20 USD', $entitySub($photoWithPromo['caption'], $captionStrikes[0]));
+        $this->assertSame('10 USD', $entitySub($photoWithPromo['caption'], $captionStrikes[1]));
     }
 
     private function enableServiceNotifications(): void

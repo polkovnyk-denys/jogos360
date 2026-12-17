@@ -156,6 +156,7 @@ return [
     'promo_prompt' => "🎟 Enter promo code\n\nSend your promo code in a message and we will apply your discount right away.",
     'promo_invalid' => "😕 Promo code did not match\n\nIt may have a typo, expired, or not apply to this product. Try another code or go back.",
     'promo_applied' => 'Kode promo :code diterapkan (-:percent%).',
+    'promo_applied_for' => 'Kode promo :code (-:percent%) diterapkan untuk:',
     'apply_promo' => 'Terapkan',
     'promo_label' => 'Kode promo',
     'promo_free_checkout' => 'Dapatkan gratis dengan kode promo',
