@@ -85,8 +85,11 @@ trait ProductStorefront
 
     private function productFolder(int $user, string $argument): void
     {
-        if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,18})$/D', $argument, $match)) {
-            $this->product($user, (int) $match[1], (int) $match[2]);
+        if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,18})(?:\.([A-Z0-9_-]{1,32}))?$/iD', $argument, $match)) {
+            $productId = (int) $match[1];
+            $promoCode = $match[3] ?? '';
+            $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, $productId) : null;
+            $this->product($user, $productId, (int) $match[2], promo: $promo);
         }
     }
 
@@ -127,12 +130,13 @@ trait ProductStorefront
                 'SELECT id, title FROM {{read:tariff_folders}} WHERE product_id = ? ORDER BY sort_order, id',
                 [$id],
             )->fetchAll();
+            $folderSuffix = $promo !== null ? ".{$promo['code']}" : '';
             foreach ($folders as $folder) {
                 if (! isset($folderHasVisible[(int) $folder['id']])) {
                     continue;
                 }
                 $visibleFolderCount++;
-                $buttons[] = [$this->button('📁 '.$folder['title'], "prod_folder:{$id}.{$folder['id']}")];
+                $buttons[] = [$this->button('📁 '.$folder['title'], "prod_folder:{$id}.{$folder['id']}{$folderSuffix}")];
             }
             $tariffs = array_values(array_filter(
                 $visibleTariffs,
@@ -154,9 +158,13 @@ trait ProductStorefront
             $text .= "\n\n".$this->ui($user, 'no_visible_tariffs');
         }
 
+        $promoTariffIds = $promo !== null ? $this->promoTariffIds((int) $promo['id']) : null;
         foreach ($tariffs as $tariff) {
-            $suffix = $promo !== null ? ".{$promo['code']}" : '';
-            $buttons[] = [$this->button($this->buyerTariffButtonLabel($locale, $tariff, $promo), "tariff:{$tariff['id']}{$suffix}")];
+            $tariffPromo = ($promo !== null && ($promoTariffIds === null || isset($promoTariffIds[(int) $tariff['id']])))
+                ? $promo
+                : null;
+            $suffix = $tariffPromo !== null ? ".{$tariffPromo['code']}" : '';
+            $buttons[] = [$this->button($this->buyerTariffButtonLabel($locale, $tariff, $tariffPromo), "tariff:{$tariff['id']}{$suffix}")];
         }
 
         if (! $preview) {
@@ -331,7 +339,7 @@ trait ProductStorefront
         }
         ['tariff' => $tariff, 'product' => $product] = $resolved;
 
-        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id'], $tariffId) : null;
         $locale = $this->language($user);
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
         $amount = $this->tariffFinalAmount($tariff, $promo);
@@ -462,7 +470,7 @@ trait ProductStorefront
         $params = ['product' => $productId, 'tariff' => $tariffId, 'lang' => $this->language($user)];
         if ($gift) {
             $params['gift'] = 1;
-        } elseif ($promoCode !== '' && $this->findValidProductPromo($promoCode, $productId)) {
+        } elseif ($promoCode !== '' && $this->findValidProductPromo($promoCode, $productId, $tariffId)) {
             $params['promo'] = $promoCode;
         }
         $back = $gift ? "gift_prod:{$productId}" : "tariff:{$argument}";
@@ -484,7 +492,7 @@ trait ProductStorefront
         }
         ['tariff' => $tariff, 'product' => $product] = $resolved;
 
-        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id'], $tariffId) : null;
         $sourceAmount = $this->tariffFinalAmount($tariff, $promo);
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
 
@@ -636,7 +644,7 @@ trait ProductStorefront
             return;
         }
 
-        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id'], $tariffId) : null;
         $amount = $this->tariffFinalAmount($tariff, $promo);
         if ($amount <= 0 || $tariff['currency'] === 'FREE') {
             $this->tariffPurchaseTerms($user, $tariffId.($promo !== null ? ".{$promo['code']}" : ''));
@@ -730,7 +738,7 @@ trait ProductStorefront
             return true;
         }
 
-        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id'], $tariffId) : null;
         $amount = $this->tariffFinalAmount($tariff, $promo);
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
 
@@ -885,7 +893,7 @@ trait ProductStorefront
             return null;
         }
         ['tariff' => $tariff, 'product' => $product] = $resolved;
-        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id']) : null;
+        $promo = $promoCode !== '' ? $this->findValidProductPromo($promoCode, (int) $product['id'], $tariffId) : null;
         $amount = $this->tariffFinalAmount($tariff, $promo);
         if ($amount <= 0 || $tariff['currency'] === 'FREE') {
             $this->tariffPurchaseTerms($user, $tariffId.($promo !== null ? ".{$promo['code']}" : ''));

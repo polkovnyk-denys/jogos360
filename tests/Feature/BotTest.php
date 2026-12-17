@@ -1046,7 +1046,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(17, 'cb_promo_new', 1));
         $push($this->message(17, 'sale20', 2));
         $push($this->message(17, '20', 3));
-        $push($this->message(17, '1', 4));
+        $push($this->telegramCallback(17, 'cb_promo_target:0', 4));
         $push($this->message(17, '2', 5));
         $push($this->message(17, '0', 6));
         $this->assertDatabaseHas('bot_promo_codes', ['store_id' => 0, 'code' => 'SALE20', 'percent' => 20, 'max_uses' => 2]);
@@ -7249,6 +7249,188 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(575, "p{$projectId}|del_course_yes:{$groupCourseId}", 29));
         $this->assertDatabaseMissing('bot_courses', ['store_id' => $projectId, 'id' => $groupCourseId]);
         $this->assertDatabaseMissing('bot_managed_chats', ['store_id' => $projectId, 'chat_id' => -100111222333]);
+    }
+
+    public function test_promo_codes_select_tariff_plans_without_course_id_and_scope_discounts(): void
+    {
+        Http::swap(new Factory());
+        Http::fake(function (\Illuminate\Http\Client\Request $request) {
+            $url = $request->url();
+            if (str_ends_with($url, '/getMe')) {
+                return Http::response(['ok' => true, 'result' => ['id' => 610, 'username' => 'promo_tariffs_bot', 'is_bot' => true]]);
+            }
+            if (str_ends_with($url, '/getWebhookInfo')) {
+                return Http::response(['ok' => true, 'result' => ['url' => '']]);
+            }
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 1]]);
+        });
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $labels = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    $out[] = $btn['text'];
+                }
+            }
+
+            return $out;
+        };
+        $callbacks = static function (array $msg): array {
+            $out = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $out[] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $out;
+        };
+
+        // Seller creates project, USD manual payment system, two products, and three tariffs
+        $push($this->message(595, '/start', 1));
+        $push($this->telegramCallback(595, 'set_language:ru', 2));
+        $push($this->message(595, '🗂️ Мои проекты', 3));
+        $push($this->telegramCallback(595, 'connect_project', 4));
+        $push($this->message(595, 'Promo School', 5));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Promo School')->value('id');
+        $push($this->telegramCallback(595, "p{$projectId}|connect_bot", 6));
+        $push($this->message(595, '610:promo_tariffs_secret_9', 7));
+
+        $push($this->telegramCallback(595, "p{$projectId}|ps_add", 8));
+        $push($this->telegramCallback(595, "p{$projectId}|ps_create:manual", 9));
+        $push($this->message(595, 'Card USD', 10));
+        $push($this->message(595, 'Pay USD details', 11));
+        $push($this->telegramCallback(595, "p{$projectId}|ps_cur_new:USD", 12));
+
+        // Product 1 with Tariffs 1 ("Базовый" 10 USD) & 2 ("VIP" 20 USD)
+        $push($this->telegramCallback(595, "p{$projectId}|new_product", 13));
+        $push($this->message(595, 'Курс Альфа', 14));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_new:1.0", 15));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_kind:1.0.regular", 16));
+        $push($this->message(595, 'Базовый', 17));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_cur:USD", 18));
+        $push($this->message(595, '10', 19));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_days:30", 20));
+
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_new:1.0", 21));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_kind:1.0.regular", 22));
+        $push($this->message(595, 'VIP', 23));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_cur:USD", 24));
+        $push($this->message(595, '20', 25));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_days:30", 26));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_toggle:1", 27));
+
+        // Product 2 with Tariff 3 ("Мини" 15 USD)
+        $push($this->telegramCallback(595, "p{$projectId}|new_product", 28));
+        $push($this->message(595, 'Курс Бета', 29));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_new:2.0", 30));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_kind:2.0.regular", 31));
+        $push($this->message(595, 'Мини', 32));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_cur:USD", 33));
+        $push($this->message(595, '15', 34));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_tariff_days:30", 35));
+        $push($this->telegramCallback(595, "p{$projectId}|prod_toggle:2", 36));
+
+        $t1 = (int) DB::table('bot_tariffs')->where('store_id', $projectId)->where('title', 'Базовый')->value('id');
+        $t2 = (int) DB::table('bot_tariffs')->where('store_id', $projectId)->where('title', 'VIP')->value('id');
+        $t3 = (int) DB::table('bot_tariffs')->where('store_id', $projectId)->where('title', 'Мини')->value('id');
+
+        // Promo section shows tariff checklist on step 3 without course ID input
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo:0", 37));
+        $this->assertStringContainsString('тарифные планы', $lastFor(595)['text']);
+
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_new", 38));
+        $push($this->message(595, 'START50', 39));
+        $push($this->message(595, '50', 40));
+        $picker = $lastFor(595);
+        $this->assertStringContainsString('Выберите тарифные планы', $picker['text']);
+        $this->assertStringNotContainsString('ID курса', $picker['text']);
+        $pickerLabels = $labels($picker);
+        $this->assertContains('⬜ Курс Альфа · Базовый', $pickerLabels);
+        $this->assertContains('⬜ Курс Альфа · VIP', $pickerLabels);
+        $this->assertContains('⬜ Курс Бета · Мини', $pickerLabels);
+        $this->assertContains('🌐 На все тарифы', $pickerLabels);
+
+        // Sending numeric ID by text does NOT advance past tariff picker; confirming empty selection asks to pick a tariff
+        $push($this->message(595, '1', 41));
+        $this->assertStringContainsString('Выберите тарифные планы кнопками ниже.', $lastFor(595)['text']);
+
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_target:done", 42));
+        $this->assertStringContainsString('Выберите хотя бы один тарифный план', $lastFor(595)['text']);
+
+        // Select ONLY Tariff 1 ("Базовый"), confirm, set unlimited uses & no expiry
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_target:t{$t1}.0", 43));
+        $toggledPicker = $lastFor(595);
+        $this->assertContains('✅ Курс Альфа · Базовый', $labels($toggledPicker));
+        $this->assertContains('✅ Продолжить (1)', $labels($toggledPicker));
+
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_target:done", 44));
+        $push($this->message(595, '0', 45));
+        $push($this->message(595, '0', 46));
+        $card = $lastFor(595);
+        $this->assertStringContainsString('Область: Базовый', $card['text']);
+        $this->assertContains('🗓 Тарифные планы', $labels($card));
+        $this->assertContains("p{$projectId}|cb_promo_tariffs:1.0", $callbacks($card));
+        $this->assertDatabaseHas('bot_promo_codes', ['store_id' => $projectId, 'id' => 1, 'code' => 'START50', 'course_id' => 0, 'product_id' => 0]);
+        $this->assertDatabaseHas('bot_promo_tariffs', ['store_id' => $projectId, 'promo_id' => 1, 'tariff_id' => $t1]);
+        $this->assertDatabaseMissing('bot_promo_tariffs', ['store_id' => $projectId, 'promo_id' => 1, 'tariff_id' => $t2]);
+
+        // Buyer sees promo button on Product 1, NOT on Product 2; START50 discounts ONLY Tariff 1 (5 USD), NOT Tariff 2 (20 USD)
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(860, '/start', 1));
+        $buyerBot($this->telegramCallback(860, 'set_language:ru', 2));
+        $buyerBot($this->telegramCallback(860, 'product:1', 3));
+        $this->assertContains('promo_prod:1', $callbacks($lastFor(860)));
+        $buyerBot($this->telegramCallback(860, 'product:2', 4));
+        $this->assertNotContains('promo_prod:2', $callbacks($lastFor(860)));
+
+        $buyerBot($this->telegramCallback(860, 'promo_prod:1', 5));
+        $buyerBot($this->message(860, 'START50', 6));
+        $prodWithPromo = $lastFor(860);
+        $this->assertSame(["tariff:{$t2}", "tariff:{$t1}.START50", 'promo_prod:1', 'catalog:0'], $callbacks($prodWithPromo));
+        $this->assertStringContainsString('5 USD', implode("\n", $labels($prodWithPromo)));
+        $this->assertStringContainsString('20 USD', implode("\n", $labels($prodWithPromo)));
+
+        // Replaying tariff:2.START50 does NOT apply discount to ineligible Tariff 2
+        $buyerBot($this->telegramCallback(860, "tariff:{$t2}.START50", 7));
+        $this->assertStringContainsString('20 USD', $lastFor(860)['text']);
+        $this->assertStringNotContainsString('START50', $lastFor(860)['text']);
+
+        // Web checkout validates START50 strictly per tariff_id
+        $projectCheckout = new CheckoutService(StoreDatabase::store($projectId), ...BotConfig::checkout((string) $projectId, true));
+        $projectCheckout->saveProvider('stripe', 'sk_live_fixture', 'whsec_fixture');
+        $this->get("/api/bot/checkout?checkout=product&store={$projectId}&product=1&tariff={$t1}&promo=START50")
+            ->assertOk()
+            ->assertSee('5.00 USD')
+            ->assertSee('START50');
+        $this->get("/api/bot/checkout?checkout=product&store={$projectId}&product=1&tariff={$t2}&promo=START50")
+            ->assertOk()
+            ->assertSee('20.00 USD')
+            ->assertSee('Промокод не подошёл');
+
+        // Seller adds Tariff 2 via card's "🗓 Тарифные планы", then switches to "🌐 На все тарифы"
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_tariffs:1.0", 47));
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_tariff_toggle:1.{$t2}.0", 48));
+        $this->assertDatabaseHas('bot_promo_tariffs', ['store_id' => $projectId, 'promo_id' => 1, 'tariff_id' => $t2]);
+        $this->get("/api/bot/checkout?checkout=product&store={$projectId}&product=1&tariff={$t2}&promo=START50")
+            ->assertOk()
+            ->assertSee('10.00 USD')
+            ->assertSee('START50');
+
+        $push($this->telegramCallback(595, "p{$projectId}|cb_promo_tariffs_all:1", 49));
+        $this->assertDatabaseMissing('bot_promo_tariffs', ['store_id' => $projectId, 'promo_id' => 1]);
+        $buyerBot($this->telegramCallback(860, 'product:2', 8));
+        $this->assertContains('promo_prod:2', $callbacks($lastFor(860)));
     }
 
     private function enableServiceNotifications(): void

@@ -1018,6 +1018,7 @@ trait ProductTariffs
         $productId = (int) $tariff['product_id'];
         $folderId = (int) ($tariff['folder_id'] ?? 0);
         $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_promo_tariffs WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariff_payment_systems WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_tariff_resources WHERE {{store}} = store_id AND tariff_id = ?', [$id]);
             $this->query('DELETE FROM bot_external_tariff_products WHERE {{store}} = store_id AND tariff_id = ?', [$id]);

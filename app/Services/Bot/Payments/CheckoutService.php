@@ -69,29 +69,50 @@ final class CheckoutService
     public function hasActivePromos(int $course): bool
     {
         return $this->query(
-            'SELECT 1 FROM {{read:promo_codes}} WHERE enabled = 1 AND course_id IN (0, ?)
-               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
+            'SELECT 1 FROM {{read:promo_codes:p}} WHERE p.enabled = 1 AND p.course_id IN (0, ?)
+               AND NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id)
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?) LIMIT 1',
             [$course, time()],
         )->fetchColumn() !== false;
     }
 
-    public function findPromo(string $code, int $course, int $product = 0): ?array
+    public function findPromo(string $code, int $course, int $product = 0, int $tariff = 0): ?array
     {
         $normalized = mb_strtoupper(trim($code));
         if ($normalized === '' || ! preg_match('/^[A-Z0-9_-]{2,32}$/D', $normalized)) {
             return null;
         }
+        if ($product > 0 && $tariff > 0) {
+            return $this->query(
+                'SELECT * FROM {{read:promo_codes:p}} WHERE p.code = ? AND p.enabled = 1 AND p.course_id = 0
+                   AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+                   AND (
+                       EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id AND pt.tariff_id = ?)
+                       OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+                   )',
+                [$normalized, time(), $tariff, $product],
+            )->fetch() ?: null;
+        }
         if ($product > 0) {
             return $this->query(
-                'SELECT * FROM {{read:promo_codes}} WHERE code = ? AND enabled = 1 AND product_id IN (0, ?) AND course_id = 0
-                   AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
-                [$normalized, $product, time()],
+                'SELECT * FROM {{read:promo_codes:p}} WHERE p.code = ? AND p.enabled = 1 AND p.course_id = 0
+                   AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+                   AND (
+                       EXISTS (
+                           SELECT 1 FROM {{read:promo_tariffs:pt}}
+                           JOIN {{read:tariffs:t}} ON t.id = pt.tariff_id
+                           WHERE pt.promo_id = p.id AND t.product_id = ? AND t.enabled = 1
+                       )
+                       OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+                   )',
+                [$normalized, time(), $product, $product],
             )->fetch() ?: null;
         }
 
         return $this->query(
-            'SELECT * FROM {{read:promo_codes}} WHERE code = ? AND enabled = 1 AND course_id IN (0, ?)
-               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
+            'SELECT * FROM {{read:promo_codes:p}} WHERE p.code = ? AND p.enabled = 1 AND p.course_id IN (0, ?)
+               AND NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id)
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)',
             [$normalized, $course, time()],
         )->fetch() ?: null;
     }
@@ -314,12 +335,34 @@ final class CheckoutService
         ];
     }
 
-    public function hasActiveProductPromos(int $productId): bool
+    public function hasActiveProductPromos(int $productId, int $tariffId = 0): bool
     {
+        if ($tariffId > 0) {
+            return $this->query(
+                'SELECT 1 FROM {{read:promo_codes:p}} WHERE p.enabled = 1 AND p.course_id = 0
+                   AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+                   AND (
+                       EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id AND pt.tariff_id = ?)
+                       OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+                   )
+                 LIMIT 1',
+                [time(), $tariffId, $productId],
+            )->fetchColumn() !== false;
+        }
+
         return $this->query(
-            'SELECT 1 FROM {{read:promo_codes}} WHERE enabled = 1 AND product_id IN (0, ?) AND course_id = 0
-               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
-            [$productId, time()],
+            'SELECT 1 FROM {{read:promo_codes:p}} WHERE p.enabled = 1 AND p.course_id = 0
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+               AND (
+                   EXISTS (
+                       SELECT 1 FROM {{read:promo_tariffs:pt}}
+                       JOIN {{read:tariffs:t}} ON t.id = pt.tariff_id
+                       WHERE pt.promo_id = p.id AND t.product_id = ? AND t.enabled = 1
+                   )
+                   OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+               )
+             LIMIT 1',
+            [time(), $productId, $productId],
         )->fetchColumn() !== false;
     }
 
@@ -527,7 +570,7 @@ final class CheckoutService
         }
         $promo = null;
         if ($promoCode !== null && $promoCode !== '') {
-            $promo = $this->findPromo($promoCode, 0, $productId);
+            $promo = $this->findPromo($promoCode, 0, $productId, $tariffId);
             if (! $promo) {
                 throw CheckoutError::buyer('promo_invalid', 400);
             }

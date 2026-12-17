@@ -481,8 +481,8 @@ trait WebCheckout
                 'days' => (int) $offer['effective_days'],
             ],
             $providers,
-            $this->checkout->hasActiveProductPromos($productId),
-            fn (string $code): ?array => $this->checkout->findPromo($code, 0, $productId),
+            $this->checkout->hasActiveProductPromos($productId, $tariffId),
+            fn (string $code): ?array => $this->checkout->findPromo($code, 0, $productId, $tariffId),
             fn (string $provider, int $cents, array $buyer, ?string $promoCode, bool $isGift): array => $this->checkout->createTariffOrder(
                 $productId, $tariffId, $provider, $cents, $buyer, $locale, $promoCode, $isGift,
             ),

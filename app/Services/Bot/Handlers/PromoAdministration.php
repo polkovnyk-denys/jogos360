@@ -6,6 +6,7 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\Payments\CheckoutService;
+use PDO;
 
 trait PromoAdministration
 {
@@ -20,18 +21,45 @@ trait PromoAdministration
         }
 
         return $this->row(
-            'SELECT 1 FROM {{read:promo_codes}} WHERE enabled = 1 AND course_id IN (0, ?) AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
+            'SELECT 1 FROM {{read:promo_codes:p}}
+             WHERE p.enabled = 1 AND p.course_id IN (0, ?)
+               AND NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id)
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+             LIMIT 1',
             [$courseId, $now],
         ) !== null;
     }
 
-    private function hasActiveProductPromos(int $productId): bool
+    private function hasActiveProductPromos(int $productId, int $tariffId = 0): bool
     {
+        if ($tariffId > 0) {
+            return $this->row(
+                'SELECT 1 FROM {{read:promo_codes:p}}
+                 WHERE p.enabled = 1 AND p.course_id = 0
+                   AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+                   AND (
+                       EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id AND pt.tariff_id = ?)
+                       OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+                   )
+                 LIMIT 1',
+                [time(), $tariffId, $productId],
+            ) !== null;
+        }
+
         return $this->row(
-            'SELECT 1 FROM {{read:promo_codes}}
-             WHERE enabled = 1 AND product_id IN (0, ?) AND course_id = 0
-               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?) LIMIT 1',
-            [$productId, time()],
+            'SELECT 1 FROM {{read:promo_codes:p}}
+             WHERE p.enabled = 1 AND p.course_id = 0
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+               AND (
+                   EXISTS (
+                       SELECT 1 FROM {{read:promo_tariffs:pt}}
+                       JOIN {{read:tariffs:t}} ON t.id = pt.tariff_id
+                       WHERE pt.promo_id = p.id AND t.product_id = ? AND t.enabled = 1
+                   )
+                   OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+               )
+             LIMIT 1',
+            [time(), $productId, $productId],
         ) !== null;
     }
 
@@ -43,11 +71,23 @@ trait PromoAdministration
         }
 
         return $this->row(
-            'SELECT * FROM {{read:promo_codes}}
-             WHERE code = ? AND enabled = 1 AND course_id IN (0, ?)
-               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
+            'SELECT * FROM {{read:promo_codes:p}}
+             WHERE p.code = ? AND p.enabled = 1 AND p.course_id IN (0, ?)
+               AND NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id)
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)',
             [$normalized, $courseId, time()],
         );
+    }
+
+    /** Return an associative map of restricted tariff IDs for a promo, or null when unrestricted. */
+    private function promoTariffIds(int $promoId): ?array
+    {
+        $ids = $this->query(
+            'SELECT tariff_id FROM {{read:promo_tariffs}} WHERE promo_id = ?',
+            [$promoId],
+        )->fetchAll(PDO::FETCH_COLUMN);
+
+        return $ids === [] ? null : array_flip(array_map('intval', $ids));
     }
 
     private function promoList(int $user, int $page): void
@@ -113,24 +153,19 @@ trait PromoAdministration
 
                 return;
             }
-            $this->saveSession($user, [...$session, 'step' => 'course', 'percent' => $percent]);
-            $this->send($user, $this->adminUi($user, 'promo_target_prompt'), [
-                [$this->button($this->adminUi($user, 'btn_promo_all'), 'cb_promo_target:0')],
-                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_promo:0')],
-            ]);
+            $nextSession = [...$session, 'step' => 'tariffs', 'percent' => $percent, 'tariff_ids' => [], 'page' => 0];
+            $this->saveSession($user, $nextSession);
+            $this->showPromoCreationTariffs($user, $nextSession, 0);
 
             return;
         }
-        if ($session['step'] === 'course') {
-            if (! ctype_digit($text) || ((int) $text > 0 && ! $this->getCourse((int) $text))) {
-                $this->send($user, $this->adminUi($user, 'utm_course_invalid'));
-
-                return;
-            }
-            $this->saveSession($user, [...$session, 'step' => 'max_uses', 'course_id' => (int) $text]);
-            $this->send($user, $this->adminUi($user, 'promo_uses_prompt'), [
-                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_promo:0')],
-            ]);
+        if ($session['step'] === 'tariffs') {
+            $this->showPromoCreationTariffs(
+                $user,
+                $session,
+                (int) ($session['page'] ?? 0),
+                notice: $this->adminUi($user, 'promo_tariffs_use_buttons'),
+            );
 
             return;
         }
@@ -156,30 +191,236 @@ trait PromoAdministration
                 return;
             }
             $expiresAt = $days > 0 ? time() + $days * BotConfig::DAY : null;
-            $id = $this->transaction(function () use ($session, $expiresAt): int {
+            $selectedIds = array_values(array_unique(array_filter(
+                array_map('intval', $session['tariff_ids'] ?? []),
+                static fn (int $tid): bool => $tid > 0,
+            )));
+            $id = $this->transaction(function () use ($session, $expiresAt, $selectedIds): int {
                 $this->query(
-                    'INSERT INTO bot_promo_codes (store_id, id, code, percent, course_id, max_uses, uses, expires_at, enabled, created_at)
-                     VALUES ({{store}}, {{next:promo_codes}}, ?, ?, ?, ?, 0, ?, 1, ?)',
-                    [$session['code'], $session['percent'], $session['course_id'], $session['max_uses'], $expiresAt, time()],
+                    'INSERT INTO bot_promo_codes (store_id, id, code, percent, course_id, product_id, max_uses, uses, expires_at, enabled, created_at)
+                     VALUES ({{store}}, {{next:promo_codes}}, ?, ?, 0, 0, ?, 0, ?, 1, ?)',
+                    [$session['code'], $session['percent'], $session['max_uses'], $expiresAt, time()],
                 );
+                $promoId = (int) $this->database->lastInsertId();
+                foreach ($selectedIds as $tariffId) {
+                    if ($this->getTariff($tariffId)) {
+                        $this->query(
+                            'INSERT OR IGNORE INTO bot_promo_tariffs (store_id, promo_id, tariff_id) VALUES ({{store}}, ?, ?)',
+                            [$promoId, $tariffId],
+                        );
+                    }
+                }
 
-                return (int) $this->database->lastInsertId();
+                return $promoId;
             });
             $this->saveSession($user, null);
             $this->promoInfo($user, $id);
         }
     }
 
-    private function selectPromoTarget(int $user, int $course): void
+    private function handlePromoTargetAction(int $user, string $argument): void
     {
-        $session = $this->promoSession($user, 'course');
-        if (! $session || ($course > 0 && ! $this->getCourse($course))) {
+        $session = $this->promoSession($user, 'tariffs');
+        if (! $session) {
             return;
         }
-        $this->saveSession($user, [...$session, 'step' => 'max_uses', 'course_id' => $course]);
-        $this->send($user, $this->adminUi($user, 'promo_uses_prompt'), [
-            [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_promo:0')],
+        if ($argument === '0') {
+            $this->saveSession($user, [...$session, 'step' => 'max_uses', 'tariff_ids' => []]);
+            $this->send($user, $this->adminUi($user, 'promo_uses_prompt'), [
+                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_promo:0')],
+            ]);
+
+            return;
+        }
+        if ($argument === 'done') {
+            $selectedIds = array_values(array_filter(array_map('intval', $session['tariff_ids'] ?? [])));
+            if ($selectedIds === []) {
+                $this->showPromoCreationTariffs(
+                    $user,
+                    $session,
+                    (int) ($session['page'] ?? 0),
+                    notice: $this->adminUi($user, 'promo_tariffs_need_pick'),
+                );
+
+                return;
+            }
+            $this->saveSession($user, [...$session, 'step' => 'max_uses', 'tariff_ids' => $selectedIds]);
+            $this->send($user, $this->adminUi($user, 'promo_uses_prompt'), [
+                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_promo:0')],
+            ]);
+
+            return;
+        }
+        if (preg_match('/^p([0-9]{1,6})$/D', $argument, $match)) {
+            $page = (int) $match[1];
+            $next = [...$session, 'page' => $page];
+            $this->saveSession($user, $next);
+            $this->showPromoCreationTariffs($user, $next, $page);
+
+            return;
+        }
+        if (preg_match('/^t([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            $tariffId = (int) $match[1];
+            $page = (int) $match[2];
+            if (! $this->getTariff($tariffId)) {
+                return;
+            }
+            $current = array_map('intval', $session['tariff_ids'] ?? []);
+            $updated = in_array($tariffId, $current, true)
+                ? array_values(array_filter($current, static fn (int $tid): bool => $tid !== $tariffId))
+                : array_values(array_unique([...$current, $tariffId]));
+            $next = [...$session, 'tariff_ids' => $updated, 'page' => $page];
+            $this->saveSession($user, $next);
+            $this->showPromoCreationTariffs($user, $next, $page);
+        }
+    }
+
+    private function showPromoCreationTariffs(int $user, array $session, int $page, ?string $notice = null): void
+    {
+        $selected = array_flip(array_map('intval', $session['tariff_ids'] ?? []));
+        $header = $this->adminUi($user, 'promo_target_prompt', [
+            'code' => (string) ($session['code'] ?? ''),
+            'percent' => (int) ($session['percent'] ?? 0),
         ]);
+        $this->renderPromoTariffPicker(
+            user: $user,
+            page: $page,
+            selected: $selected,
+            header: $notice !== null ? $notice."\n\n".$header : $header,
+            togglePrefix: 'cb_promo_target:t',
+            pagePrefix: 'cb_promo_target:p',
+            allAction: 'cb_promo_target:0',
+            confirmAction: 'cb_promo_target:done',
+            backLabel: $this->adminUi($user, 'btn_cancel'),
+            backAction: 'cb_promo:0',
+        );
+    }
+
+    private function promoTariffsPair(int $user, string $argument): void
+    {
+        if (preg_match('/^([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            $this->showPromoEditTariffs($user, (int) $match[1], (int) $match[2]);
+        }
+    }
+
+    private function showPromoEditTariffs(int $user, int $promoId, int $page): void
+    {
+        $promo = $this->row('SELECT * FROM {{read:promo_codes}} WHERE id = ?', [$promoId]);
+        if (! $promo) {
+            $this->promoList($user, 0);
+
+            return;
+        }
+        $selected = $this->promoTariffIds($promoId) ?? [];
+        $this->renderPromoTariffPicker(
+            user: $user,
+            page: $page,
+            selected: $selected,
+            header: $this->adminUi($user, 'promo_tariffs_edit_title', [
+                'code' => $promo['code'],
+                'percent' => $promo['percent'],
+            ]),
+            togglePrefix: "cb_promo_tariff_toggle:{$promoId}.",
+            pagePrefix: "cb_promo_tariffs:{$promoId}.",
+            allAction: $selected !== [] ? "cb_promo_tariffs_all:{$promoId}" : null,
+            confirmAction: null,
+            backLabel: $this->adminUi($user, 'btn_back'),
+            backAction: "cb_promo_info:{$promoId}",
+        );
+    }
+
+    private function togglePromoTariff(int $user, string $argument): void
+    {
+        if (! preg_match('/^([1-9][0-9]{0,17})\.([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            return;
+        }
+        $promoId = (int) $match[1];
+        $tariffId = (int) $match[2];
+        $page = (int) $match[3];
+        if (! $this->row('SELECT 1 FROM {{read:promo_codes}} WHERE id = ?', [$promoId]) || ! $this->getTariff($tariffId)) {
+            return;
+        }
+        $exists = $this->row(
+            'SELECT 1 FROM {{read:promo_tariffs}} WHERE promo_id = ? AND tariff_id = ?',
+            [$promoId, $tariffId],
+        );
+        $this->transaction(function () use ($promoId, $tariffId, $exists): void {
+            if ($exists) {
+                $this->query(
+                    'DELETE FROM bot_promo_tariffs WHERE {{store}} = store_id AND promo_id = ? AND tariff_id = ?',
+                    [$promoId, $tariffId],
+                );
+            } else {
+                $this->query(
+                    'INSERT OR IGNORE INTO bot_promo_tariffs (store_id, promo_id, tariff_id) VALUES ({{store}}, ?, ?)',
+                    [$promoId, $tariffId],
+                );
+            }
+            $this->query('UPDATE bot_promo_codes SET course_id = 0, product_id = 0 WHERE {{store}} = store_id AND id = ?', [$promoId]);
+        });
+        $this->showPromoEditTariffs($user, $promoId, $page);
+    }
+
+    private function resetPromoTariffs(int $user, int $promoId): void
+    {
+        if (! $this->row('SELECT 1 FROM {{read:promo_codes}} WHERE id = ?', [$promoId])) {
+            return;
+        }
+        $this->transaction(function () use ($promoId): void {
+            $this->query('DELETE FROM bot_promo_tariffs WHERE {{store}} = store_id AND promo_id = ?', [$promoId]);
+            $this->query('UPDATE bot_promo_codes SET course_id = 0, product_id = 0 WHERE {{store}} = store_id AND id = ?', [$promoId]);
+        });
+        $this->showPromoEditTariffs($user, $promoId, 0);
+    }
+
+    /** Render a paginated multi-select tariff checklist for promo creation or editing. */
+    private function renderPromoTariffPicker(
+        int $user,
+        int $page,
+        array $selected,
+        string $header,
+        string $togglePrefix,
+        string $pagePrefix,
+        ?string $allAction,
+        ?string $confirmAction,
+        string $backLabel,
+        string $backAction,
+    ): void {
+        $limit = BotConfig::PAGE + 1;
+        $tariffs = $this->query(
+            'SELECT t.id, t.title, t.product_id, p.title AS product_title
+             FROM {{read:tariffs:t}}
+             JOIN {{read:products:p}} ON p.id = t.product_id
+             ORDER BY p.id DESC, t.sort_order ASC, t.id DESC
+             LIMIT ? OFFSET ?',
+            [$limit, $page * BotConfig::PAGE],
+        )->fetchAll();
+        $multiProduct = (int) ($this->row('SELECT COUNT(DISTINCT product_id) AS cnt FROM {{read:tariffs}}')['cnt'] ?? 0) > 1;
+
+        $buttons = [];
+        foreach (array_slice($tariffs, 0, BotConfig::PAGE) as $tariff) {
+            $tid = (int) $tariff['id'];
+            $prefix = isset($selected[$tid]) ? '✅ ' : '⬜ ';
+            $label = $multiProduct
+                ? mb_strimwidth($tariff['product_title'].' · '.$tariff['title'], 0, 56, '…')
+                : $tariff['title'];
+            $buttons[] = [$this->button($prefix.$label, $togglePrefix.$tid.'.'.$page)];
+        }
+        if ($confirmAction !== null && $selected !== []) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_promo_tariffs_done', ['count' => count($selected)]), $confirmAction)];
+        }
+        if ($allAction !== null) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_promo_all'), $allAction)];
+        }
+
+        $text = ($tariffs === [] && $page === 0)
+            ? $header."\n\n".$this->adminUi($user, 'promo_tariffs_empty')
+            : $header;
+        $this->send(
+            $user,
+            $text,
+            $this->pages($user, $buttons, $pagePrefix, $page, count($tariffs) === $limit, [$this->button($backLabel, $backAction)], true),
+        );
     }
 
     private function promoInfo(int $user, int $id): void
@@ -191,9 +432,29 @@ trait PromoAdministration
             return;
         }
         $status = $this->adminUi($user, $promo['enabled'] ? 'promo_enabled' : 'promo_disabled');
-        $target = $promo['course_id']
-            ? $this->adminUi($user, 'promo_target_course', ['id' => $promo['course_id']])
-            : $this->adminUi($user, 'promo_all_courses');
+        $linkedTariffs = $this->query(
+            'SELECT t.id, t.title, p.title AS product_title
+             FROM {{read:promo_tariffs:pt}}
+             JOIN {{read:tariffs:t}} ON t.id = pt.tariff_id
+             JOIN {{read:products:p}} ON p.id = t.product_id
+             WHERE pt.promo_id = ?
+             ORDER BY p.id DESC, t.sort_order ASC, t.id DESC',
+            [$id],
+        )->fetchAll();
+        if ($linkedTariffs !== []) {
+            $multiProduct = count(array_unique(array_column($linkedTariffs, 'product_title'))) > 1;
+            $target = implode(', ', array_map(
+                static fn (array $t): string => $multiProduct ? "{$t['product_title']} · {$t['title']}" : $t['title'],
+                $linkedTariffs,
+            ));
+        } elseif ((int) ($promo['course_id'] ?? 0) > 0) {
+            $target = $this->adminUi($user, 'promo_target_course', ['id' => $promo['course_id']]);
+        } elseif ((int) ($promo['product_id'] ?? 0) > 0) {
+            $prodTitle = (string) ($this->getProduct((int) $promo['product_id'])['title'] ?? '#'.$promo['product_id']);
+            $target = $prodTitle;
+        } else {
+            $target = $this->adminUi($user, 'promo_all_courses');
+        }
         $limit = $promo['max_uses']
             ? $this->adminUi($user, 'promo_limited_uses', ['uses' => $promo['uses'], 'max' => $promo['max_uses']])
             : $this->adminUi($user, 'promo_unlimited_uses', ['uses' => $promo['uses']]);
@@ -207,6 +468,7 @@ trait PromoAdministration
             'expires' => $expires,
         ]);
         $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_promo_tariffs'), "cb_promo_tariffs:{$id}.0")],
             [$this->button($this->adminUi($user, $promo['enabled'] ? 'btn_disable' : 'btn_enable'), "cb_promo_toggle:{$id}")],
             [$this->button($this->adminUi($user, 'btn_delete'), "cb_promo_del:{$id}")],
             [$this->button($this->adminUi($user, 'btn_to_promos'), 'cb_promo:0')],
@@ -221,7 +483,10 @@ trait PromoAdministration
 
     private function deletePromo(int $user, int $id): void
     {
-        $this->query('DELETE FROM bot_promo_codes WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->transaction(function () use ($id): void {
+            $this->query('DELETE FROM bot_promo_tariffs WHERE {{store}} = store_id AND promo_id = ?', [$id]);
+            $this->query('DELETE FROM bot_promo_codes WHERE {{store}} = store_id AND id = ?', [$id]);
+        });
         $this->promoList($user, 0);
     }
 
@@ -239,18 +504,38 @@ trait PromoAdministration
         ]);
     }
 
-    private function findValidProductPromo(string $code, int $productId): ?array
+    private function findValidProductPromo(string $code, int $productId, int $tariffId = 0): ?array
     {
         $normalized = mb_strtoupper(trim($code));
         if ($normalized === '' || ! preg_match('/^[A-Z0-9_-]{2,32}$/D', $normalized)) {
             return null;
         }
+        if ($tariffId > 0) {
+            return $this->row(
+                'SELECT * FROM {{read:promo_codes:p}}
+                 WHERE p.code = ? AND p.enabled = 1 AND p.course_id = 0
+                   AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+                   AND (
+                       EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id AND pt.tariff_id = ?)
+                       OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+                   )',
+                [$normalized, time(), $tariffId, $productId],
+            );
+        }
 
         return $this->row(
-            'SELECT * FROM {{read:promo_codes}}
-             WHERE code = ? AND enabled = 1 AND product_id IN (0, ?) AND course_id = 0
-               AND (max_uses = 0 OR uses < max_uses) AND (expires_at IS NULL OR expires_at > ?)',
-            [$normalized, $productId, time()],
+            'SELECT * FROM {{read:promo_codes:p}}
+             WHERE p.code = ? AND p.enabled = 1 AND p.course_id = 0
+               AND (p.max_uses = 0 OR p.uses < p.max_uses) AND (p.expires_at IS NULL OR p.expires_at > ?)
+               AND (
+                   EXISTS (
+                       SELECT 1 FROM {{read:promo_tariffs:pt}}
+                       JOIN {{read:tariffs:t}} ON t.id = pt.tariff_id
+                       WHERE pt.promo_id = p.id AND t.product_id = ? AND t.enabled = 1
+                   )
+                   OR (NOT EXISTS (SELECT 1 FROM {{read:promo_tariffs:pt}} WHERE pt.promo_id = p.id) AND p.product_id IN (0, ?))
+               )',
+            [$normalized, time(), $productId, $productId],
         );
     }
 
