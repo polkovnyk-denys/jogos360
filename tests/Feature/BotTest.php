@@ -7744,16 +7744,24 @@ final class BotTest extends TestCase
         $this->assertArrayHasKey('vip (2)', $map);
         $this->assertSame("p{$projectId}|broadcast:0", $map['❌ Отмена'] ?? null);
 
-        // Selecting "vip (2)" advances directly to text input and enqueues delivery only for active unmuted 'vip' users
+        // Selecting "vip (2)" advances directly to text/form step and enqueues delivery only for active unmuted 'vip' users
         $push($this->telegramCallback(597, $map['vip (2)'], 9));
         $tagPrompt = $lastFor(597);
-        $this->assertStringContainsString("🏷 Тег: vip · получателей: 2\n\nОтправьте текст рассылки.", $tagPrompt['text']);
+        $this->assertStringContainsString("🏷 Тег: vip · получателей: 2\n\nОтправьте текст сообщения или нажмите «📋 Отправить форму».", $tagPrompt['text']);
+        $this->assertSame("p{$projectId}|broadcast_form:list", $buttonsMap($tagPrompt)['📋 Отправить форму'] ?? null);
 
-        $push($this->message(597, 'Спецпредложение для VIP!', 10));
+        // Clicking "📋 Отправить форму" when no ready forms exist shows an alert and keeps text input active
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:list", 10));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/answerCallbackQuery')
+            && ($r->data()['callback_query_id'] ?? null) === 'query-10'
+            && ($r->data()['show_alert'] ?? false) === true
+            && str_contains((string) ($r->data()['text'] ?? ''), 'активных форм'));
+
+        $push($this->message(597, 'Спецпредложение для VIP!', 11));
         $preview = $lastFor(597);
         $this->assertStringContainsString('Получателей сейчас — 2.', $preview['text']);
         $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 597)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
-        $push($this->telegramCallback(597, "p{$projectId}|broadcast_send:{$nonce}", 11));
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_send:{$nonce}", 12));
 
         $this->artisan('bot:tick')->assertSuccessful();
         $deliveredChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot989:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['text'] ?? '') === 'Спецпредложение для VIP!')
@@ -7764,9 +7772,67 @@ final class BotTest extends TestCase
         $this->assertSame([881, 882], $deliveredChats);
 
         // Typing tag manually while on the picker screen still works too
-        $push($this->telegramCallback(597, "p{$projectId}|broadcast_scope:tag", 12));
-        $push($this->message(597, 'custom_tag', 13));
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_scope:tag", 13));
+        $push($this->message(597, 'custom_tag', 14));
         $this->assertStringContainsString('🏷 Тег: custom_tag · получателей: 0', $lastFor(597)['text']);
+
+        // Create enabled form (with questions), empty form, and disabled form — broadcast picker only lists ready forms
+        $push($this->telegramCallback(597, "p{$projectId}|cb_form_new", 15));
+        $push($this->message(597, 'Опрос VIP', 16));
+        $readyFormId = (int) DB::table('bot_forms')->where('store_id', $projectId)->where('title', 'Опрос VIP')->value('id');
+        $push($this->telegramCallback(597, "p{$projectId}|cb_form_q_choice:{$readyFormId}", 17));
+        $push($this->message(597, 'Как курс?', 18));
+        $push($this->message(597, "Супер\nХорошо", 19));
+
+        DB::table('bot_forms')->insert([
+            ['store_id' => $projectId, 'id' => 2, 'title' => 'Пустая форма', 'enabled' => 1, 'created_at' => $now],
+            ['store_id' => $projectId, 'id' => 3, 'title' => 'Выключенная', 'enabled' => 0, 'created_at' => $now],
+        ]);
+        DB::table('bot_form_questions')->insert([
+            'store_id' => $projectId, 'id' => 2, 'form_id' => 3, 'position' => 1, 'kind' => 'text', 'prompt' => 'Вопрос', 'options' => null,
+        ]);
+
+        // Broadcast form to 'vip' tag, switch to write message and back to form picker, confirm, and deliver via bot:tick
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_scope:tag", 20));
+        $vipPick = $buttonsMap($lastFor(597))['vip (2)'];
+        $push($this->telegramCallback(597, $vipPick, 21));
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:list", 22));
+        $formPicker = $lastFor(597);
+        $formPickerMap = $buttonsMap($formPicker);
+        $this->assertArrayHasKey('📋 Опрос VIP (1)', $formPickerMap);
+        $this->assertArrayNotHasKey('📋 Пустая форма (0)', $formPickerMap);
+        $this->assertArrayNotHasKey('📋 Выключенная (1)', $formPickerMap);
+        $this->assertSame("p{$projectId}|broadcast_form:text", $formPickerMap['✉️ Написать сообщение'] ?? null);
+
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:text", 23));
+        $this->assertStringContainsString('Отправьте текст сообщения или нажмите «📋 Отправить форму»', $lastFor(597)['text']);
+
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:list", 24));
+        $push($this->telegramCallback(597, $formPickerMap['📋 Опрос VIP (1)'], 25));
+        $formPreview = $lastFor(597);
+        $this->assertStringContainsString("Получателей сейчас — 2.\n\n📋 Форма: Опрос VIP\nВопросов: 1", $formPreview['text']);
+        $formNonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 597)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_send:{$formNonce}", 26));
+        $this->assertDatabaseHas('bot_automation_rules', ['store_id' => $projectId, 'event' => 'broadcast', 'kind' => 'form', 'value' => (string) $readyFormId]);
+        $this->assertDatabaseHas('bot_automation_jobs', ['store_id' => $projectId, 'user_id' => 881, 'kind' => 'form', 'value' => (string) $readyFormId]);
+
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast:0", 27));
+        $this->assertArrayHasKey('#3 · 📋 Опрос VIP', $buttonsMap($lastFor(597)));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredFormChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot989:') && str_ends_with($r->url(), '/sendMessage') && str_contains((string) ($r->data()['text'] ?? ''), "Опрос VIP\n\nКак курс?"))
+            ->map(fn ($pair) => $pair[0]->data()['chat_id'])
+            ->values()
+            ->all();
+        sort($deliveredFormChats);
+        $this->assertSame([881, 882], $deliveredFormChats);
+
+        // Recipient 881 can immediately submit the broadcast form
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->telegramCallback(881, 'form_ans:0', 1), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $this->assertDatabaseHas('bot_form_submissions', ['store_id' => $projectId, 'form_id' => $readyFormId, 'user_id' => 881]);
     }
 
     private function enableServiceNotifications(): void

@@ -219,8 +219,26 @@ trait CourseAutomation
             [$this->button($this->adminUi($user, 'btn_bc_all'), 'broadcast_scope:all'), $this->button($this->adminUi($user, 'btn_bc_lang'), 'broadcast_scope:lang')],
             [$this->button($this->adminUi($user, 'btn_bc_tag'), 'broadcast_scope:tag'), $this->button($this->adminUi($user, 'btn_bc_course'), 'broadcast_scope:course')],
         ];
-        foreach (array_slice($rules, 0, BotConfig::PAGE) as $rule) {
-            $title = mb_strimwidth(preg_replace('/\s+/', ' ', $rule['value']), 0, 35, '…');
+        $slice = array_slice($rules, 0, BotConfig::PAGE);
+        $formIds = [];
+        foreach ($slice as $rule) {
+            if (($rule['kind'] ?? 'message') === 'form' && ctype_digit((string) $rule['value'])) {
+                $formIds[] = (int) $rule['value'];
+            }
+        }
+        $formTitles = [];
+        if ($formIds !== []) {
+            $placeholders = implode(',', array_fill(0, count($formIds), '?'));
+            $formTitles = $this->query("SELECT id, title FROM {{read:forms}} WHERE id IN ({$placeholders})", $formIds)
+                ->fetchAll(PDO::FETCH_KEY_PAIR);
+        }
+        foreach ($slice as $rule) {
+            if (($rule['kind'] ?? 'message') === 'form') {
+                $formTitle = $formTitles[(int) $rule['value']] ?? "#{$rule['value']}";
+                $title = '📋 '.mb_strimwidth((string) $formTitle, 0, 32, '…');
+            } else {
+                $title = mb_strimwidth(preg_replace('/\s+/', ' ', $rule['value']), 0, 35, '…');
+            }
             $buttons[] = [$this->button("#{$rule['id']} · {$title}", "broadcast_info:{$rule['id']}")];
         }
         $this->send($user, $this->adminUi($user, 'bc_intro'),
@@ -251,12 +269,15 @@ trait CourseAutomation
 
             return;
         }
-        $step = $scope === 'all' ? 'text' : 'filter';
-        $this->saveSession($user, ['type' => 'broadcast', 'scope' => $scope, 'step' => $step, 'filter' => '']);
+        if ($scope === 'all') {
+            $this->promptBroadcastTextStep($user, ['scope' => 'all', 'filter' => '']);
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'broadcast', 'scope' => $scope, 'step' => 'filter', 'filter' => '']);
         $prompt = match ($scope) {
             'lang' => $this->adminUi($user, 'bc_prompt_lang', ['codes' => implode(', ', array_keys(BotLocale::NAMES))]),
-            'course' => $this->adminUi($user, 'bc_prompt_course'),
-            default => $this->adminUi($user, 'bc_prompt_text'),
+            default => $this->adminUi($user, 'bc_prompt_course'),
         };
         $this->send($user, $prompt, [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
     }
@@ -300,23 +321,136 @@ trait CourseAutomation
         if ($tag === '') {
             return;
         }
-        $this->advanceBroadcastTagStep($user, $tag);
+        $this->promptBroadcastTextStep($user, ['scope' => 'tag', 'filter' => $tag]);
     }
 
-    private function advanceBroadcastTagStep(int $user, string $tag): void
+    private function promptBroadcastTextStep(int $user, array $session): void
     {
+        $scope = (string) ($session['scope'] ?? 'all');
+        $filter = (string) ($session['filter'] ?? '');
         $this->saveSession($user, [
             'type' => 'broadcast',
-            'scope' => 'tag',
+            'scope' => $scope,
+            'filter' => $filter,
             'step' => 'text',
-            'filter' => $tag,
+            'kind' => 'message',
         ]);
-        [$audience, $params] = $this->broadcastAudience('tag', $tag);
+        if ($scope === 'tag') {
+            [$audience, $params] = $this->broadcastAudience('tag', $filter);
+            $count = (int) $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
+            $text = $this->adminUi($user, 'bc_prompt_tag_text', ['tag' => $filter, 'count' => $count]);
+        } else {
+            $text = $this->adminUi($user, 'bc_prompt_text');
+        }
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
+            [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
+        ]);
+    }
+
+    private function handleBroadcastFormAction(int $user, string $argument): void
+    {
+        if (! $this->canManageInChat($user)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'broadcast' || ! in_array($session['step'] ?? '', ['text', 'confirm'], true)) {
+            return;
+        }
+        if ($argument === 'text') {
+            $this->promptBroadcastTextStep($user, $session);
+
+            return;
+        }
+        if ($argument === 'list') {
+            $this->openBroadcastFormPicker($user, $session, 0);
+
+            return;
+        }
+        if (preg_match('/^p([0-9]{1,7})$/D', $argument, $match)) {
+            $this->openBroadcastFormPicker($user, $session, (int) $match[1]);
+
+            return;
+        }
+        if (ctype_digit($argument)) {
+            $this->selectBroadcastForm($user, $session, (int) $argument);
+        }
+    }
+
+    private function openBroadcastFormPicker(int $user, array $session, int $page): void
+    {
+        $forms = $this->query(
+            'SELECT f.id, f.title, COUNT(q.id) AS questions
+             FROM {{read:forms:f}}
+             JOIN {{read:form_questions:q}} ON q.form_id = f.id
+             WHERE f.enabled = 1
+             GROUP BY f.id, f.title
+             ORDER BY f.id DESC',
+        )->fetchAll();
+        if ($forms === []) {
+            $this->answerCallbackAlert($this->adminUi($user, 'bc_no_forms'), true);
+
+            return;
+        }
+        $maxPage = max(0, (int) ceil(count($forms) / BotConfig::PAGE) - 1);
+        $page = max(0, min($page, $maxPage));
+        $slice = array_slice($forms, $page * BotConfig::PAGE, BotConfig::PAGE);
+        $buttons = [];
+        foreach ($slice as $form) {
+            $buttons[] = [$this->button("📋 {$form['title']} ({$form['questions']})", "broadcast_form:{$form['id']}")];
+        }
+        if ($page > 0 || $page < $maxPage) {
+            $nav = [];
+            if ($page > 0) {
+                $nav[] = $this->button('◀️', 'broadcast_form:p'.($page - 1));
+            }
+            if ($page < $maxPage) {
+                $nav[] = $this->button('▶️', 'broadcast_form:p'.($page + 1));
+            }
+            $buttons[] = $nav;
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_bc_write_msg'), 'broadcast_form:text')];
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')];
+        $this->saveSession($user, [
+            'type' => 'broadcast',
+            'scope' => $session['scope'],
+            'filter' => $session['filter'] ?? '',
+            'step' => 'text',
+            'kind' => 'message',
+        ]);
+        $this->send($user, $this->adminUi($user, 'bc_form_pick'), $buttons);
+    }
+
+    private function selectBroadcastForm(int $user, array $session, int $formId): void
+    {
+        $form = $this->row('SELECT id, title FROM {{read:forms}} WHERE id = ? AND enabled = 1', [$formId]);
+        $questions = $form ? (int) $this->query('SELECT COUNT(*) FROM {{read:form_questions}} WHERE form_id = ?', [$formId])->fetchColumn() : 0;
+        if (! $form || $questions === 0) {
+            $this->answerCallbackAlert($this->adminUi($user, 'bc_no_forms'), true);
+
+            return;
+        }
+        [$audience, $params] = $this->broadcastAudience($session['scope'], $session['filter'] ?? '');
         $count = (int) $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
-        $this->send($user, $this->adminUi($user, 'bc_prompt_tag_text', [
-            'tag' => $tag,
+        $nonce = bin2hex(random_bytes(8));
+        $this->saveSession($user, [
+            'type' => 'broadcast',
+            'scope' => $session['scope'],
+            'filter' => $session['filter'] ?? '',
+            'step' => 'confirm',
+            'kind' => 'form',
+            'value' => (string) $formId,
+            'nonce' => $nonce,
+        ]);
+        $this->send($user, $this->adminUi($user, 'bc_form_preview', [
             'count' => $count,
-        ]), [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
+            'title' => $form['title'],
+            'questions' => $questions,
+        ]), [
+            [$this->button($this->adminUi($user, 'btn_bc_enqueue'), "broadcast_send:{$nonce}")],
+            [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list'), $this->button($this->adminUi($user, 'btn_bc_write_msg'), 'broadcast_form:text')],
+            [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
+        ]);
     }
 
     private function broadcastInput(int $user, array $session, string $text): void
@@ -333,13 +467,7 @@ trait CourseAutomation
 
                 return;
             }
-            if ($session['scope'] === 'tag') {
-                $this->advanceBroadcastTagStep($user, $value);
-
-                return;
-            }
-            $this->saveSession($user, [...$session, 'step' => 'text', 'filter' => $value]);
-            $this->send($user, $this->adminUi($user, 'bc_prompt_text'), [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
+            $this->promptBroadcastTextStep($user, ['scope' => $session['scope'], 'filter' => $value]);
 
             return;
         }
@@ -356,10 +484,11 @@ trait CourseAutomation
         [$audience, $params] = $this->broadcastAudience($session['scope'], $session['filter']);
         $count = $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
         $nonce = bin2hex(random_bytes(8));
-        $this->saveSession($user, [...$session, 'step' => 'confirm', 'value' => $text, 'nonce' => $nonce]);
+        $this->saveSession($user, [...$session, 'step' => 'confirm', 'kind' => 'message', 'value' => $text, 'nonce' => $nonce]);
         $preview = mb_strimwidth($text, 0, 2400, '…');
         $this->send($user, $this->adminUi($user, 'bc_preview', ['count' => $count, 'preview' => $preview]), [
             [$this->button($this->adminUi($user, 'btn_bc_enqueue'), "broadcast_send:{$nonce}")],
+            [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
             [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
         ]);
     }
@@ -385,17 +514,18 @@ trait CourseAutomation
             || ! hash_equals($session['nonce'], $nonce)) {
             return;
         }
-        $id = $this->transaction(function () use ($user, $session): int {
+        $kind = ($session['kind'] ?? 'message') === 'form' ? 'form' : 'message';
+        $id = $this->transaction(function () use ($user, $session, $kind): int {
             $this->query(
-                "INSERT INTO bot_automation_rules (store_id, id, event, course_id, delay_minutes, kind, value) VALUES ({{store}}, {{next:automation_rules}}, 'broadcast', 0, 0, 'message', ?)",
-                [$session['value']],
+                "INSERT INTO bot_automation_rules (store_id, id, event, course_id, delay_minutes, kind, value) VALUES ({{store}}, {{next:automation_rules}}, 'broadcast', 0, 0, ?, ?)",
+                [$kind, $session['value']],
             );
             $id = (int) $this->database->lastInsertId();
             [$audience, $params] = $this->broadcastAudience($session['scope'], $session['filter']);
             $this->query(
                 "INSERT INTO bot_automation_jobs (store_id, id, rule_id, event_key, user_id, course_id, kind, value, locale, due_at)
-                 SELECT {{store}}, {{next:automation_jobs}} - 1 + ROW_NUMBER() OVER (), ?, ?, user_id, 0, 'message', ?, '*', ? FROM ({$audience}) recipients",
-                [$id, "broadcast:{$id}", $session['value'], time(), ...$params],
+                 SELECT {{store}}, {{next:automation_jobs}} - 1 + ROW_NUMBER() OVER (), ?, ?, user_id, 0, ?, ?, '*', ? FROM ({$audience}) recipients",
+                [$id, "broadcast:{$id}", $kind, $session['value'], time(), ...$params],
             );
             $this->saveSession($user, null);
 
