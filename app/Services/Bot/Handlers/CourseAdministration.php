@@ -368,7 +368,10 @@ trait CourseAdministration
             $backAction = $ownerProductId > 0 ? "prod_resources:{$ownerProductId}.0" : 'products:0';
             $buttons = [
                 [$this->button($this->adminUi($user, 'btn_community_check'), "check_community:{$id}")],
-                [$this->button($this->adminUi($user, 'btn_prod_delete'), "del_course:{$id}")],
+                [
+                    $this->button($this->adminUi($user, 'btn_prod_rename'), "rename_course:{$id}"),
+                    $this->button($this->adminUi($user, 'btn_prod_delete'), "del_course:{$id}"),
+                ],
                 [$this->button($this->adminUi($user, 'btn_back'), $backAction)],
             ];
             $this->send($user, $text, $buttons, entities: $entities ?: null);
@@ -563,7 +566,8 @@ trait CourseAdministration
             return;
         }
         $this->saveSession($user, ['type' => 'course_field', 'course_id' => $id, 'field' => $field]);
-        $prompt = $this->adminUi($user, $field === 'title' ? 'course_prompt_title' : 'course_prompt_desc');
+        $titleKey = ! empty($course['chat_id']) ? 'community_rename_prompt' : 'course_prompt_title';
+        $prompt = $this->adminUi($user, $field === 'title' ? $titleKey : 'course_prompt_desc');
         $this->send($user, $prompt, [
             [$this->button($this->adminUi($user, 'btn_cancel'), "admin_course:{$id}")],
         ]);

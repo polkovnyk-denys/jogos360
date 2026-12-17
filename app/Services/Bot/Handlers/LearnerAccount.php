@@ -139,15 +139,28 @@ trait LearnerAccount
             return;
         }
 
-        $lines = [$this->ui($user, 'subscriptions_title'), ''];
+        $groups = [];
         $buttons = [];
         foreach (array_slice($active, 0, BotConfig::PAGE) as $item) {
-            $expiry = $item['expires_at'] !== null
-                ? $this->ui($user, 'access_until').$this->date((int) $item['expires_at'], $user)
-                : $this->ui($user, 'access_unlimited');
+            $date = $item['expires_at'] !== null ? $this->date((int) $item['expires_at'], $user) : null;
+            $expiryKey = $date !== null ? 'exp:'.$date : 'unlimited';
+            $groups[$expiryKey] ??= [
+                'header' => $date !== null ? $this->ui($user, 'access_until').$date : $this->ui($user, 'access_unlimited'),
+                'items' => [],
+            ];
             $label = $this->resourceButtonLabel($item, false, false);
-            $lines[] = "• {$label} — {$expiry}";
+            $groups[$expiryKey]['items'][] = "• {$label}";
             $buttons[] = [$this->button($label, "course:{$item['id']}")];
+        }
+
+        $lines = [$this->ui($user, 'subscriptions_title')];
+        if (count($groups) === 1) {
+            $onlyGroup = reset($groups);
+            $lines = [...$lines, '', $this->ui($user, 'product_resources_header'), ...$onlyGroup['items'], '', $onlyGroup['header']];
+        } else {
+            foreach ($groups as $group) {
+                $lines = [...$lines, '', $group['header'], ...$group['items']];
+            }
         }
         $buttons[] = [$this->button($this->ui($user, 'plans_button'), 'catalog:0')];
 

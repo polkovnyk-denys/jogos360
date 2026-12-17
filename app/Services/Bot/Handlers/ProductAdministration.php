@@ -550,7 +550,20 @@ trait ProductAdministration
 
             return;
         }
-        $this->saveSession($user, ['type' => 'prod_res_community', 'product_id' => $productId]);
+        $this->saveSession($user, ['type' => 'prod_res_community', 'product_id' => $productId, 'step' => 'title']);
+        $header = $this->project !== null
+            ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
+            : '';
+        $text = $header.$this->adminUi($user, 'community_step_title');
+        $entities = $this->boldEntitiesForLines($text, ['🗂', '🆕']);
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_resources:{$productId}.0")],
+        ], entities: $entities ?: null);
+    }
+
+    /** Send the instruction screen asking the seller to add @jogos360bot and submit the /get_id value. */
+    private function sendCommunityAttachGuide(int $user, int $productId, string $botUsername): void
+    {
         $supportWord = $this->adminUi($user, 'pay_crypto_support_word');
         $header = $this->project !== null
             ? $this->adminUi($user, 'product_project_line', ['name' => $this->projectTitle()])."\n\n"
@@ -631,8 +644,34 @@ trait ProductAdministration
 
             return;
         }
-        $target = trim($text);
         $cancel = [[$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_resources:{$productId}.0")]];
+        if (($session['step'] ?? 'target') === 'title') {
+            $title = trim($text);
+            if ($title === '' || mb_strlen($title) > 40 || preg_match('/\R/u', $title) === 1) {
+                $this->send($user, $this->adminUi($user, 'prompt_title_invalid'), $cancel);
+
+                return;
+            }
+            $botUsername = ltrim($this->communityBotUsername(), '@');
+            if (! $this->hasCommunityBot() || $botUsername === '') {
+                $this->saveSession($user, null);
+                $this->send($user, $this->adminUi($user, 'community_check_failed'), [
+                    [$this->button($this->adminUi($user, 'btn_back'), "prod_resources:{$productId}.0")],
+                ]);
+
+                return;
+            }
+            $this->saveSession($user, [
+                'type' => 'prod_res_community',
+                'product_id' => $productId,
+                'step' => 'target',
+                'title' => $title,
+            ]);
+            $this->sendCommunityAttachGuide($user, $productId, $botUsername);
+
+            return;
+        }
+        $target = trim($text);
         if (! preg_match('/^(?:-[1-9][0-9]{1,17}|@[A-Za-z0-9_]{4,32})$/D', $target)) {
             $this->send($user, $this->adminUi($user, 'community_target_invalid'), $cancel);
 
@@ -649,7 +688,10 @@ trait ProductAdministration
         }
         $chatId = $check['chat_id'];
         $chatType = $check['chat_type'];
-        $title = mb_strimwidth(trim((string) ($check['info']['title'] ?? '')) ?: $target, 0, 40, '…');
+        $customTitle = trim((string) ($session['title'] ?? ''));
+        $title = $customTitle !== ''
+            ? $customTitle
+            : mb_strimwidth(trim((string) ($check['info']['title'] ?? '')) ?: $target, 0, 40, '…');
         $this->ensureManagedChatInvite($chatId, $check['fallback_invite']);
 
         $courseId = $this->transaction(function () use ($user, $productId, $chatId, $chatType, $title): int {
@@ -706,12 +748,11 @@ trait ProductAdministration
             return;
         }
         $chatType = $check['chat_type'];
-        $title = mb_strimwidth(trim((string) ($check['info']['title'] ?? '')) ?: $course['title'], 0, 40, '…');
         $this->ensureManagedChatInvite($chatId, $check['fallback_invite']);
-        if ($title !== $course['title'] || $chatType !== ($course['chat_type'] ?? '')) {
+        if ($chatType !== ($course['chat_type'] ?? '')) {
             $this->query(
-                'UPDATE bot_courses SET title = ?, chat_type = ? WHERE {{store}} = store_id AND id = ?',
-                [$title, $chatType, $courseId],
+                'UPDATE bot_courses SET chat_type = ? WHERE {{store}} = store_id AND id = ?',
+                [$chatType, $courseId],
             );
         }
         $this->answerCallbackAlert($this->adminUi($user, $chatType === 'channel' ? 'community_check_ok_channel' : 'community_check_ok_group'), true);
