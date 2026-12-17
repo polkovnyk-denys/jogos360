@@ -7404,8 +7404,9 @@ final class BotTest extends TestCase
         $buyerBot($this->message(860, 'START50', 6));
         $prodWithPromo = $lastFor(860);
         $this->assertSame(["tariff:{$t2}", "tariff:{$t1}.START50", 'promo_prod:1', 'catalog:0'], $callbacks($prodWithPromo));
-        $this->assertStringContainsString('5 USD', implode("\n", $labels($prodWithPromo)));
-        $this->assertStringContainsString('20 USD', implode("\n", $labels($prodWithPromo)));
+        $promoButtonLabels = $labels($prodWithPromo);
+        $this->assertSame('VIP · 30 дн. · 20 USD', $promoButtonLabels[0]);
+        $this->assertSame("Базовый · 30 дн. · 5 USD (1\u{0336}0\u{0336} \u{0336}U\u{0336}S\u{0336}D\u{0336})", $promoButtonLabels[1]);
         $this->assertStringContainsString("Промокод START50 (-50%) применён для:\n- Базовый — 5 USD (10 USD)", $prodWithPromo['text']);
         $this->assertStringNotContainsString('- VIP', $prodWithPromo['text']);
         $offerStrike = array_values(array_filter(
@@ -7467,6 +7468,9 @@ final class BotTest extends TestCase
         $buyerBot($this->telegramCallback(860, 'promo_prod:1', 11));
         $buyerBot($this->message(860, 'START50', 12));
         $photoWithPromo = $lastPhotoFor(860);
+        $photoButtonLabels = $labels($photoWithPromo);
+        $this->assertSame("VIP · 30 дн. · 10 USD (2\u{0336}0\u{0336} \u{0336}U\u{0336}S\u{0336}D\u{0336})", $photoButtonLabels[0]);
+        $this->assertSame("Базовый · 30 дн. · 5 USD (1\u{0336}0\u{0336} \u{0336}U\u{0336}S\u{0336}D\u{0336})", $photoButtonLabels[1]);
         $this->assertStringContainsString(
             "Промокод START50 (-50%) применён для:\n- VIP — 10 USD (20 USD)\n- Базовый — 5 USD (10 USD)",
             $photoWithPromo['caption'],

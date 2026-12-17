@@ -408,14 +408,22 @@ trait ProductStorefront
         return [$text, $entities];
     }
 
+    private function strikeButtonText(string $text): string
+    {
+        return (string) preg_replace('/[\p{L}\p{N}\p{P}]| (?=[\p{L}\p{N}])/u', "$0\u{0336}", $text);
+    }
+
     private function buyerTariffButtonLabel(string $locale, array $tariff, ?array $promo = null): string
     {
         $days = $tariff['kind'] === 'trial' ? (int) $tariff['trial_days'] : (int) $tariff['days'];
-        [$price] = $this->tariffPricePair($locale, $tariff, $promo);
+        [$price, $oldPrice] = $this->tariffPricePair($locale, $tariff, $promo);
+        $priceText = $oldPrice !== null
+            ? "{$price} (".$this->strikeButtonText($oldPrice).')'
+            : $price;
 
         return $days > 0
-            ? "{$tariff['title']} · ".BotLocale::duration($locale, $days)." · {$price}"
-            : "{$tariff['title']} · {$price}";
+            ? "{$tariff['title']} · ".BotLocale::duration($locale, $days)." · {$priceText}"
+            : "{$tariff['title']} · {$priceText}";
     }
 
     private function parseTariffArgument(string $argument): array
