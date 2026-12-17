@@ -6,6 +6,7 @@ namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
 use App\Services\Bot\Telegram\TelegramApi;
+use App\Services\Bot\Telegram\TelegramError;
 
 trait ProductAdministration
 {
@@ -531,20 +532,23 @@ trait ProductAdministration
 
     private function beginProductCommunityAttach(int $user, int $productId): void
     {
-        if (! $this->getProduct($productId)) {
+        if (! $this->getProduct($productId) || ! $this->isPlatformSellerOrAdmin($user)) {
             return;
         }
-        $botUsername = ltrim($this->botUsername(), '@');
-        if (! $this->hasBot() || $botUsername === '') {
-            $this->sendBotRequired($user, "prod_resources:{$productId}.0");
-
-            return;
-        }
-        if ($this->webhookSync !== null) {
+        $sync = $this->communityWebhookSync ?? $this->webhookSync;
+        if ($sync !== null) {
             try {
-                ($this->webhookSync)();
+                $sync();
             } catch (TelegramError) {
             }
+        }
+        $botUsername = ltrim($this->communityBotUsername(), '@');
+        if (! $this->hasCommunityBot() || $botUsername === '') {
+            $this->send($user, $this->adminUi($user, 'community_check_failed'), [
+                [$this->button($this->adminUi($user, 'btn_back'), "prod_resources:{$productId}.0")],
+            ]);
+
+            return;
         }
         $this->saveSession($user, ['type' => 'prod_res_community', 'product_id' => $productId]);
         $supportWord = $this->adminUi($user, 'pay_crypto_support_word');
@@ -571,17 +575,59 @@ trait ProductAdministration
         ], entities: $entities ?: null);
     }
 
+    /** Inspect a Telegram group or channel via the platform community bot and check required admin permissions. */
+    private function inspectCommunityChat(int|string $target): array
+    {
+        if (! $this->hasCommunityBot()) {
+            return ['ok' => false, 'reason' => 'check_failed', 'bot' => ''];
+        }
+        $api = $this->communityApi();
+        $botUsername = '';
+        try {
+            $chatArg = is_int($target) ? $target : ($target[0] === '@' ? $target : (int) $target);
+            $info = $api('getChat', ['chat_id' => $chatArg]);
+            $me = $api('getMe');
+            $botUsername = ltrim((string) ($me['username'] ?? ''), '@');
+            if ($botUsername !== '') {
+                $this->communityBot = $botUsername;
+            }
+            $member = $api('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
+        } catch (TelegramError $exception) {
+            error_log('Community check error ('.$exception->getCode().'): '.$exception->getMessage());
+
+            return ['ok' => false, 'reason' => 'check_failed', 'bot' => $botUsername ?: ltrim($this->communityBotUsername(), '@')];
+        }
+        $chatType = (string) ($info['type'] ?? '');
+        $status = (string) ($member['status'] ?? '');
+        $canManage = in_array($chatType, ['group', 'supergroup', 'channel'], true)
+            && in_array($status, ['administrator', 'creator'], true)
+            && ($status === 'creator' || (! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])));
+        if (! $canManage) {
+            return [
+                'ok' => false,
+                'reason' => 'need_rights',
+                'bot' => $botUsername ?: ltrim($this->communityBotUsername(), '@'),
+            ];
+        }
+        $fallbackInvite = is_string($info['invite_link'] ?? null) && $info['invite_link'] !== ''
+            ? $info['invite_link']
+            : (! empty($info['username']) ? 'https://t.me/'.$info['username'] : null);
+
+        return [
+            'ok' => true,
+            'info' => $info,
+            'chat_id' => (int) $info['id'],
+            'chat_type' => $chatType,
+            'fallback_invite' => $fallbackInvite,
+        ];
+    }
+
     private function saveProductCommunity(int $user, array $session, string $text): void
     {
         $productId = (int) ($session['product_id'] ?? 0);
-        if (! $this->getProduct($productId)) {
+        if (! $this->getProduct($productId) || ! $this->isPlatformSellerOrAdmin($user)) {
             $this->saveSession($user, null);
             $this->productsList($user, 0);
-
-            return;
-        }
-        if (! $this->hasBot()) {
-            $this->sendBotRequired($user, "prod_resources:{$productId}.0");
 
             return;
         }
@@ -592,36 +638,19 @@ trait ProductAdministration
 
             return;
         }
-        try {
-            $info = ($this->api)('getChat', ['chat_id' => $target[0] === '@' ? $target : (int) $target]);
-            $me = ($this->api)('getMe');
-            $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
-        } catch (TelegramError $exception) {
-            if (! in_array($exception->getCode(), [400, 403], true)) {
-                throw $exception;
-            }
-            $this->send($user, $this->adminUi($user, 'community_check_failed'), $cancel);
+        $check = $this->inspectCommunityChat($target);
+        if (! $check['ok']) {
+            $msg = $check['reason'] === 'need_rights'
+                ? $this->adminUi($user, 'community_need_admin_rights', ['bot' => $check['bot']])
+                : $this->adminUi($user, 'community_check_failed');
+            $this->send($user, $msg, $cancel);
 
             return;
         }
-        $chatType = (string) ($info['type'] ?? '');
-        $status = (string) ($member['status'] ?? '');
-        $canManage = in_array($chatType, ['group', 'supergroup', 'channel'], true)
-            && in_array($status, ['administrator', 'creator'], true)
-            && ($status === 'creator' || (! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])));
-        if (! $canManage) {
-            $this->send($user, $this->adminUi($user, 'community_need_admin_rights', [
-                'bot' => ltrim($this->botUsername(), '@'),
-            ]), $cancel);
-
-            return;
-        }
-        $chatId = (int) $info['id'];
-        $title = mb_strimwidth(trim((string) ($info['title'] ?? '')) ?: $target, 0, 40, '…');
-        $fallbackInvite = is_string($info['invite_link'] ?? null) && $info['invite_link'] !== ''
-            ? $info['invite_link']
-            : (! empty($info['username']) ? 'https://t.me/'.$info['username'] : null);
-        $this->ensureManagedChatInvite($chatId, $fallbackInvite);
+        $chatId = $check['chat_id'];
+        $chatType = $check['chat_type'];
+        $title = mb_strimwidth(trim((string) ($check['info']['title'] ?? '')) ?: $target, 0, 40, '…');
+        $this->ensureManagedChatInvite($chatId, $check['fallback_invite']);
 
         $courseId = $this->transaction(function () use ($user, $productId, $chatId, $chatType, $title): int {
             $existing = $this->row(
@@ -663,44 +692,22 @@ trait ProductAdministration
     private function checkProductCommunity(int $user, int $courseId): void
     {
         $course = $this->getCourse($courseId);
-        if (! $course || empty($course['chat_id'])) {
-            return;
-        }
-        if (! $this->hasBot()) {
-            $this->answerCallbackAlert($this->adminUi($user, 'bot_required_for_action'), true);
-
+        if (! $course || empty($course['chat_id']) || ! $this->isPlatformSellerOrAdmin($user)) {
             return;
         }
         $chatId = (int) $course['chat_id'];
-        try {
-            $info = ($this->api)('getChat', ['chat_id' => $chatId]);
-            $me = ($this->api)('getMe');
-            $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
-        } catch (TelegramError $exception) {
-            if (! in_array($exception->getCode(), [400, 403], true)) {
-                throw $exception;
-            }
-            $this->answerCallbackAlert($this->adminUi($user, 'community_check_failed'), true);
+        $check = $this->inspectCommunityChat($chatId);
+        if (! $check['ok']) {
+            $msg = $check['reason'] === 'need_rights'
+                ? $this->adminUi($user, 'community_need_admin_rights', ['bot' => $check['bot']])
+                : $this->adminUi($user, 'community_check_failed');
+            $this->answerCallbackAlert($msg, true);
 
             return;
         }
-        $chatType = (string) ($info['type'] ?? '');
-        $status = (string) ($member['status'] ?? '');
-        $canManage = in_array($chatType, ['group', 'supergroup', 'channel'], true)
-            && in_array($status, ['administrator', 'creator'], true)
-            && ($status === 'creator' || (! empty($member['can_invite_users']) && ! empty($member['can_restrict_members'])));
-        if (! $canManage) {
-            $this->answerCallbackAlert($this->adminUi($user, 'community_need_admin_rights', [
-                'bot' => ltrim($this->botUsername(), '@'),
-            ]), true);
-
-            return;
-        }
-        $title = mb_strimwidth(trim((string) ($info['title'] ?? '')) ?: $course['title'], 0, 40, '…');
-        $fallbackInvite = is_string($info['invite_link'] ?? null) && $info['invite_link'] !== ''
-            ? $info['invite_link']
-            : (! empty($info['username']) ? 'https://t.me/'.$info['username'] : null);
-        $this->ensureManagedChatInvite($chatId, $fallbackInvite);
+        $chatType = $check['chat_type'];
+        $title = mb_strimwidth(trim((string) ($check['info']['title'] ?? '')) ?: $course['title'], 0, 40, '…');
+        $this->ensureManagedChatInvite($chatId, $check['fallback_invite']);
         if ($title !== $course['title'] || $chatType !== ($course['chat_type'] ?? '')) {
             $this->query(
                 'UPDATE bot_courses SET title = ?, chat_type = ? WHERE {{store}} = store_id AND id = ?',

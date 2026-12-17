@@ -75,6 +75,10 @@ final class CourseBot
         private readonly ?Closure $previewTransfer = null,
         private readonly ?Closure $adminNotifier = null,
         private readonly ?Closure $webhookSync = null,
+        private readonly ?Closure $communityApi = null,
+        private ?string $communityBot = null,
+        private readonly ?Closure $joinRequestResolver = null,
+        private readonly ?Closure $communityWebhookSync = null,
     ) {
         $this->checkout = $checkoutConfig ? new CheckoutService($this->database, ...$checkoutConfig) : null;
     }
@@ -82,6 +86,39 @@ final class CourseBot
     private function hasBot(): bool
     {
         return $this->project === null || (bool) ($this->projectMeta['has_bot'] ?? false);
+    }
+
+    private function communityApi(): Closure
+    {
+        return $this->communityApi ?? $this->control ?? $this->api;
+    }
+
+    private function hasCommunityBot(): bool
+    {
+        return $this->communityApi !== null || $this->control !== null || $this->hasBot();
+    }
+
+    private function communityBotUsername(): string
+    {
+        if ($this->communityBot !== null && $this->communityBot !== '') {
+            return $this->communityBot;
+        }
+        try {
+            $username = ltrim((string) (($this->communityApi())('getMe')['username'] ?? ''), '@');
+            if ($username !== '') {
+                $this->communityBot = $username;
+            }
+
+            return $username;
+        } catch (TelegramError) {
+            return '';
+        }
+    }
+
+    private function isPlatformSellerOrAdmin(int $user): bool
+    {
+        return in_array($user, $this->admins, true)
+            || $this->row('SELECT 1 FROM bot_platform_authors WHERE user_id = ? LIMIT 1', [$user]) !== null;
     }
 
     private function projectTitle(): string
@@ -752,6 +789,12 @@ final class CourseBot
                 throw $exception;
             }
         }
+    }
+
+    /** Approve or decline a join request for a managed chat belonging to this store. */
+    public function handleCommunityJoinRequest(array $request): void
+    {
+        $this->joinRequest($request);
     }
 
     public function tick(): void

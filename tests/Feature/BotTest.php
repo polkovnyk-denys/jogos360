@@ -6867,17 +6867,31 @@ final class BotTest extends TestCase
     public function test_product_group_and_channel_resources_attach_guide_get_id_icons_and_access(): void
     {
         $canRestrict = false;
+        $mainPrefix = '/bot'.config('bot.bot_token').'/';
         Http::swap(new Factory());
-        Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$canRestrict) {
+        Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$canRestrict, $mainPrefix) {
             $url = $request->url();
             $data = $request->data();
+            $isProjectBot = str_contains($url, '/bot987:');
+            $isMainBot = str_contains($url, $mainPrefix);
             if (str_ends_with($url, '/getMe')) {
-                return Http::response(['ok' => true, 'result' => ['id' => 987, 'username' => 'club_res_bot', 'is_bot' => true]]);
+                return Http::response([
+                    'ok' => true,
+                    'result' => $isProjectBot
+                        ? ['id' => 987, 'username' => 'club_res_bot', 'is_bot' => true]
+                        : ['id' => 1000, 'username' => 'jogos360bot', 'is_bot' => true],
+                ]);
             }
             if (str_ends_with($url, '/getWebhookInfo')) {
                 return Http::response(['ok' => true, 'result' => ['url' => '']]);
             }
+            if ($isProjectBot && (str_ends_with($url, '/getChat') || str_ends_with($url, '/createChatInviteLink') || str_ends_with($url, '/approveChatJoinRequest') || str_ends_with($url, '/declineChatJoinRequest'))) {
+                return Http::response(['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: project bot must not manage communities'], 400);
+            }
             if (str_ends_with($url, '/getChat')) {
+                if ((int) ($data['chat_id'] ?? 0) === -100999888777) {
+                    return Http::response(['ok' => false, 'error_code' => 401, 'description' => 'Unauthorized'], 401);
+                }
                 if ((int) ($data['chat_id'] ?? 0) === -100111222333) {
                     return Http::response(['ok' => true, 'result' => ['id' => -100111222333, 'type' => 'supergroup', 'title' => 'Чат поддержки']]);
                 }
@@ -6888,10 +6902,21 @@ final class BotTest extends TestCase
                 return Http::response(['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: chat not found'], 400);
             }
             if (str_ends_with($url, '/getChatMember')) {
+                $uid = (int) ($data['user_id'] ?? 0);
+                if ($uid === 987) {
+                    return Http::response(['ok' => true, 'result' => ['status' => 'left']]);
+                }
+                if ($uid === 777) {
+                    return Http::response(['ok' => true, 'result' => ['status' => 'member']]);
+                }
+                if (in_array($uid, [575, 999], true)) {
+                    return Http::response(['ok' => true, 'result' => ['status' => 'administrator']]);
+                }
+
                 return Http::response([
                     'ok' => true,
                     'result' => [
-                        'status' => 'administrator',
+                        'status' => $isMainBot ? 'administrator' : 'left',
                         'can_invite_users' => true,
                         'can_restrict_members' => $canRestrict,
                     ],
@@ -6962,11 +6987,12 @@ final class BotTest extends TestCase
         $this->assertNotContains('➕ Добавить Урок/Товар', $menuLabels);
         $this->assertContains("p{$projectId}|prod_res_community:1", $callbacks($resMenu));
 
-        // Tapping "➕ Добавить Группу/Канал" renders detailed /get_id guide with bold permissions & support link
+        // Tapping "➕ Добавить Группу/Канал" renders detailed /get_id guide referencing @jogos360bot (never project bot)
         $push($this->telegramCallback(575, "p{$projectId}|prod_res_community:1", 14));
         $guide = $lastFor(575);
         $this->assertStringContainsString('🆕 Привязка ресурса', $guide['text']);
-        $this->assertStringContainsString('1. Добавить @club_res_bot в администраторы подключаемой группы или канала', $guide['text']);
+        $this->assertStringContainsString('1. Добавить @jogos360bot в администраторы подключаемой группы или канала', $guide['text']);
+        $this->assertStringNotContainsString('@club_res_bot', $guide['text']);
         $this->assertStringContainsString('2. Разместить в группе или канале сообщение с командой: /get_id', $guide['text']);
         $this->assertStringContainsString('3. Скопировать предоставленный идентификатор и отправить в данный чат.', $guide['text']);
         $this->assertSame(["p{$projectId}|prod_resources:1.0"], $callbacks($guide));
@@ -6992,16 +7018,53 @@ final class BotTest extends TestCase
         $this->assertContains('Блокировка пользователей', $bolds);
         $this->assertSame('https://t.me/'.ltrim((string) config('bot.support'), '@'), $links['поддержку'] ?? null);
 
-        // Connected project bot responds to /get_id in both group/supergroup and channel_post with copyable chat ID
+        // /get_id works ONLY via @jogos360bot, requires seller/admin + chat admin rights in groups, and supports channel_post
         $project = DB::table('bot_projects')->where('id', $projectId)->first();
         $pushProject = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
             'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
         ])->assertNoContent();
 
+        $beforeGroupGetId = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === -100111222333)->count();
+        // Non-seller group admin (999) is ignored
+        $push([
+            'update_id' => 910,
+            'message' => [
+                'message_id' => 48,
+                'from' => ['id' => 999],
+                'chat' => ['id' => -100111222333, 'type' => 'supergroup', 'title' => 'Чат поддержки'],
+                'text' => '/get_id',
+                'date' => time(),
+            ],
+        ]);
+        // Non-admin seller (777) is ignored
+        DB::table('bot_platform_authors')->insert(['user_id' => 777, 'seen_at' => time()]);
+        $push([
+            'update_id' => 911,
+            'message' => [
+                'message_id' => 49,
+                'from' => ['id' => 777],
+                'chat' => ['id' => -100111222333, 'type' => 'supergroup', 'title' => 'Чат поддержки'],
+                'text' => '/get_id',
+                'date' => time(),
+            ],
+        ]);
+        // Storefront project bot ignores /get_id
         $pushProject([
             'update_id' => 1,
             'message' => [
                 'message_id' => 50,
+                'from' => ['id' => 575],
+                'chat' => ['id' => -100111222333, 'type' => 'supergroup', 'title' => 'Чат поддержки'],
+                'text' => '/get_id',
+                'date' => time(),
+            ],
+        ]);
+        $this->assertSame($beforeGroupGetId, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === -100111222333)->count());
+
+        $push([
+            'update_id' => 912,
+            'message' => [
+                'message_id' => 51,
                 'from' => ['id' => 575],
                 'chat' => ['id' => -100111222333, 'type' => 'supergroup', 'title' => 'Чат поддержки'],
                 'text' => '/get_id',
@@ -7013,12 +7076,12 @@ final class BotTest extends TestCase
         $this->assertSame('code', $groupIdMsg['entities'][0]['type'] ?? null);
         $this->assertSame('-100111222333', $entitySub($groupIdMsg['text'], $groupIdMsg['entities'][0]));
 
-        $pushProject([
-            'update_id' => 2,
+        $push([
+            'update_id' => 913,
             'channel_post' => [
-                'message_id' => 51,
+                'message_id' => 52,
                 'chat' => ['id' => -100444555666, 'type' => 'channel', 'title' => 'Закрытый канал'],
-                'text' => '/get_id@club_res_bot',
+                'text' => '/get_id@jogos360bot',
                 'date' => time(),
             ],
         ]);
@@ -7026,12 +7089,18 @@ final class BotTest extends TestCase
         $this->assertSame('-100444555666', $channelIdMsg['text']);
         $this->assertSame('code', $channelIdMsg['entities'][0]['type'] ?? null);
 
-        // Reject malformed chat target and missing admin rights before accepting valid Group and Channel
+        // Reject malformed chat target, non-400/403 API errors, and missing @jogos360bot rights before accepting Group and Channel
         $push($this->message(575, 'not_a_chat_id', 15));
         $this->assertStringContainsString('Укажите числовой ID группы или канала', $lastFor(575)['text']);
 
+        $push($this->message(575, '-100999888777', 914));
+        $this->assertStringContainsString('Не удалось проверить группу или канал', $lastFor(575)['text']);
+
+        $push($this->message(575, '-100000000000', 915));
+        $this->assertStringContainsString('Не удалось проверить группу или канал', $lastFor(575)['text']);
+
         $push($this->message(575, '-100111222333', 16));
-        $this->assertStringContainsString('Добавьте @club_res_bot администратором', $lastFor(575)['text']);
+        $this->assertStringContainsString('Добавьте @jogos360bot администратором', $lastFor(575)['text']);
 
         $canRestrict = true;
         $push($this->message(575, '-100111222333', 17));
@@ -7058,7 +7127,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(575, $groupCheckCb, 902));
         $failAlert = Http::recorded(fn ($r) => str_ends_with($r->url(), '/answerCallbackQuery'))->last();
         $this->assertTrue((bool) ($failAlert[0]['show_alert'] ?? false));
-        $this->assertStringContainsString('Добавьте @club_res_bot администратором', $failAlert[0]['text'] ?? '');
+        $this->assertStringContainsString('Добавьте @jogos360bot администратором', $failAlert[0]['text'] ?? '');
         $canRestrict = true;
 
         // Connect channel too
@@ -7124,26 +7193,26 @@ final class BotTest extends TestCase
         $this->assertSame('🚪 Подать заявку', $buyerCommunityMsg['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
         $this->assertSame('https://t.me/+inv_100111222333', $buyerCommunityMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
 
-        // Paid buyer join request is auto-approved; non-buyer join request is declined
-        $pushProject([
-            'update_id' => 16,
+        // Paid buyer join request delivered to @jogos360bot is auto-approved across stores; non-buyer is declined
+        $push([
+            'update_id' => 916,
             'chat_join_request' => [
                 'chat' => ['id' => -100111222333],
                 'from' => ['id' => 820],
                 'invite_link' => ['invite_link' => 'https://t.me/+inv_100111222333'],
             ],
         ]);
-        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/approveChatJoinRequest') && ($r->data()['user_id'] ?? null) === 820);
+        Http::assertSent(fn ($r) => str_contains($r->url(), $mainPrefix) && str_ends_with($r->url(), '/approveChatJoinRequest') && ($r->data()['user_id'] ?? null) === 820);
 
-        $pushProject([
-            'update_id' => 17,
+        $push([
+            'update_id' => 917,
             'chat_join_request' => [
                 'chat' => ['id' => -100111222333],
                 'from' => ['id' => 821],
                 'invite_link' => ['invite_link' => 'https://t.me/+inv_100111222333'],
             ],
         ]);
-        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/declineChatJoinRequest') && ($r->data()['user_id'] ?? null) === 821);
+        Http::assertSent(fn ($r) => str_contains($r->url(), $mainPrefix) && str_ends_with($r->url(), '/declineChatJoinRequest') && ($r->data()['user_id'] ?? null) === 821);
 
         // Deleting group resource cleans up bot_courses, bot_managed_access, and bot_managed_chats
         $push($this->telegramCallback(575, "p{$projectId}|del_course:{$groupCourseId}", 28));

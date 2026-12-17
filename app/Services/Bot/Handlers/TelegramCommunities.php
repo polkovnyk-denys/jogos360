@@ -11,13 +11,14 @@ trait TelegramCommunities
 {
     private function validateChat(string $chat): string
     {
-        if (! $this->hasBot() || ! preg_match('/^(?:-[1-9][0-9]{1,17}|@[A-Za-z0-9_]{4,32})$/D', $chat)) {
+        if (! $this->hasCommunityBot() || ! preg_match('/^(?:-[1-9][0-9]{1,17}|@[A-Za-z0-9_]{4,32})$/D', $chat)) {
             return '';
         }
+        $api = $this->communityApi();
         try {
-            $info = ($this->api)('getChat', ['chat_id' => $chat[0] === '@' ? $chat : (int) $chat]);
-            $me = ($this->api)('getMe');
-            $member = ($this->api)('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
+            $info = $api('getChat', ['chat_id' => $chat[0] === '@' ? $chat : (int) $chat]);
+            $me = $api('getMe');
+            $member = $api('getChatMember', ['chat_id' => $info['id'], 'user_id' => $me['id']]);
             if (in_array($info['type'] ?? '', ['group', 'supergroup', 'channel'], true)
                 && in_array($member['status'] ?? '', ['administrator', 'creator'], true)
                 && (($member['status'] ?? '') === 'creator'
@@ -40,9 +41,9 @@ trait TelegramCommunities
         if ($invite !== '') {
             return $invite;
         }
-        if ($this->hasBot()) {
+        if ($this->hasCommunityBot()) {
             try {
-                $link = ($this->api)('createChatInviteLink', ['chat_id' => $chat, 'name' => 'Jogos', 'creates_join_request' => true]);
+                $link = ($this->communityApi())('createChatInviteLink', ['chat_id' => $chat, 'name' => 'Jogos', 'creates_join_request' => true]);
                 $invite = (string) ($link['invite_link'] ?? '');
             } catch (TelegramError $exception) {
                 if (! in_array($exception->getCode(), [400, 403], true)) {
@@ -63,10 +64,10 @@ trait TelegramCommunities
         return $invite;
     }
 
-    /** Reply with the current group/supergroup/channel numeric ID when an admin posts /get_id. */
+    /** Reply with the current group/supergroup/channel numeric ID when an authorized seller or admin posts /get_id. */
     private function handleCommunityGetIdCommand(array $post): void
     {
-        if (! $this->hasBot()) {
+        if ($this->communityApi !== null || ! $this->hasCommunityBot()) {
             return;
         }
         $chat = $post['chat'] ?? null;
@@ -79,24 +80,23 @@ trait TelegramCommunities
         if (! preg_match('/^\/get_id(?:@([A-Za-z0-9_]{4,32}))?(?:\s|$)/iD', $rawText, $match)) {
             return;
         }
-        if (isset($match[1]) && $match[1] !== '' && strcasecmp($match[1], $this->botUsername()) !== 0) {
+        $api = $this->communityApi();
+        if (isset($match[1]) && $match[1] !== '' && strcasecmp($match[1], $this->communityBotUsername()) !== 0) {
             return;
         }
         if ($chatType !== 'channel') {
             $senderId = $post['from']['id'] ?? null;
             $senderChatId = $post['sender_chat']['id'] ?? null;
-            if ($senderChatId !== $chatId && (! is_int($senderId) || ! in_array($senderId, $this->admins, true))) {
-                if (! is_int($senderId)) {
-                    return;
-                }
-                $member = ($this->api)('getChatMember', ['chat_id' => $chatId, 'user_id' => $senderId]);
-                if (! in_array($member['status'] ?? '', ['administrator', 'creator'], true)) {
-                    return;
-                }
+            if ($senderChatId === $chatId || ! is_int($senderId) || ! $this->isPlatformSellerOrAdmin($senderId)) {
+                return;
+            }
+            $member = $api('getChatMember', ['chat_id' => $chatId, 'user_id' => $senderId]);
+            if (! in_array($member['status'] ?? '', ['administrator', 'creator'], true)) {
+                return;
             }
         }
         $idText = (string) $chatId;
-        ($this->api)('sendMessage', array_filter([
+        $api('sendMessage', array_filter([
             'chat_id' => $chatId,
             'text' => $idText,
             'entities' => [['offset' => 0, 'length' => strlen($idText), 'type' => 'code']],
@@ -146,14 +146,22 @@ trait TelegramCommunities
 
     private function joinRequest(array $request): void
     {
-        $chat = $request['chat']['id'];
-        $user = $request['from']['id'];
+        $chat = $request['chat']['id'] ?? null;
+        $user = $request['from']['id'] ?? null;
         $invite = $request['invite_link']['invite_link'] ?? '';
-        if (! $this->row('SELECT 1 FROM {{read:managed_chats}} WHERE chat_id = ? AND invite = ?', [$chat, $invite])) {
+        if (! is_int($chat) || ! is_int($user) || $invite === '') {
             return;
         }
+        if (! $this->row('SELECT 1 FROM {{read:managed_chats}} WHERE chat_id = ? AND invite = ?', [$chat, $invite])) {
+            if ($this->joinRequestResolver !== null) {
+                ($this->joinRequestResolver)($request);
+            }
+
+            return;
+        }
+        $api = $this->communityApi();
         if (! $this->chatAccess($user, $chat)) {
-            ($this->api)('declineChatJoinRequest', ['chat_id' => $chat, 'user_id' => $user]);
+            $api('declineChatJoinRequest', ['chat_id' => $chat, 'user_id' => $user]);
 
             return;
         }
@@ -162,12 +170,13 @@ trait TelegramCommunities
              ON CONFLICT(store_id, user_id, chat_id) DO UPDATE SET state = excluded.state",
             [$user, $chat],
         );
-        ($this->api)('approveChatJoinRequest', ['chat_id' => $chat, 'user_id' => $user]);
+        $api('approveChatJoinRequest', ['chat_id' => $chat, 'user_id' => $user]);
         $this->query("UPDATE bot_managed_members SET state = 'joined' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?", [$user, $chat]);
     }
 
     private function expireManagedMembers(): void
     {
+        $api = $this->communityApi();
         $members = $this->query(
             "SELECT * FROM {{read:managed_members:m}} WHERE state IN ('banning', 'banned') OR NOT EXISTS (
                  SELECT 1 FROM {{read:managed_access:g}} JOIN {{read:active_access:a}} USING (user_id, course_id)
@@ -179,7 +188,7 @@ trait TelegramCommunities
             try {
                 if ($member['state'] !== 'banned' && ! $this->chatAccess($member['user_id'], $member['chat_id'])) {
                     if ($member['state'] === 'pending') {
-                        $status = ($this->api)('getChatMember', $params)['status'] ?? '';
+                        $status = $api('getChatMember', $params)['status'] ?? '';
                         if (! in_array($status, ['member', 'restricted'], true)) {
                             $this->query('DELETE FROM bot_managed_members WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?', array_values($params));
 
@@ -188,10 +197,10 @@ trait TelegramCommunities
                     }
                     $this->query("UPDATE bot_managed_members SET state = 'banning' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?",
                         [$member['user_id'], $member['chat_id']]);
-                    ($this->api)('banChatMember', $params);
+                    $api('banChatMember', $params);
                     $this->query("UPDATE bot_managed_members SET state = 'banned' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?", array_values($params));
                 }
-                ($this->api)('unbanChatMember', $params + ['only_if_banned' => true]);
+                $api('unbanChatMember', $params + ['only_if_banned' => true]);
                 $this->query('DELETE FROM bot_managed_members WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?', [$member['user_id'], $member['chat_id']]);
             } catch (TelegramError $exception) {
                 error_log($exception->getMessage());

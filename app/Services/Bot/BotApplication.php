@@ -58,6 +58,23 @@ final class BotApplication
             (string) config('bot.terms_url'), $this->timezone, allowProjects: true,
             checkoutConfig: BotConfig::checkout('main'),
             sellerOnboarding: fn (int $user, string $locale) => $this->projects()->startSellerSession($user, $locale),
+            joinRequestResolver: function (array $request): void {
+                $chat = $request['chat']['id'] ?? null;
+                $invite = $request['invite_link']['invite_link'] ?? '';
+                if (! is_int($chat) || $invite === '') {
+                    return;
+                }
+                $project = StoreDatabase::platform()->query(
+                    'SELECT p.* FROM bot_managed_chats c
+                     JOIN bot_projects p ON p.id = c.store_id
+                     WHERE c.store_id > 0 AND c.chat_id = ? AND c.invite = ? AND p.enabled = 1
+                     ORDER BY c.store_id DESC LIMIT 1',
+                    [$chat, $invite],
+                )->fetch();
+                if ($project) {
+                    $this->projects()->bot($project)->handleCommunityJoinRequest($request);
+                }
+            },
         );
     }
 

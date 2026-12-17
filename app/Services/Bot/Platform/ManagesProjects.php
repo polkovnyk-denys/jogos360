@@ -130,6 +130,20 @@ trait ManagesProjects
                     $api('setWebhook', ['url' => $expectedUrl, 'secret_token' => $project['secret'], 'allowed_updates' => BotConfig::UPDATES, 'max_connections' => 1]);
                 }
             } : null,
+            communityApi: ($this->controller)(...),
+            communityWebhookSync: $managed && BotConfig::https($this->url) && strpbrk($this->url, '?#') === false ? function (): void {
+                $info = ($this->controller)('getWebhookInfo');
+                $currentUrl = (string) ($info['url'] ?? '');
+                $allowed = is_array($info['allowed_updates'] ?? null) ? $info['allowed_updates'] : [];
+                if ($currentUrl === $this->url && ! in_array('channel_post', $allowed, true)) {
+                    ($this->controller)('setWebhook', [
+                        'url' => $this->url,
+                        'secret_token' => BotConfig::webhookSecret(),
+                        'allowed_updates' => BotConfig::UPDATES,
+                        'max_connections' => 1,
+                    ]);
+                }
+            } : null,
         );
     }
 
