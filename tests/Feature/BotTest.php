@@ -1841,7 +1841,7 @@ final class BotTest extends TestCase
         $resCard = $lastFor(401);
         $this->assertStringStartsWith("Основной курс\n\nРесурс #1", $resCard['text']);
         $this->assertSame(['➕ Добавить Урок/Товар'], array_column($resCard['reply_markup']['inline_keyboard'][0], 'text'));
-        $this->assertSame(['✏️ Редактировать уроки'], array_column($resCard['reply_markup']['inline_keyboard'][1], 'text'));
+        $this->assertSame(['✏️ Редактировать материалы'], array_column($resCard['reply_markup']['inline_keyboard'][1], 'text'));
         $this->assertSame(['📝 Название', '📄 Описание'], array_column($resCard['reply_markup']['inline_keyboard'][2], 'text'));
         $this->assertSame(['⚡ Действия ресурса', '⛔ Удалить'], array_column($resCard['reply_markup']['inline_keyboard'][3], 'text'));
         $resKeyboard = $resCard['reply_markup']['inline_keyboard'];
