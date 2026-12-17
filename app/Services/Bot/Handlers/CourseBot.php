@@ -343,7 +343,7 @@ final class CourseBot
                 'cb_msgs', 'cb_msg_slot', 'cb_msg_edit', 'cb_msg_reset', 'cb_msg_del_media', 'cb_msg_preview', 'cb_msg_toggle',
                 'cb_msg_delay', 'cb_msg_delay_set', 'cb_msg_required',
                 'cb_utm', 'cb_utm_new', 'cb_utm_target', 'cb_utm_info', 'cb_utm_del',
-                'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_toggle', 'cb_form_del',
+                'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_media', 'cb_form_del_media', 'cb_form_preview', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_toggle', 'cb_form_del',
                 'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_res', 'cb_sub_pick', 'cb_sub_del',
                 'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs', 'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
@@ -603,7 +603,7 @@ final class CourseBot
             $session = json_decode($session['data'], true, flags: JSON_THROW_ON_ERROR);
             $content = null;
             if (($session['type'] === 'lesson' && $session['step'] === 'content')
-                || in_array($session['type'], ['custom_msg', 'prod_media', 'prod_notify_msg', 'ps_media'], true)) {
+                || in_array($session['type'], ['custom_msg', 'prod_media', 'prod_notify_msg', 'ps_media', 'form_media'], true)) {
                 $content = $this->lessonContent($message);
                 if ($content && $content[1] !== null) {
                     if ($this->control !== null && ! $this->hasBot()) {

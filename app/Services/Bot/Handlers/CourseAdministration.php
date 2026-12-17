@@ -189,6 +189,9 @@ trait CourseAdministration
             'cb_forms' => $this->formsList($user, min($id, 1_000_000)),
             'cb_form_new' => $this->beginFormCreate($user),
             'cb_form_info' => $this->formInfo($user, $id),
+            'cb_form_media' => $this->beginFormMedia($user, $id),
+            'cb_form_del_media' => $this->deleteFormMedia($user, $id),
+            'cb_form_preview' => $this->previewForm($user, $id),
             'cb_form_q_text' => $this->beginFormQuestion($user, $id, 'text'),
             'cb_form_q_choice' => $this->beginFormQuestion($user, $id, 'choice'),
             'cb_form_stats' => $this->formStats($user, $argument),
@@ -725,6 +728,7 @@ trait CourseAdministration
             'promo' => fn () => $this->promoInput($user, $session, $text),
             'donate_amounts' => fn () => $this->saveDonateAmounts($user, $text),
             'form_create' => fn () => $this->saveNewForm($user, $text),
+            'form_media' => fn () => $this->saveFormMedia($user, $session, $message, $content),
             'form_question' => fn () => $this->formQuestionInput($user, $session, $text),
             default => null,
         };

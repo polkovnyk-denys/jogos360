@@ -7835,6 +7835,124 @@ final class BotTest extends TestCase
         $this->assertDatabaseHas('bot_form_submissions', ['store_id' => $projectId, 'form_id' => $readyFormId, 'user_id' => 881]);
     }
 
+    public function test_forms_support_media_upload_preview_and_buyer_delivery(): void
+    {
+        Http::swap(new Factory());
+        Http::fake([
+            'api.telegram.org/bot990:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 990, 'username' => 'form_media_bot', 'is_bot' => true]]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/form_cover.jpg', 'file_size' => 16],
+            ]),
+            'api.telegram.org/file/bot123:example_key/photos/form_cover.jpg' => Http::response('form-cover-bytes', 200),
+            'api.telegram.org/bot990:*/sendPhoto' => Http::response([
+                'ok' => true, 'result' => ['message_id' => 81, 'photo' => [['file_id' => 'project_form_photo_id']]],
+            ]),
+            'api.telegram.org/bot990:*/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/proj_form_cover.jpg', 'file_size' => 16],
+            ]),
+            'api.telegram.org/file/bot990:*/photos/proj_form_cover.jpg' => Http::response('proj-cover-bytes', 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(598, '/start', 1));
+        $push($this->telegramCallback(598, 'set_language:ru', 2));
+        $push($this->telegramCallback(598, 'connect_project', 3));
+        $push($this->message(598, 'Forms Media Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Forms Media Studio')->value('id');
+        $push($this->telegramCallback(598, "p{$projectId}|connect_bot", 5));
+        $push($this->message(598, '990:form_media_bot_secret_token', 6));
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 7));
+        $push($this->message(598, 'Анкета медиа', 8));
+        $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->where('title', 'Анкета медиа')->value('id');
+        $card = $lastFor(598);
+        $this->assertStringContainsString('Медиа: Нет', $card['text']);
+        $cardBtns = $buttonsMap($card);
+        $this->assertSame("p{$projectId}|cb_form_media:{$formId}", $cardBtns['💿 Добавить медиа'] ?? null);
+        $this->assertSame("p{$projectId}|cb_form_preview:{$formId}", $cardBtns['🖥️ Предпросмотр'] ?? null);
+
+        // Preview before adding questions shows header + empty notice + Back button
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_preview:{$formId}", 9));
+        $emptyPreview = $lastFor(598);
+        $this->assertStringContainsString("Анкета медиа\n\nВопросы ещё не добавлены.", $emptyPreview['text']);
+        $this->assertSame("p{$projectId}|cb_form_info:{$formId}", $buttonsMap($emptyPreview)['← Назад'] ?? null);
+
+        // Add media prompt rejects plain text, accepts photo and transfers file_id to project bot
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_media:{$formId}", 10));
+        $this->assertStringContainsString('Отправьте фото, видео, анимацию, аудио или документ для формы.', $lastFor(598)['text']);
+        $push($this->message(598, 'не медиа', 11));
+        $this->assertStringContainsString('Отправьте фото, видео, анимацию, аудио или документ.', $lastFor(598)['text']);
+
+        $push(['update_id' => 12, 'message' => [
+            'message_id' => 12, 'chat' => ['id' => 598, 'type' => 'private'], 'date' => time(),
+            'photo' => [['file_id' => 'ctrl_form_photo_id', 'width' => 800, 'height' => 600]],
+        ]]);
+        $this->assertDatabaseHas('bot_forms', [
+            'store_id' => $projectId, 'id' => $formId, 'media_kind' => 'photo', 'file_id' => 'project_form_photo_id',
+        ]);
+        $updatedCard = $lastFor(598);
+        $this->assertStringContainsString('Медиа: Фото', $updatedCard['text']);
+        $this->assertSame("p{$projectId}|cb_form_del_media:{$formId}", $buttonsMap($updatedCard)['💿 Удалить медиа'] ?? null);
+
+        // Add choice + text questions and verify preview renders transferred media with Q1 buttons
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_choice:{$formId}", 13));
+        $push($this->message(598, 'Любимый формат?', 14));
+        $push($this->message(598, "Видео\nТекст", 15));
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_text:{$formId}", 16));
+        $push($this->message(598, 'Ваш комментарий?', 17));
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_preview:{$formId}", 18));
+        Http::assertSent(function ($request) use ($projectId, $formId): bool {
+            if (! str_ends_with($request->url(), '/bot'.config('bot.bot_token').'/sendPhoto')) {
+                return false;
+            }
+            $body = $request->body();
+
+            return str_contains($body, "Анкета медиа\n\nЛюбимый формат?")
+                && str_contains($body, 'Видео')
+                && str_contains($body, "p{$projectId}|cb_form_info:{$formId}");
+        });
+
+        // Buyer starting the form receives Q1 with photo, then Q2 as text without repeating media
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(890, "/start form_{$formId}", 1));
+        $buyerBot($this->telegramCallback(890, 'set_language:ru', 2));
+        $buyerQ1 = Http::recorded(fn ($r) => str_contains($r->url(), '/bot990:') && str_ends_with($r->url(), '/sendPhoto') && ($r->data()['chat_id'] ?? null) === 890)->last()[0]->data();
+        $this->assertSame('project_form_photo_id', $buyerQ1['photo'] ?? null);
+        $this->assertSame("Анкета медиа\n\nЛюбимый формат?", $buyerQ1['caption'] ?? null);
+        $this->assertSame('form_ans:0', $buyerQ1['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+
+        $buyerBot($this->telegramCallback(890, 'form_ans:0', 3));
+        $buyerQ2 = $lastFor(890);
+        $this->assertSame("Анкета медиа\n\nВаш комментарий?", $buyerQ2['text']);
+
+        // Delete media resets form card back to "Медиа: нет"
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_del_media:{$formId}", 19));
+        $this->assertDatabaseHas('bot_forms', ['store_id' => $projectId, 'id' => $formId, 'media_kind' => null, 'file_id' => null]);
+        $this->assertStringContainsString('Медиа: Нет', $lastFor(598)['text']);
+    }
+
     private function enableServiceNotifications(): void
     {
         config(['bot.service_bot_token' => '777:service_token', 'bot.service_chat_id' => '-1001234567890']);

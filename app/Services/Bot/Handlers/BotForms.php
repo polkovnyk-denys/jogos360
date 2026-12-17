@@ -84,6 +84,8 @@ trait BotForms
             'questions' => count($questions),
             'submissions' => $submissions,
             'link' => $link,
+        ])."\n".$this->adminUi($user, 'form_media_line', [
+            'media' => $this->productMediaLabel($user, $form['media_kind'] ?? null),
         ]);
         if ($questions !== []) {
             $text .= "\n\n".$this->adminUi($user, 'form_questions_hdr');
@@ -92,12 +94,80 @@ trait BotForms
                 $text .= "\n".($index + 1).". [{$kind}] ".$question['prompt'];
             }
         }
+        $hasMedia = ($form['media_kind'] ?? '') !== '' && ($form['file_id'] ?? '') !== '';
+        $mediaBtn = $hasMedia
+            ? $this->button($this->adminUi($user, 'btn_prod_media_del'), "cb_form_del_media:{$id}")
+            : $this->button($this->adminUi($user, 'btn_prod_media_add'), "cb_form_media:{$id}");
         $this->send($user, $text, [
             [$this->button($this->adminUi($user, 'btn_form_q_text'), "cb_form_q_text:{$id}"), $this->button($this->adminUi($user, 'btn_form_q_choice'), "cb_form_q_choice:{$id}")],
+            [$mediaBtn, $this->button($this->adminUi($user, 'btn_prod_preview'), "cb_form_preview:{$id}")],
             [$this->button($this->adminUi($user, 'btn_form_stats'), "cb_form_stats:{$id}.0")],
             [$this->button($this->adminUi($user, $form['enabled'] ? 'btn_disable' : 'btn_enable'), "cb_form_toggle:{$id}"), $this->button($this->adminUi($user, 'btn_delete'), "cb_form_del:{$id}")],
             [$this->button($this->adminUi($user, 'btn_to_forms'), 'cb_forms:0')],
         ]);
+    }
+
+    private function beginFormMedia(int $user, int $id): void
+    {
+        if (! $this->row('SELECT 1 FROM {{read:forms}} WHERE id = ?', [$id])) {
+            return;
+        }
+        if (! $this->hasBot()) {
+            $this->send($user, $this->adminUi($user, 'bot_required_for_media'));
+
+            return;
+        }
+        $this->saveSession($user, ['type' => 'form_media', 'form_id' => $id]);
+        $this->send($user, $this->adminUi($user, 'form_media_prompt'), [
+            [$this->button($this->adminUi($user, 'btn_cancel'), "cb_form_info:{$id}")],
+        ]);
+    }
+
+    private function saveFormMedia(int $user, array $session, array $message, ?array $content = null): void
+    {
+        $id = (int) ($session['form_id'] ?? 0);
+        if (! $this->row('SELECT 1 FROM {{read:forms}} WHERE id = ?', [$id])) {
+            $this->saveSession($user, null);
+
+            return;
+        }
+        $content ??= $this->lessonContent($message);
+        if ($content === null || $content[0] === 'text' || ! is_string($content[1]) || $content[1] === '') {
+            $this->send($user, $this->adminUi($user, 'prod_media_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel'), "cb_form_info:{$id}")],
+            ]);
+
+            return;
+        }
+        [$kind, $fileId] = $content;
+        $this->query('UPDATE bot_forms SET media_kind = ?, file_id = ? WHERE {{store}} = store_id AND id = ?', [$kind, $fileId, $id]);
+        $this->saveSession($user, null);
+        $this->formInfo($user, $id);
+    }
+
+    private function deleteFormMedia(int $user, int $id): void
+    {
+        $this->query('UPDATE bot_forms SET media_kind = NULL, file_id = NULL WHERE {{store}} = store_id AND id = ?', [$id]);
+        $this->formInfo($user, $id);
+    }
+
+    private function previewForm(int $user, int $id): void
+    {
+        $form = $this->row('SELECT * FROM {{read:forms}} WHERE id = ?', [$id]);
+        if (! $form) {
+            return;
+        }
+        $questions = $this->query('SELECT * FROM {{read:form_questions}} WHERE form_id = ? ORDER BY position, id', [$id])->fetchAll();
+        $backAction = "cb_form_info:{$id}";
+        if ($questions !== []) {
+            $question = $questions[0];
+            $body = "{$form['title']}\n\n{$question['prompt']}";
+            $buttons = $this->buildFormQuestionButtons($user, $question, $backAction);
+        } else {
+            $body = "{$form['title']}\n\n".$this->adminUi($user, 'form_preview_empty');
+            $buttons = [[$this->button($this->adminUi($user, 'btn_back'), $backAction)]];
+        }
+        $this->deliverFormScreen($user, $form, $body, $buttons, preview: true);
     }
 
     private function beginFormQuestion(int $user, int $formId, string $kind): void
@@ -253,20 +323,50 @@ trait BotForms
         }
         $state = ['type' => 'form', 'form_id' => $formId, 'index' => 0, 'answers' => []];
         $this->saveSubscriberState($user, $state);
-        $this->sendFormQuestion($user, $form, $questions[0]);
+        $this->sendFormQuestion($user, $form, $questions[0], showMedia: true);
     }
 
-    private function sendFormQuestion(int $user, array $form, array $question): void
+    private function buildFormQuestionButtons(int $user, array $question, ?string $previewBackAction = null): array
     {
         $buttons = [];
         if ($question['kind'] === 'choice') {
             $options = json_decode((string) $question['options'], true) ?: [];
             foreach ($options as $idx => $label) {
-                $buttons[] = [$this->button($label, "form_ans:{$idx}")];
+                $buttons[] = [$this->button($label, $previewBackAction ?? "form_ans:{$idx}")];
             }
         }
-        $buttons[] = [$this->button($this->ui($user, 'cancel'), 'cancel_form')];
-        $this->send($user, "{$form['title']}\n\n{$question['prompt']}", $buttons);
+        $buttons[] = $previewBackAction !== null
+            ? [$this->button($this->adminUi($user, 'btn_back'), $previewBackAction)]
+            : [$this->button($this->ui($user, 'cancel'), 'cancel_form')];
+
+        return $buttons;
+    }
+
+    private function deliverFormScreen(int $user, array $form, string $body, array $buttons, bool $preview = false): void
+    {
+        if (($form['media_kind'] ?? '') !== '' && ($form['file_id'] ?? '') !== '' && $this->hasBot()) {
+            if ($preview) {
+                $this->sendPreviewMaterial($user, $form['media_kind'], $form['file_id'], $body, $buttons);
+
+                return;
+            }
+            $this->sendMaterial($user, $form['media_kind'], $form['file_id'], $body, $buttons, protected: $this->protectContentEnabled());
+
+            return;
+        }
+        $this->send($user, $body, $buttons);
+    }
+
+    private function sendFormQuestion(int $user, array $form, array $question, bool $showMedia = false): void
+    {
+        $buttons = $this->buildFormQuestionButtons($user, $question);
+        $body = "{$form['title']}\n\n{$question['prompt']}";
+        if ($showMedia) {
+            $this->deliverFormScreen($user, $form, $body, $buttons);
+
+            return;
+        }
+        $this->send($user, $body, $buttons);
     }
 
     private function submitFormChoice(int $user, string $argument): void
