@@ -1195,11 +1195,25 @@ final class BotTest extends TestCase
         $this->assertSame('Освоить воронку', $answers[1]['answer']);
 
         $push($this->telegramCallback(17, 'cb_form_stats:1.0', 12));
-        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
-            && $request['chat_id'] === 17
-            && str_contains($request['text'], 'Всего прохождений: 1')
-            && str_contains($request['text'], 'Профи: 1 (100%)')
-            && str_contains($request['text'], 'Освоить воронку'));
+        $statsMessage = Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === 17)->last()[0]->data();
+        $this->assertStringContainsString("Анкета ученика\n\nВсего прохождений: 1", $statsMessage['text']);
+        $this->assertStringContainsString('Профи: 1 (100%)', $statsMessage['text']);
+        $this->assertStringContainsString('Освоить воронку', $statsMessage['text']);
+        $quotes = array_values(array_filter($statsMessage['entities'] ?? [], static fn (array $e): bool => $e['type'] === 'blockquote'));
+        $this->assertCount(1, $quotes);
+        $utf16 = mb_convert_encoding($statsMessage['text'], 'UTF-16BE', 'UTF-8');
+        $quotedText = mb_convert_encoding(substr($utf16, $quotes[0]['offset'] * 2, $quotes[0]['length'] * 2), 'UTF-8', 'UTF-16BE');
+        $this->assertStringContainsString('Ваш уровень?', $quotedText);
+        $this->assertStringContainsString('Профи', $quotedText);
+        $this->assertStringContainsString('Освоить воронку', $quotedText);
+        $this->assertSame('cb_form_export:1', $statsMessage['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+        Http::assertNotSent(fn ($r) => str_ends_with($r->url(), '/sendDocument'));
+
+        $push($this->telegramCallback(17, 'cb_form_export:1', 13));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/sendDocument')
+            && $r->isMultipart()
+            && str_contains($r->body(), 'form_1_responses.txt')
+            && str_contains($r->body(), 'Освоить воронку'));
     }
 
     public function test_bot_messages_support_all_13_slots_media_documents_links_preview_reset_and_selling_language(): void
@@ -7860,31 +7874,6 @@ final class BotTest extends TestCase
         $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
         $buttonsMap = static function (array $msg): array {
             $map = [];
-            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
-                foreach ($row as $btn) {
-                    if (isset($btn['callback_data'])) {
-                        $map[$btn['text']] = $btn['callback_data'];
-                    }
-                }
-            }
-
-            return $map;
-        };
-
-        $push($this->message(598, '/start', 1));
-        $push($this->telegramCallback(598, 'set_language:ru', 2));
-        $push($this->telegramCallback(598, 'connect_project', 3));
-        $push($this->message(598, 'Forms Media Studio', 4));
-        $projectId = (int) DB::table('bot_projects')->where('name', 'Forms Media Studio')->value('id');
-        $push($this->telegramCallback(598, "p{$projectId}|connect_bot", 5));
-        $push($this->message(598, '990:form_media_bot_secret_token', 6));
-
-        $push($this->telegramCallback(598, "p{$projectId}|cb_forms:0", 20));
-        $formsScreen = $lastFor(598);
-        $this->assertStringContainsString('Формы нужны для сбора заявок, анкет, обратной связи и опросов', $formsScreen['text']);
-        $this->assertStringContainsString('Как использовать:', $formsScreen['text']);
-
-        $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 7));
         $push($this->message(598, 'Анкета медиа', 8));
         $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->where('title', 'Анкета медиа')->value('id');
         $card = $lastFor(598);
@@ -7964,6 +7953,99 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(598, "p{$projectId}|cb_form_del_media:{$formId}", 19));
         $this->assertDatabaseHas('bot_forms', ['store_id' => $projectId, 'id' => $formId, 'media_kind' => null, 'file_id' => null]);
         $this->assertStringContainsString('Медиа: Нет', $lastFor(598)['text']);
+    }
+
+    public function test_managed_form_analytics_renders_quotes_and_exports_txt_for_100_responses(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+
+        $push($this->message(598, '/start', 1));
+        $push($this->telegramCallback(598, 'set_language:ru', 2));
+        $push($this->telegramCallback(598, 'connect_project', 3));
+        $push($this->message(598, 'Мой опрос', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Мой опрос')->value('id');
+        $push($this->telegramCallback(598, "p{$projectId}|connect_bot", 21));
+        $push($this->message(598, '991:forms_demo_secret_token', 22));
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 5));
+        $push($this->message(598, 'Большая анкета 🚀', 6));
+        $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->value('id');
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_choice:{$formId}", 7));
+        $push($this->message(598, 'Ваш тариф?', 8));
+        $push($this->message(598, "Базовый\nПремиум", 9));
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_text:{$formId}", 10));
+        $push($this->message(598, 'Подробный комментарий', 11));
+
+        $qIds = DB::table('bot_form_questions')
+            ->where('store_id', $projectId)->where('form_id', $formId)->orderBy('position')->pluck('id')->all();
+
+        $now = time();
+        for ($i = 1; $i <= 100; $i++) {
+            $uid = 5000 + $i;
+            DB::table('bot_subscribers')->insert([
+                'store_id' => $projectId,
+                'user_id' => $uid,
+                'lang' => 'ru',
+                'username' => "user{$i}",
+                'first_name' => "Клиент {$i}",
+            ]);
+            DB::table('bot_form_submissions')->insert([
+                'store_id' => $projectId,
+                'id' => $i,
+                'form_id' => $formId,
+                'user_id' => $uid,
+                'answers' => json_encode([
+                    ['question_id' => $qIds[0], 'prompt' => 'Ваш тариф?', 'answer' => $i % 2 === 0 ? 'Премиум' : 'Базовый'],
+                    ['question_id' => $qIds[1], 'prompt' => 'Подробный комментарий', 'answer' => "Развёрнутый фидбек участника номер {$i} 🎯 с деталями"],
+                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                'submitted_at' => $now - (100 - $i) * 60,
+            ]);
+        }
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_stats:{$formId}.0", 12));
+        $page0 = $lastFor(598);
+        $this->assertLessThanOrEqual(4096, strlen(mb_convert_encoding($page0['text'], 'UTF-16BE', 'UTF-8')) / 2);
+        $this->assertStringContainsString('Всего прохождений: 100', $page0['text']);
+        $this->assertStringContainsString('Базовый: 50 (50%)', $page0['text']);
+        $this->assertStringContainsString('Премиум: 50 (50%)', $page0['text']);
+        $this->assertStringContainsString('.txt', $page0['text']);
+        $this->assertStringContainsString('#100 · ID 5100 · Клиент 100 (@user100)', $page0['text']);
+
+        // Every quote entity strictly slices valid respondent Q&A content in UTF-16 coordinates
+        $quotes = array_values(array_filter($page0['entities'] ?? [], static fn (array $e): bool => $e['type'] === 'blockquote'));
+        $this->assertNotEmpty($quotes);
+        $utf16 = mb_convert_encoding($page0['text'], 'UTF-16BE', 'UTF-8');
+        $firstQuote = mb_convert_encoding(substr($utf16, $quotes[0]['offset'] * 2, $quotes[0]['length'] * 2), 'UTF-8', 'UTF-16BE');
+        $this->assertStringContainsString('1. Ваш тариф?', $firstQuote);
+        $this->assertStringContainsString('Развёрнутый фидбек участника номер 100 🎯 с деталями', $firstQuote);
+
+        $flatCallbacks = array_map(
+            static fn (array $btn): string => $btn['callback_data'],
+            array_merge(...$page0['reply_markup']['inline_keyboard']),
+        );
+        $this->assertContains("p{$projectId}|cb_form_stats:{$formId}.1", $flatCallbacks);
+        $this->assertContains("p{$projectId}|cb_form_export:{$formId}", $flatCallbacks);
+
+        // Overflow auto-sends complete .txt report via controller bot containing all 100 answers
+        $docs = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot'.config('bot.bot_token').'/sendDocument') && $r->isMultipart());
+        $this->assertCount(1, $docs);
+        $docBody = $docs->first()[0]->body();
+        $this->assertStringContainsString("form_{$formId}_responses.txt", $docBody);
+        $this->assertStringContainsString('#100 · ID 5100 · Клиент 100 (@user100)', $docBody);
+        $this->assertStringContainsString('#1 · ID 5001 · Клиент 1 (@user1)', $docBody);
+        $this->assertStringContainsString('Развёрнутый фидбек участника номер 1 🎯 с деталями', $docBody);
+
+        // Opening page 1 paginates cleanly without re-sending duplicate .txt file
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_stats:{$formId}.1", 13));
+        $page1 = $lastFor(598);
+        $this->assertLessThanOrEqual(4096, strlen(mb_convert_encoding($page1['text'], 'UTF-16BE', 'UTF-8')) / 2);
+        $this->assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendDocument')));
+
+        // Manual export button triggers a fresh .txt download anytime
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_export:{$formId}", 14));
+        $this->assertCount(2, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendDocument')));
     }
 
     private function enableServiceNotifications(): void

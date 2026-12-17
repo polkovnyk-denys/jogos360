@@ -343,7 +343,7 @@ final class CourseBot
                 'cb_msgs', 'cb_msg_slot', 'cb_msg_edit', 'cb_msg_reset', 'cb_msg_del_media', 'cb_msg_preview', 'cb_msg_toggle',
                 'cb_msg_delay', 'cb_msg_delay_set', 'cb_msg_required',
                 'cb_utm', 'cb_utm_new', 'cb_utm_target', 'cb_utm_info', 'cb_utm_del',
-                'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_media', 'cb_form_del_media', 'cb_form_preview', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_toggle', 'cb_form_del',
+                'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_media', 'cb_form_del_media', 'cb_form_preview', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_export', 'cb_form_toggle', 'cb_form_del',
                 'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_res', 'cb_sub_pick', 'cb_sub_del',
                 'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs', 'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
@@ -482,6 +482,24 @@ final class CourseBot
             $data['protect_content'] = true;
         }
         $this->sendOrReplace($user, 'sendMessage', $data, isMedia: false);
+    }
+
+    /** Send an in-memory text document directly into the active admin or user chat. */
+    private function sendDocumentBytes(
+        int $user,
+        string $fileName,
+        string $contents,
+        string $caption = '',
+        string $mime = 'text/plain; charset=UTF-8',
+    ): void {
+        $payload = [
+            'chat_id' => $user,
+            '_file' => ['field' => 'document', 'bytes' => $contents, 'name' => $fileName, 'mime' => $mime],
+        ];
+        if ($caption !== '') {
+            $payload['caption'] = mb_strimwidth($caption, 0, 1020, '…', 'UTF-8');
+        }
+        ($this->control ?? $this->api)('sendDocument', $payload);
     }
 
     private function button(string $text, string $action): array

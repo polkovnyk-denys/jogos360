@@ -195,6 +195,7 @@ trait CourseAdministration
             'cb_form_q_text' => $this->beginFormQuestion($user, $id, 'text'),
             'cb_form_q_choice' => $this->beginFormQuestion($user, $id, 'choice'),
             'cb_form_stats' => $this->formStats($user, $argument),
+            'cb_form_export' => $this->exportFormStatsTxt($user, $id),
             'cb_form_toggle' => $this->toggleForm($user, $id),
             'cb_form_del' => $this->deleteForm($user, $id),
             'cb_gift' => $this->giftSettingsMenu($user),

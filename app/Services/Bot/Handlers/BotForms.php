@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Bot\Handlers;
 
 use App\Services\Bot\BotConfig;
+use App\Services\Bot\Telegram\TelegramApi;
 
 trait BotForms
 {
@@ -262,9 +263,83 @@ trait BotForms
         }
         $formId = (int) $match[1];
         $page = (int) $match[2];
+        $report = $this->buildFormStatsReport($user, $formId);
+        if ($report === null) {
+            return;
+        }
+        if ($report['total'] === 0) {
+            $emptyText = $report['header']."\n\n".$this->adminUi($user, 'form_stats_empty');
+            $this->send(
+                $user,
+                $emptyText,
+                [[$this->button($this->adminUi($user, 'btn_to_form'), "cb_form_info:{$formId}")]],
+                entities: TelegramApi::boldHeadingEntities($emptyText),
+            );
+
+            return;
+        }
+
+        $maxMessageUtf16 = 3800;
+        $headerUtf16 = TelegramApi::utf16Length($report['header']);
+        $totalWithCardsUtf16 = $headerUtf16 + array_sum(array_column($report['cards'], 'utf16'));
+        $fitsSingle = $totalWithCardsUtf16 <= $maxMessageUtf16;
+
+        if ($fitsSingle) {
+            $head = $report['header'];
+            $pages = [$report['cards']];
+        } else {
+            $notice = "\n\n".$this->adminUi($user, 'form_stats_txt_notice', ['total' => $report['total']]);
+            $headBudget = max(200, 1800 - TelegramApi::utf16Length($notice));
+            $head = $this->trimToUtf16($report['header'], $headBudget).$notice;
+            $pages = $this->paginateFormCards($report['cards'], max(400, $maxMessageUtf16 - TelegramApi::utf16Length($head)), 10);
+        }
+
+        $pageCount = count($pages);
+        $page = min($page, max(0, $pageCount - 1));
+        $pageCards = $pages[$page] ?? [];
+        [$text, $entities] = $this->renderFormStatsPage($head, $pageCards, $maxMessageUtf16);
+
+        $keyboard = [];
+        if ($page > 0 || $page + 1 < $pageCount) {
+            $nav = [];
+            if ($page > 0) {
+                $nav[] = $this->button($this->adminUi($user, 'btn_back'), "cb_form_stats:{$formId}.".($page - 1));
+            }
+            if ($page + 1 < $pageCount) {
+                $nav[] = $this->button($this->adminUi($user, 'btn_next'), "cb_form_stats:{$formId}.".($page + 1));
+            }
+            $keyboard[] = $nav;
+        }
+        $keyboard[] = [$this->button($this->adminUi($user, 'btn_form_export_txt'), "cb_form_export:{$formId}")];
+        $keyboard[] = [$this->button($this->adminUi($user, 'btn_to_form'), "cb_form_info:{$formId}")];
+
+        $this->send($user, $text, $keyboard, entities: $entities);
+
+        if (! $fitsSingle && $page === 0) {
+            $this->sendFormStatsDocument($user, $report);
+        }
+    }
+
+    private function exportFormStatsTxt(int $user, int $formId): void
+    {
+        $report = $this->buildFormStatsReport($user, $formId);
+        if ($report === null) {
+            return;
+        }
+        if ($report['total'] === 0) {
+            $this->answerCallbackAlert($this->adminUi($user, 'form_stats_empty'));
+
+            return;
+        }
+        $this->sendFormStatsDocument($user, $report);
+    }
+
+    /** Load form analytics, poll counts, subscriber profiles, and formatted submission cards. */
+    private function buildFormStatsReport(int $user, int $formId): ?array
+    {
         $form = $this->row('SELECT * FROM {{read:forms}} WHERE id = ?', [$formId]);
         if (! $form) {
-            return;
+            return null;
         }
         $questions = $this->query('SELECT * FROM {{read:form_questions}} WHERE form_id = ? ORDER BY position, id', [$formId])->fetchAll();
         $allSubs = $this->query('SELECT * FROM {{read:form_submissions}} WHERE form_id = ? ORDER BY id DESC', [$formId])->fetchAll();
@@ -278,7 +353,7 @@ trait BotForms
             }
         }
         foreach ($allSubs as $sub) {
-            foreach (json_decode($sub['answers'], true) ?: [] as $entry) {
+            foreach (json_decode((string) $sub['answers'], true) ?: [] as $entry) {
                 $qId = $entry['question_id'] ?? null;
                 $ans = $entry['answer'] ?? null;
                 if ($qId !== null && is_string($ans) && isset($choiceTotals[$qId][$ans])) {
@@ -287,31 +362,177 @@ trait BotForms
             }
         }
 
-        $text = $this->adminUi($user, 'form_stats_header', ['title' => $form['title'], 'total' => $total]);
+        $header = $this->adminUi($user, 'form_stats_header', ['title' => $form['title'], 'total' => $total]);
         foreach ($questions as $question) {
             if ($question['kind'] === 'choice') {
-                $text .= "\n\n{$question['prompt']}";
+                $header .= "\n\n{$question['prompt']}";
                 foreach ($choiceTotals[$question['id']] as $opt => $count) {
                     $pct = $total > 0 ? (int) round($count * 100 / $total) : 0;
-                    $text .= "\n— {$opt}: {$count} ({$pct}%)";
+                    $header .= "\n— {$opt}: {$count} ({$pct}%)";
                 }
             }
         }
 
-        $limit = BotConfig::PAGE + 1;
-        $slice = array_slice($allSubs, $page * BotConfig::PAGE, $limit);
-        foreach (array_slice($slice, 0, BotConfig::PAGE) as $sub) {
-            $items = [];
-            foreach (json_decode($sub['answers'], true) ?: [] as $entry) {
-                $items[] = ($entry['prompt'] ?? '').': '.($entry['answer'] ?? '');
+        $subscribers = $this->loadSubscriberProfiles(array_column($allSubs, 'user_id'));
+        $cards = array_map(fn (array $sub): array => $this->formatFormSubmissionCard($user, $sub, $subscribers), $allSubs);
+
+        return [
+            'form' => $form,
+            'total' => $total,
+            'header' => $header,
+            'cards' => $cards,
+        ];
+    }
+
+    /** Batch-load subscriber usernames and first names for respondent attribution. */
+    private function loadSubscriberProfiles(array $userIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $userIds)));
+        $profiles = [];
+        foreach (array_chunk($ids, 200) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            $rows = $this->query(
+                "SELECT user_id, username, first_name FROM {{read:subscribers}} WHERE user_id IN ({$placeholders})",
+                $chunk,
+            )->fetchAll();
+            foreach ($rows as $row) {
+                $profiles[(int) $row['user_id']] = $row;
             }
-            $summary = mb_strimwidth(implode('; ', $items), 0, 160, '…');
-            $text .= "\n\n#{$sub['id']} · ID {$sub['user_id']}\n{$summary}";
         }
 
-        $this->send($user, mb_strimwidth($text, 0, 3900, '…'), $this->pages(
-            $user, [], "cb_form_stats:{$formId}.", $page, count($slice) === $limit, [$this->button($this->adminUi($user, 'btn_to_form'), "cb_form_info:{$formId}")], true,
-        ));
+        return $profiles;
+    }
+
+    /** Format a single submission into a metadata header and structured Q&A block for Quotes and .txt export. */
+    private function formatFormSubmissionCard(int $user, array $sub, array $subscribers): array
+    {
+        $uid = (int) $sub['user_id'];
+        $profile = $subscribers[$uid] ?? [];
+        $name = trim((string) ($profile['first_name'] ?? ''));
+        $username = ltrim(trim((string) ($profile['username'] ?? '')), '@');
+        $identity = match (true) {
+            $name !== '' && $username !== '' => "{$name} (@{$username})",
+            $username !== '' => "@{$username}",
+            $name !== '' => $name,
+            default => '',
+        };
+        $headerParts = ["#{$sub['id']}", "ID {$uid}"];
+        if ($identity !== '') {
+            $headerParts[] = $identity;
+        }
+        $submittedAt = (int) ($sub['submitted_at'] ?? 0);
+        if ($submittedAt > 0) {
+            $headerParts[] = $this->date($submittedAt, $user);
+        }
+        $header = implode(' · ', $headerParts);
+
+        $qaLines = [];
+        foreach (json_decode((string) $sub['answers'], true) ?: [] as $idx => $entry) {
+            $num = $idx + 1;
+            $prompt = trim((string) ($entry['prompt'] ?? ''));
+            $ans = trim((string) ($entry['answer'] ?? ''));
+            $ansText = $ans !== '' ? $ans : '—';
+            $qaLines[] = $prompt !== '' ? "{$num}. {$prompt}\n— {$ansText}" : "{$num}. {$ansText}";
+        }
+        $quote = $qaLines !== [] ? implode("\n", $qaLines) : '—';
+        $utf16 = 3 + TelegramApi::utf16Length($header) + TelegramApi::utf16Length($quote);
+
+        return ['header' => $header, 'quote' => $quote, 'utf16' => $utf16];
+    }
+
+    /** Group formatted submission cards into Telegram pages without exceeding the message UTF-16 budget. */
+    private function paginateFormCards(array $cards, int $pageBudget, int $maxPerPage): array
+    {
+        $pages = [];
+        $current = [];
+        $used = 0;
+        foreach ($cards as $card) {
+            if ($current !== [] && (count($current) >= $maxPerPage || $used + $card['utf16'] > $pageBudget)) {
+                $pages[] = $current;
+                $current = [];
+                $used = 0;
+            }
+            $current[] = $card;
+            $used += min($card['utf16'], $pageBudget);
+        }
+        if ($current !== []) {
+            $pages[] = $current;
+        }
+
+        return $pages;
+    }
+
+    /** Assemble one Telegram analytics message with heading bolding and per-submission blockquote entities. */
+    private function renderFormStatsPage(string $head, array $cards, int $maxMessageUtf16): array
+    {
+        $text = $head;
+        $entities = TelegramApi::boldHeadingEntities($head);
+        $offset = TelegramApi::utf16Length($head);
+
+        foreach ($cards as $card) {
+            $remaining = $maxMessageUtf16 - $offset - 3 - TelegramApi::utf16Length($card['header']);
+            $quote = $this->trimToUtf16($card['quote'], max(120, $remaining));
+            $headerLen = TelegramApi::utf16Length($card['header']);
+            $quoteLen = TelegramApi::utf16Length($quote);
+
+            $text .= "\n\n{$card['header']}\n{$quote}";
+            $offset += 2;
+            if ($headerLen > 0) {
+                $entities[] = ['type' => 'bold', 'offset' => $offset, 'length' => $headerLen];
+            }
+            $offset += $headerLen + 1;
+            if ($quoteLen > 0) {
+                $entities[] = ['type' => 'blockquote', 'offset' => $offset, 'length' => $quoteLen];
+            }
+            $offset += $quoteLen;
+        }
+
+        return [$text, $entities];
+    }
+
+    private function sendFormStatsDocument(int $user, array $report): void
+    {
+        $formId = (int) $report['form']['id'];
+        $caption = $this->adminUi($user, 'form_stats_txt_caption', [
+            'title' => mb_strimwidth((string) $report['form']['title'], 0, 80, '…', 'UTF-8'),
+            'total' => $report['total'],
+        ]);
+        $this->sendDocumentBytes($user, "form_{$formId}_responses.txt", $this->buildFormStatsTxt($user, $report), $caption);
+    }
+
+    /** Build a complete plain-text report containing choice totals and all untruncated form submissions. */
+    private function buildFormStatsTxt(int $user, array $report): string
+    {
+        $lines = [
+            $report['header'],
+            '',
+            str_repeat('=', 40),
+            $this->adminUi($user, 'form_stats_txt_section', ['total' => $report['total']]),
+            str_repeat('=', 40),
+        ];
+        foreach ($report['cards'] as $card) {
+            $lines[] = '';
+            $lines[] = $card['header'];
+            $lines[] = $card['quote'];
+            $lines[] = str_repeat('-', 40);
+        }
+
+        return implode("\n", $lines)."\n";
+    }
+
+    private function trimToUtf16(string $text, int $maxUtf16): string
+    {
+        if ($maxUtf16 <= 1 || TelegramApi::utf16Length($text) <= $maxUtf16) {
+            return $text;
+        }
+        $slice = mb_substr($text, 0, max(1, $maxUtf16 - 1), 'UTF-8');
+        while ($slice !== '' && TelegramApi::utf16Length($slice.'…') > $maxUtf16) {
+            $excess = TelegramApi::utf16Length($slice) - $maxUtf16 + 2;
+            $drop = max(1, intdiv($excess, 2));
+            $slice = mb_substr($slice, 0, max(0, mb_strlen($slice, 'UTF-8') - $drop), 'UTF-8');
+        }
+
+        return $slice.'…';
     }
 
     private function startForm(int $user, int $formId): void

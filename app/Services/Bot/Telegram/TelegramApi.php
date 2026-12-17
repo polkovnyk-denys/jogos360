@@ -15,6 +15,22 @@ final class TelegramApi
 
     public function __invoke(string $method, array $data = [], int $timeout = 8): mixed
     {
+        $file = $data['_file'] ?? null;
+        if (is_array($file)) {
+            unset($data['_file']);
+
+            return $this->postMultipart(
+                $this,
+                $method,
+                $file['field'],
+                $file['bytes'],
+                $file['name'],
+                $file['mime'] ?? 'application/octet-stream',
+                $data,
+                max($timeout, 20),
+                $method.': Telegram временно недоступен.',
+            );
+        }
         try {
             $response = Http::connectTimeout(3)->timeout($timeout)->withoutRedirecting()
                 ->withBody(json_encode((object) $data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'application/json')
@@ -104,14 +120,17 @@ final class TelegramApi
     {
         [$bytes, $uploadName, $mime] = $this->downloadMedia($id, $fileName);
         $method = 'send'.str_replace('_', '', ucwords($kind, '_'));
-        try {
-            $response = Http::connectTimeout(3)->timeout(20)->withoutRedirecting()
-                ->attach($kind, $bytes, $uploadName, ['Content-Type' => $mime])
-                ->post($target->url($method), ['chat_id' => $user, 'disable_notification' => 'true']);
-        } catch (ConnectionException) {
-            throw new TelegramError('Не удалось отправить материал в бот проекта.');
-        }
-        $result = $target->result($method, $response);
+        $result = $this->postMultipart(
+            $target,
+            $method,
+            $kind,
+            $bytes,
+            $uploadName,
+            $mime,
+            ['chat_id' => $user, 'disable_notification' => true],
+            20,
+            'Не удалось отправить материал в бот проекта.',
+        );
         $media = $kind === 'photo' ? end($result['photo']) : ($result[$kind] ?? []);
         if (! isset($media['file_id'])) {
             throw new TelegramError('Бот проекта не получил материал.', 400);
@@ -143,20 +162,52 @@ final class TelegramApi
         if ($body !== '' && $kind !== 'video_note') {
             $params['caption'] = $body;
             if ($entities !== null && $entities !== []) {
-                $params['caption_entities'] = json_encode($entities, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                $params['caption_entities'] = $entities;
             }
         }
         if ($buttons !== []) {
-            $params['reply_markup'] = json_encode(['inline_keyboard' => $buttons], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            $params['reply_markup'] = ['inline_keyboard' => $buttons];
+        }
+        $this->postMultipart(
+            $target,
+            $method,
+            $kind,
+            $bytes,
+            $uploadName,
+            $mime,
+            $params,
+            20,
+            'Не удалось отправить материал для предпросмотра.',
+        );
+    }
+
+    /** Send a multipart/form-data file upload request to the target bot API and return the decoded result. */
+    private function postMultipart(
+        TelegramApi $target,
+        string $method,
+        string $field,
+        string $bytes,
+        string $fileName,
+        string $mime,
+        array $params,
+        int $timeout,
+        string $connectionError,
+    ): mixed {
+        $encoded = [];
+        foreach ($params as $key => $value) {
+            $encoded[$key] = is_array($value)
+                ? json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
+                : (is_bool($value) ? ($value ? 'true' : 'false') : (string) $value);
         }
         try {
-            $response = Http::connectTimeout(3)->timeout(20)->withoutRedirecting()
-                ->attach($kind, $bytes, $uploadName, ['Content-Type' => $mime])
-                ->post($target->url($method), $params);
+            $response = Http::connectTimeout(3)->timeout($timeout)->withoutRedirecting()
+                ->attach($field, $bytes, $fileName, ['Content-Type' => $mime])
+                ->post($target->url($method), $encoded);
         } catch (ConnectionException) {
-            throw new TelegramError('Не удалось отправить материал для предпросмотра.');
+            throw new TelegramError($connectionError);
         }
-        $target->result($method, $response);
+
+        return $target->result($method, $response);
     }
 
     /** @return array{0: string, 1: string, 2: string} */
