@@ -427,6 +427,8 @@ return [
     'bc_intro' => "📬 Broadcasts\n\nChoose an audience or open past broadcasts.",
     'bc_prompt_lang' => 'Enter language code: :codes.',
     'bc_prompt_tag' => 'Enter recipient tag.',
+    'bc_prompt_tag_pick' => "🏷 Broadcast by tag\n\nChoose an active project tag below or type the tag name:",
+    'bc_prompt_tag_text' => "🏷 Tag: :tag · recipients: :count\n\nSend the broadcast text.",
     'bc_prompt_course' => 'Send course ID. Broadcast will reach students with active access.',
     'bc_prompt_text' => 'Send the broadcast message text.',
     'bc_filter_invalid' => 'Check the audience filter and try again.',

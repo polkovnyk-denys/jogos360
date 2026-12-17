@@ -111,6 +111,7 @@ trait CourseAdministration
             'rule_del' => $this->confirmRuleDelete($user, $id, false),
             'rule_del_yes' => $this->confirmRuleDelete($user, $id, true),
             'broadcast' => $this->broadcasts($user, min($id, 1_000_000)),
+            'broadcast_tag' => $this->selectBroadcastTag($user, $argument),
             'broadcast_send' => $this->confirmBroadcast($user, $argument),
             'broadcast_info', 'broadcast_stop' => $this->broadcastInfo($user, $id, $action === 'broadcast_stop'),
             'support_team' => $this->supportTeam($user, min($id, 1_000_000)),

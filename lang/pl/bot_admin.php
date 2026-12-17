@@ -427,6 +427,8 @@ return [
     'bc_intro' => "📬 Wysyłki\n\nWybierz grupę lub otwórz historię.",
     'bc_prompt_lang' => 'Podaj kod języka: :codes.',
     'bc_prompt_tag' => 'Podaj tag odbiorców.',
+    'bc_prompt_tag_pick' => "🏷 Wysyłka według tagu\n\nWybierz aktywny tag projektu poniżej lub wpisz jego nazwę tekstem:",
+    'bc_prompt_tag_text' => "🏷 Tag: :tag · odbiorców: :count\n\nWyślij tekst wiadomości.",
     'bc_prompt_course' => 'Podaj ID kursu.',
     'bc_prompt_text' => 'Wyślij tekst wysyłki.',
     'bc_filter_invalid' => 'Sprawdź filtr i spróbuj ponownie.',

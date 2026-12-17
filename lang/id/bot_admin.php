@@ -427,6 +427,8 @@ return [
     'bc_intro' => "📬 Siaran\n\nPilih audiens atau riwayat.",
     'bc_prompt_lang' => 'Masukkan kode bahasa: :codes.',
     'bc_prompt_tag' => 'Masukkan tag.',
+    'bc_prompt_tag_pick' => "🏷 Siaran berdasarkan tag\n\nPilih tag aktif proyek di bawah ini atau ketik nama tag:",
+    'bc_prompt_tag_text' => "🏷 Tag: :tag · penerima: :count\n\nKirim teks siaran.",
     'bc_prompt_course' => 'Masukkan ID kursus.',
     'bc_prompt_text' => 'Kirim teks siaran.',
     'bc_filter_invalid' => 'Periksa filter dan coba lagi.',

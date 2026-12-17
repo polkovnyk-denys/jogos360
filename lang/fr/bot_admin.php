@@ -435,6 +435,8 @@ return [
     'bc_intro' => "📬 Diffusions\n\nChoisissez une audience ou consultez l'historique des envois.",
     'bc_prompt_lang' => 'Saisissez le code de langue : :codes.',
     'bc_prompt_tag' => "Saisissez l'étiquette des destinataires.",
+    'bc_prompt_tag_pick' => "🏷 Diffusion par étiquette\n\nChoisissez une étiquette active du projet ci-dessous ou saisissez son nom :",
+    'bc_prompt_tag_text' => "🏷 Étiquette : :tag · destinataires : :count\n\nEnvoyez le texte de la diffusion.",
     'bc_prompt_course' => "Saisissez l'ID numérique du cours. La diffusion sera envoyée aux étudiants avec un accès actif.",
     'bc_prompt_text' => 'Envoyez le texte de la diffusion.',
     'bc_filter_invalid' => 'Vérifiez le filtre des destinataires et réessayez.',

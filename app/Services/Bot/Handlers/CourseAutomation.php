@@ -232,31 +232,113 @@ trait CourseAutomation
         if (! $this->canManageInChat($user) || ! in_array($scope, ['all', 'lang', 'tag', 'course'], true)) {
             return;
         }
+        if ($scope === 'tag') {
+            $tags = $this->collectStoreSubscriberTags();
+            $this->saveSession($user, ['type' => 'broadcast', 'scope' => 'tag', 'step' => 'filter', 'filter' => '', 'tags' => $tags]);
+            $buttons = [];
+            if ($tags !== []) {
+                $counts = $this->broadcastTagRecipientCounts();
+                $tagButtons = [];
+                foreach ($tags as $index => $tag) {
+                    $count = (int) ($counts[$tag] ?? 0);
+                    $tagButtons[] = $this->button("{$tag} ({$count})", "broadcast_tag:{$index}");
+                }
+                $buttons = array_chunk($tagButtons, 2);
+            }
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')];
+            $prompt = $this->adminUi($user, $tags !== [] ? 'bc_prompt_tag_pick' : 'bc_prompt_tag');
+            $this->send($user, $prompt, $buttons);
+
+            return;
+        }
         $step = $scope === 'all' ? 'text' : 'filter';
         $this->saveSession($user, ['type' => 'broadcast', 'scope' => $scope, 'step' => $step, 'filter' => '']);
         $prompt = match ($scope) {
             'lang' => $this->adminUi($user, 'bc_prompt_lang', ['codes' => implode(', ', array_keys(BotLocale::NAMES))]),
-            'tag' => $this->adminUi($user, 'bc_prompt_tag'),
             'course' => $this->adminUi($user, 'bc_prompt_course'),
             default => $this->adminUi($user, 'bc_prompt_text'),
         };
         $this->send($user, $prompt, [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
     }
 
+    /** Count active, unmuted subscribers per tag for the current store. */
+    private function broadcastTagRecipientCounts(): array
+    {
+        $rows = $this->query(
+            'SELECT t.tag, COUNT(DISTINCT s.user_id) AS cnt
+             FROM {{read:subscriber_tags:t}}
+             JOIN {{read:subscribers:s}} ON s.user_id = t.user_id
+             WHERE s.started_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
+             GROUP BY t.tag',
+        )->fetchAll();
+        $counts = [];
+        foreach ($rows as $row) {
+            $tag = trim((string) ($row['tag'] ?? ''));
+            if ($tag !== '') {
+                $counts[$tag] = (int) ($row['cnt'] ?? 0);
+            }
+        }
+
+        return $counts;
+    }
+
+    private function selectBroadcastTag(int $user, string $argument): void
+    {
+        if (! $this->canManageInChat($user) || ! ctype_digit($argument)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'broadcast'
+            || ($session['scope'] ?? '') !== 'tag'
+            || ($session['step'] ?? '') !== 'filter') {
+            return;
+        }
+        $index = (int) $argument;
+        $tags = $session['tags'] ?? [];
+        $tag = is_array($tags) && isset($tags[$index]) ? trim((string) $tags[$index]) : '';
+        if ($tag === '') {
+            return;
+        }
+        $this->advanceBroadcastTagStep($user, $tag);
+    }
+
+    private function advanceBroadcastTagStep(int $user, string $tag): void
+    {
+        $this->saveSession($user, [
+            'type' => 'broadcast',
+            'scope' => 'tag',
+            'step' => 'text',
+            'filter' => $tag,
+        ]);
+        [$audience, $params] = $this->broadcastAudience('tag', $tag);
+        $count = (int) $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
+        $this->send($user, $this->adminUi($user, 'bc_prompt_tag_text', [
+            'tag' => $tag,
+            'count' => $count,
+        ]), [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
+    }
+
     private function broadcastInput(int $user, array $session, string $text): void
     {
         if ($session['step'] === 'filter') {
+            $value = $session['scope'] === 'tag' ? trim($text) : $text;
             $valid = match ($session['scope']) {
-                'lang' => BotLocale::supports($text),
-                'course' => ctype_digit($text) && $this->getCourse((int) $text) !== null,
-                default => $text !== '' && mb_strlen($text) <= 64,
+                'lang' => BotLocale::supports($value),
+                'course' => ctype_digit($value) && $this->getCourse((int) $value) !== null,
+                default => $value !== '' && mb_strlen($value) <= 64,
             };
             if (! $valid) {
                 $this->send($user, $this->adminUi($user, 'bc_filter_invalid'));
 
                 return;
             }
-            $this->saveSession($user, [...$session, 'step' => 'text', 'filter' => $text]);
+            if ($session['scope'] === 'tag') {
+                $this->advanceBroadcastTagStep($user, $value);
+
+                return;
+            }
+            $this->saveSession($user, [...$session, 'step' => 'text', 'filter' => $value]);
             $this->send($user, $this->adminUi($user, 'bc_prompt_text'), [[$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')]]);
 
             return;

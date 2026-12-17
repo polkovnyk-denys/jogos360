@@ -895,8 +895,9 @@ trait ProductTariffs
     {
         $subTags = $this->query("SELECT DISTINCT tag FROM {{read:subscriber_tags}} WHERE tag <> ''")->fetchAll(\PDO::FETCH_COLUMN);
         $ruleTags = $this->query("SELECT DISTINCT value FROM {{read:automation_rules}} WHERE kind = ? AND value <> ''", ['tag'])->fetchAll(\PDO::FETCH_COLUMN);
+        $tariffTags = $this->query("SELECT DISTINCT visibility_tag FROM {{read:tariffs}} WHERE visibility = 'tag' AND visibility_tag IS NOT NULL AND visibility_tag <> ''")->fetchAll(\PDO::FETCH_COLUMN);
         $unique = [];
-        foreach (array_merge($subTags, $ruleTags) as $raw) {
+        foreach (array_merge($subTags, $ruleTags, $tariffTags) as $raw) {
             $tag = trim((string) $raw);
             if ($tag !== '') {
                 $unique[$tag] = true;

@@ -427,6 +427,8 @@ return [
     'bc_intro' => "📬 Difusiones\n\nElige audiencia o consulta el historial.",
     'bc_prompt_lang' => 'Introduce código de idioma: :codes.',
     'bc_prompt_tag' => 'Introduce etiqueta.',
+    'bc_prompt_tag_pick' => "🏷 Difusión por etiqueta\n\nElige una etiqueta activa del proyecto abajo o envía su nombre por texto:",
+    'bc_prompt_tag_text' => "🏷 Etiqueta: :tag · destinatarios: :count\n\nEnvía el texto de la difusión.",
     'bc_prompt_course' => 'Introduce ID del curso.',
     'bc_prompt_text' => 'Envía el texto de la difusión.',
     'bc_filter_invalid' => 'Revisa el filtro e inténtalo de nuevo.',

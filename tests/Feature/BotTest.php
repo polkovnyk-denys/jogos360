@@ -7668,6 +7668,107 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Флагман', $unlockedMsg['text']);
     }
 
+    public function test_broadcast_by_tag_shows_active_project_tags_and_targets_tagged_subscribers(): void
+    {
+        Http::swap(new Factory());
+        Http::fake([
+            'api.telegram.org/*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 989, 'username' => 'tag_bc_bot', 'is_bot' => true]]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(597, '/start', 1));
+        $push($this->telegramCallback(597, 'set_language:ru', 2));
+        $push($this->telegramCallback(597, 'connect_project', 3));
+        $push($this->message(597, 'Tag Broadcast Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Tag Broadcast Studio')->value('id');
+        $push($this->telegramCallback(597, "p{$projectId}|connect_bot", 5));
+        $push($this->message(597, '989:tag_bc_bot_secret_token_12', 6));
+
+        // Before any tags exist in the project, "По тегу" asks for text input
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_scope:tag", 7));
+        $this->assertSame('Введите тег получателей.', $lastFor(597)['text']);
+
+        // Create subscribers (two started + unmuted 'vip', one muted 'vip', one unstarted 'vip', one started without tag),
+        // an automation tag ('rule_only'), and a tariff visibility tag ('tariff_only')
+        $now = time();
+        DB::table('bot_subscribers')->insert([
+            ['store_id' => $projectId, 'user_id' => 881, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 882, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 883, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 884, 'lang' => 'ru', 'started_at' => null],
+            ['store_id' => $projectId, 'user_id' => 885, 'lang' => 'ru', 'started_at' => $now],
+        ]);
+        DB::table('bot_muted_users')->insert(['store_id' => $projectId, 'user_id' => 883]);
+        DB::table('bot_subscriber_tags')->insert([
+            ['store_id' => $projectId, 'user_id' => 881, 'tag' => 'vip'],
+            ['store_id' => $projectId, 'user_id' => 882, 'tag' => 'vip'],
+            ['store_id' => $projectId, 'user_id' => 883, 'tag' => 'vip'],
+            ['store_id' => $projectId, 'user_id' => 884, 'tag' => 'vip'],
+            ['store_id' => $projectId, 'user_id' => 883, 'tag' => 'muted_only'],
+        ]);
+        DB::table('bot_automation_rules')->insert([
+            'store_id' => $projectId, 'id' => 1, 'event' => 'purchase', 'course_id' => 0, 'delay_minutes' => 0, 'kind' => 'tag', 'value' => 'rule_only', 'locale' => '*', 'enabled' => 1,
+        ]);
+        DB::table('bot_products')->insert([
+            'store_id' => $projectId, 'id' => 1, 'public_id' => 'prt_bc_tag_1', 'title' => 'Курс', 'description' => '', 'published' => 1, 'created_at' => $now,
+        ]);
+        DB::table('bot_tariffs')->insert([
+            'store_id' => $projectId, 'id' => 1, 'product_id' => 1, 'kind' => 'regular', 'title' => 'Закрытый', 'currency' => 'USD', 'amount' => 1000, 'days' => 30, 'visibility' => 'tag', 'visibility_tag' => 'tariff_only', 'created_at' => $now,
+        ]);
+
+        // Opening "По тегу" lists all active project tags with live recipient counts
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_scope:tag", 8));
+        $picker = $lastFor(597);
+        $this->assertStringContainsString('Выберите тег из действующих тегов проекта', $picker['text']);
+        $map = $buttonsMap($picker);
+        $this->assertArrayHasKey('muted_only (0)', $map);
+        $this->assertArrayHasKey('rule_only (0)', $map);
+        $this->assertArrayHasKey('tariff_only (0)', $map);
+        $this->assertArrayHasKey('vip (2)', $map);
+        $this->assertSame("p{$projectId}|broadcast:0", $map['❌ Отмена'] ?? null);
+
+        // Selecting "vip (2)" advances directly to text input and enqueues delivery only for active unmuted 'vip' users
+        $push($this->telegramCallback(597, $map['vip (2)'], 9));
+        $tagPrompt = $lastFor(597);
+        $this->assertStringContainsString("🏷 Тег: vip · получателей: 2\n\nОтправьте текст рассылки.", $tagPrompt['text']);
+
+        $push($this->message(597, 'Спецпредложение для VIP!', 10));
+        $preview = $lastFor(597);
+        $this->assertStringContainsString('Получателей сейчас — 2.', $preview['text']);
+        $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 597)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_send:{$nonce}", 11));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot989:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['text'] ?? '') === 'Спецпредложение для VIP!')
+            ->map(fn ($pair) => $pair[0]->data()['chat_id'])
+            ->values()
+            ->all();
+        sort($deliveredChats);
+        $this->assertSame([881, 882], $deliveredChats);
+
+        // Typing tag manually while on the picker screen still works too
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_scope:tag", 12));
+        $push($this->message(597, 'custom_tag', 13));
+        $this->assertStringContainsString('🏷 Тег: custom_tag · получателей: 0', $lastFor(597)['text']);
+    }
+
     private function enableServiceNotifications(): void
     {
         config(['bot.service_bot_token' => '777:service_token', 'bot.service_chat_id' => '-1001234567890']);

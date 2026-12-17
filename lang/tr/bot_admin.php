@@ -435,6 +435,8 @@ return [
     'bc_intro' => "📬 Toplu mesajlar\n\nHedef kitleyi seçin veya gönderim geçmişini açın.",
     'bc_prompt_lang' => 'Dil kodunu girin: :codes.',
     'bc_prompt_tag' => 'Alıcı etiketini girin.',
+    'bc_prompt_tag_pick' => "🏷 Etikete göre duyuru\n\nAşağıdan aktif bir proje etiketi seçin veya etiket adını yazın:",
+    'bc_prompt_tag_text' => "🏷 Etiket: :tag · alıcı: :count\n\nDuyuru metnini gönderin.",
     'bc_prompt_course' => 'Sayısal kurs ID’sini girin. Mesaj aktif erişimi olan öğrencilere gönderilir.',
     'bc_prompt_text' => 'Toplu mesaj metnini gönderin.',
     'bc_filter_invalid' => 'Alıcı filtresini kontrol edip tekrar deneyin.',
