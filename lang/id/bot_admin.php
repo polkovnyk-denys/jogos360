@@ -455,6 +455,7 @@ return [
     'btn_bc_attach_media' => '📎 Lampirkan media',
     'btn_bc_skip_text' => '➡️ Kirim tanpa teks',
     'btn_bc_del_media' => '🗑 Hapus media',
+    'btn_bc_edit_text' => '✏️ Ubah teks',
     'bc_media_hint' => '📎 Anda juga bisa langsung mengirim foto, video, pesan suara, GIF, atau dokumen (dengan atau tanpa teks).',
     'bc_media_prompt' => "📎 Lampirkan media ke siaran\n\nKirim foto, video, pesan video, GIF, audio, pesan suara, atau dokumen (maks 20 MB).\n\nKeterangan media akan otomatis menjadi teks siaran.",
     'bc_media_attached' => "📎 Media terpasang: :media\n\nSekarang kirim teks pesan atau tekan \"➡️ Kirim tanpa teks\".",

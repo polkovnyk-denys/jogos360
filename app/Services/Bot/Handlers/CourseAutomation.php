@@ -848,6 +848,11 @@ trait CourseAutomation
 
             return;
         }
+        if ($argument === 'edit_text' && $step === 'confirm') {
+            $this->promptBroadcastTextStep($user, $session);
+
+            return;
+        }
         if ($argument === 'back_confirm' && $step === 'confirm') {
             if (($session['kind'] ?? '') === 'media') {
                 $payload = json_decode((string) ($session['value'] ?? ''), true) ?: [];
@@ -898,8 +903,8 @@ trait CourseAutomation
                 'preview' => $preview,
             ]), [
                 [$this->button($this->adminUi($user, 'btn_bc_enqueue'), "broadcast_send:{$nonce}")],
-                [$this->button($this->adminUi($user, 'btn_prod_preview'), 'broadcast_media:preview'), $this->button($this->adminUi($user, 'btn_bc_del_media'), 'broadcast_media:del')],
-                [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
+                [$this->button($this->adminUi($user, 'btn_prod_preview'), 'broadcast_media:preview'), $this->button($this->adminUi($user, 'btn_bc_edit_text'), 'broadcast_media:edit_text')],
+                [$this->button($this->adminUi($user, 'btn_bc_del_media'), 'broadcast_media:del'), $this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
                 [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
             ]);
 
@@ -909,7 +914,8 @@ trait CourseAutomation
         $preview = mb_strimwidth($value, 0, 2400, '…');
         $this->send($user, $this->adminUi($user, 'bc_preview', ['count' => $count, 'preview' => $preview]), [
             [$this->button($this->adminUi($user, 'btn_bc_enqueue'), "broadcast_send:{$nonce}")],
-            [$this->button($this->adminUi($user, 'btn_bc_attach_media'), 'broadcast_media:add_from_confirm'), $this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
+            [$this->button($this->adminUi($user, 'btn_bc_edit_text'), 'broadcast_media:edit_text'), $this->button($this->adminUi($user, 'btn_bc_attach_media'), 'broadcast_media:add_from_confirm')],
+            [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
             [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
         ]);
     }

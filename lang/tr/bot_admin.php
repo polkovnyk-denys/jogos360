@@ -463,6 +463,7 @@ return [
     'btn_bc_attach_media' => '📎 Medya ekle',
     'btn_bc_skip_text' => '➡️ Metinsiz gönder',
     'btn_bc_del_media' => '🗑 Medyayı kaldır',
+    'btn_bc_edit_text' => '✏️ Metni düzenle',
     'bc_media_hint' => '📎 Ayrıca doğrudan fotoğraf, video, sesli mesaj, GIF veya belge gönderebilirsiniz (açıklamalı veya açıklamasız).',
     'bc_media_prompt' => "📎 Duyuruya medya ekle\n\nFotoğraf, video, görüntülü not, GIF, ses, sesli mesaj veya belge gönderin (en fazla 20 MB).\n\nMedya açıklaması eklerseniz doğrudan duyuru metni olur.",
     'bc_media_attached' => "📎 Medya eklendi: :media\n\nŞimdi bu medya için mesaj metni gönderin veya \"➡️ Metinsiz gönder\" düğmesine dokunun.",

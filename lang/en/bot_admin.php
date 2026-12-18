@@ -455,6 +455,7 @@ return [
     'btn_bc_attach_media' => '📎 Attach media',
     'btn_bc_skip_text' => '➡️ Send without text',
     'btn_bc_del_media' => '🗑 Remove media',
+    'btn_bc_edit_text' => '✏️ Edit text',
     'bc_media_hint' => '📎 You can also send a photo, video, voice, GIF or document directly (with or without caption).',
     'bc_media_prompt' => "📎 Attach media to broadcast\n\nSend a photo, video, video note, GIF, audio, voice message or document (up to 20 MB).\n\nIf you include a caption, it becomes the broadcast text right away.",
     'bc_media_attached' => "📎 Media attached: :media\n\nNow send a message text for this media or tap \"➡️ Send without text\".",

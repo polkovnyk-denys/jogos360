@@ -455,6 +455,7 @@ return [
     'btn_bc_attach_media' => '📎 Dołącz multimedia',
     'btn_bc_skip_text' => '➡️ Wyślij bez tekstu',
     'btn_bc_del_media' => '🗑 Usuń multimedia',
+    'btn_bc_edit_text' => '✏️ Zmień tekst',
     'bc_media_hint' => '📎 Możesz też od razu wysłać zdjęcie, wideo, wiadomość głosową, GIF lub dokument (z podpisem lub bez).',
     'bc_media_prompt' => "📎 Dołącz multimedia do wysyłki\n\nWyślij zdjęcie, wideo, notatkę wideo, GIF, audio, głosówkę lub dokument (do 20 MB).\n\nPodpis do pliku od razu stanie się treścią wysyłki.",
     'bc_media_attached' => "📎 Dołączone multimedia: :media\n\nWyślij teraz treść wiadomości lub kliknij „➡️ Wyślij bez tekstu”.",

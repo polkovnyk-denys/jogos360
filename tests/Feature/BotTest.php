@@ -8490,17 +8490,33 @@ final class BotTest extends TestCase
             && ($r->data()['document'] ?? null) === 'proj_bc_doc_id'
             && ($r->data()['caption'] ?? null) === 'Лови PDF-гайд!');
 
-        // 3) Attaching media after typing text ('add_from_confirm') and removing media ('del') preserves typed text cleanly
+        // 3) Attaching media after typing text ('add_from_confirm'), editing text on both media & text cards, and deleting media
         $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 18));
         $push($this->message(602, 'Только текст пока', 19));
-        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:add_from_confirm", 20));
-        $push(['update_id' => 21, 'message' => [
-            'message_id' => 21, 'chat' => ['id' => 602, 'type' => 'private'], 'date' => time(),
+        $textConfirm = $lastFor(602);
+        $this->assertSame("p{$projectId}|broadcast_media:edit_text", $buttonsMap($textConfirm)['✏️ Изменить текст'] ?? null);
+
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:edit_text", 20));
+        $push($this->message(602, 'Исправленный текст', 21));
+        $this->assertStringContainsString("Получателей сейчас — 1.\n\nИсправленный текст", $lastFor(602)['text']);
+
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:add_from_confirm", 22));
+        $push(['update_id' => 23, 'message' => [
+            'message_id' => 23, 'chat' => ['id' => 602, 'type' => 'private'], 'date' => time(),
             'photo' => [['file_id' => 'ctrl_bc_photo_2', 'width' => 800, 'height' => 600]],
         ]]);
-        $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Фото\n\nТолько текст пока", $lastFor(602)['text']);
-        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:del", 22));
-        $this->assertStringContainsString("Получателей сейчас — 1.\n\nТолько текст пока", $lastFor(602)['text']);
+        $mediaConfirm = $lastFor(602);
+        $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Фото\n\nИсправленный текст", $mediaConfirm['text']);
+        $this->assertSame("p{$projectId}|broadcast_media:edit_text", $buttonsMap($mediaConfirm)['✏️ Изменить текст'] ?? null);
+
+        // Editing text on media confirm keeps attached photo intact
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:edit_text", 24));
+        $this->assertStringContainsString('📎 Медиа: Фото', $lastFor(602)['text']);
+        $push($this->message(602, 'Новый текст к фото', 25));
+        $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Фото\n\nНовый текст к фото", $lastFor(602)['text']);
+
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:del", 26));
+        $this->assertStringContainsString("Получателей сейчас — 1.\n\nНовый текст к фото", $lastFor(602)['text']);
     }
 
     private function enableServiceNotifications(): void

@@ -455,6 +455,7 @@ return [
     'btn_bc_attach_media' => '📎 Adjuntar multimedia',
     'btn_bc_skip_text' => '➡️ Enviar sin texto',
     'btn_bc_del_media' => '🗑 Quitar multimedia',
+    'btn_bc_edit_text' => '✏️ Editar texto',
     'bc_media_hint' => '📎 También puedes enviar directamente una foto, video, nota de voz, GIF o documento (con o sin texto).',
     'bc_media_prompt' => "📎 Adjuntar multimedia a la difusión\n\nEnvía una foto, video, videomensaje, GIF, audio, nota de voz o documento (hasta 20 MB).\n\nSi añades texto al archivo, se usará como mensaje.",
     'bc_media_attached' => "📎 Multimedia: :media\n\nAhora envía el texto del mensaje o pulsa «➡️ Enviar sin texto».",

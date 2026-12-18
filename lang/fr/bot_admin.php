@@ -463,6 +463,7 @@ return [
     'btn_bc_attach_media' => '📎 Joindre un média',
     'btn_bc_skip_text' => '➡️ Envoyer sans texte',
     'btn_bc_del_media' => '🗑 Retirer le média',
+    'btn_bc_edit_text' => '✏️ Modifier le texte',
     'bc_media_hint' => '📎 Vous pouvez aussi envoyer directement photo, vidéo, vocal, GIF ou document (avec ou sans légende).',
     'bc_media_prompt' => "📎 Joindre un média à la diffusion\n\nEnvoyez une photo, vidéo, note vidéo, GIF, audio, message vocal ou document (jusqu’à 20 Mo).\n\nLa légende éventuelle servira directement de texte.",
     'bc_media_attached' => "📎 Média joint : :media\n\nEnvoyez maintenant le texte du message ou appuyez sur « ➡️ Envoyer sans texte ».",
