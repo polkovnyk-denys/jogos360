@@ -8477,6 +8477,7 @@ final class BotTest extends TestCase
         $push($this->message(602, 'Привет, {first_name}!', 11));
         $confirm = $lastFor(602);
         $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Фото\n\nПривет, {first_name}!", $confirm['text']);
+        $this->assertArrayHasKey('📤 Запустить рассылку', $buttonsMap($confirm));
         $this->assertSame("p{$projectId}|broadcast_media:preview", $buttonsMap($confirm)['🖥️ Предпросмотр'] ?? null);
 
         $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:preview", 12));

@@ -219,6 +219,7 @@ trait CourseAdministration
             'cb_promo_del' => $this->deletePromo($user, $id),
             'cb_display' => $this->displayStyleMenu($user),
             'cb_display_set' => $this->selectDisplayStyle($user, $argument),
+            'pa' => $this->projectAdministration($user, $argument),
             'stats' => $this->showStatistics($user, $argument !== '' ? $argument : 'month'),
             'stats_custom' => $this->beginStatisticsCustomPeriod($user),
             'stats_export' => $this->exportStatisticsExcel($user, $argument !== '' ? $argument : 'month'),
@@ -245,8 +246,17 @@ trait CourseAdministration
         } else {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_statistics'), 'stats:month')];
         }
+        if ($this->project !== null) {
+            if (isset($this->projectMeta['manager_id'])) {
+                $buttons = [[$this->button($this->adminUi($user, 'btn_statistics'), 'stats:month')]];
+            }
+            $buttons[] = [$this->button($this->adminUi($user, 'pa_title'), 'pa')];
+        }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_home'), 'menu')];
         $cabinet = $this->adminUi($user, 'admin_cabinet_title');
+        if (isset($this->projectMeta['manager_id'])) {
+            $cabinet = $this->adminUi($user, 'pa_role');
+        }
         $text = $cabinet;
         $entities = null;
         if ($this->project !== null) {
@@ -744,6 +754,7 @@ trait CourseAdministration
             'form_create' => fn () => $this->saveNewForm($user, $text),
             'form_media' => fn () => $this->saveFormMedia($user, $session, $message, $content),
             'form_question' => fn () => $this->formQuestionInput($user, $session, $text),
+            'pa' => fn () => $this->administrationInput($user, $session, $text),
             'stats_custom' => fn () => $this->handleStatisticsCustomPeriodInput($user, $text),
             default => null,
         };

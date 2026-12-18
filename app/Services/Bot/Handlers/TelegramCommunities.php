@@ -116,7 +116,7 @@ trait TelegramCommunities
 
     private function chatAccess(int $user, int $chat): bool
     {
-        return $this->row(
+        return ! $this->customerBlocked($user) && $this->row(
             'SELECT 1 FROM {{read:managed_access:m}} JOIN {{read:active_access:a}} USING (user_id, course_id) WHERE m.user_id = ? AND m.chat_id = ?',
             [$user, $chat],
         ) !== null;
@@ -174,37 +174,100 @@ trait TelegramCommunities
         $this->query("UPDATE bot_managed_members SET state = 'joined' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?", [$user, $chat]);
     }
 
-    private function expireManagedMembers(): void
+    private function deleteCommunityNotice(array $message): void
+    {
+        if ($this->projectMeta !== null || ! in_array($message['chat']['type'] ?? '', ['group', 'supergroup'], true)
+            || ! isset($message['chat']['id'], $message['message_id'])) {
+            return;
+        }
+        $type = ! empty($message['new_chat_members']) ? 'join' : (isset($message['left_chat_member']) ? 'leave' : null);
+        if ($type === null) {
+            return;
+        }
+        $chat = $message['chat']['id'];
+        // Only the controller receives service messages for project groups.
+        if ($this->row(
+            "SELECT 1 FROM bot_courses c JOIN bot_projects p ON p.id = c.store_id AND p.enabled = 1
+             JOIN bot_bot_settings s ON s.store_id = c.store_id
+             WHERE c.chat_id = ? AND s.name = ? AND s.value = '1' LIMIT 1",
+            [$chat, 'delete_notice_'.$type],
+        )) {
+            $this->deleteTelegramMessage($chat, $message['message_id']);
+        }
+    }
+
+    private function expiredMemberships(int $limit): array
+    {
+        return $this->query(
+            "SELECT m.* FROM {{read:managed_members:m}}
+             WHERE m.state IN ('banning', 'banned') OR NOT EXISTS (
+                 SELECT 1 FROM bot_managed_access g
+                 JOIN bot_access_grants a ON a.store_id = g.store_id AND a.user_id = g.user_id AND a.course_id = g.course_id
+                 LEFT JOIN bot_subscribers s ON s.store_id = g.store_id AND s.user_id = g.user_id
+                 WHERE g.user_id = m.user_id AND g.chat_id = m.chat_id AND COALESCE(s.blocked, 0) = 0
+                   AND (a.expires_at IS NULL OR a.expires_at > ?)
+             ) ORDER BY m.user_id, m.chat_id LIMIT ?", [time(), $limit],
+        )->fetchAll();
+    }
+
+    private function previewVisitors(int $user): void
+    {
+        $members = $this->expiredMemberships(10);
+        if (! $members) {
+            $this->administrationScreen($user, 'purge', $this->adminUi($user, 'pa_none'));
+
+            return;
+        }
+        $body = $this->adminUi($user, 'pa_purge_preview', ['count' => count($members)]);
+        foreach ($members as $member) {
+            $body .= "\nID {$member['user_id']} → {$member['chat_id']}";
+        }
+        $this->administrationConfirm($user, 'purge', 'purge', $body, compact('members'));
+    }
+
+    private function cleanVisitors(int $user, array $members): void
+    {
+        $this->answerCallbackAlert('');
+        $processed = $this->expireManagedMembers($members);
+        $this->administrationScreen($user, 'purge', $this->adminUi($user, 'pa_cleaned', [
+            'count' => $processed, 'total' => count($members),
+        ]), [[$this->button($this->adminUi($user, 'pa_check'), 'pa:purge')]]);
+    }
+
+    private function expireManagedMembers(?array $preview = null): int
     {
         $api = $this->communityApi();
-        $members = $this->query(
-            "SELECT * FROM {{read:managed_members:m}} WHERE state IN ('banning', 'banned') OR NOT EXISTS (
-                 SELECT 1 FROM {{read:managed_access:g}} JOIN {{read:active_access:a}} USING (user_id, course_id)
-                 WHERE g.user_id = m.user_id AND g.chat_id = m.chat_id
-             ) LIMIT 50",
-        )->fetchAll();
-        foreach ($members as $member) {
+        $processed = 0;
+        foreach ($this->expiredMemberships(50) as $member) {
+            if ($preview !== null && ! in_array($member, $preview, true)) {
+                continue;
+            }
             $params = ['chat_id' => $member['chat_id'], 'user_id' => $member['user_id']];
+            $keys = [$member['user_id'], $member['chat_id']];
             try {
-                if ($member['state'] !== 'banned' && ! $this->chatAccess($member['user_id'], $member['chat_id'])) {
-                    if ($member['state'] === 'pending') {
+                if ($member['state'] !== 'banned' && ! $this->chatAccess(...$keys)) {
+                    if ($member['state'] === 'pending' || $preview !== null) {
                         $status = $api('getChatMember', $params)['status'] ?? '';
                         if (! in_array($status, ['member', 'restricted'], true)) {
-                            $this->query('DELETE FROM bot_managed_members WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?', array_values($params));
+                            if (in_array($status, ['left', 'kicked'], true)) {
+                                $this->query('DELETE FROM bot_managed_members WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?', $keys);
+                            }
 
                             continue;
                         }
                     }
-                    $this->query("UPDATE bot_managed_members SET state = 'banning' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?",
-                        [$member['user_id'], $member['chat_id']]);
+                    $this->query("UPDATE bot_managed_members SET state = 'banning' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?", $keys);
                     $api('banChatMember', $params);
-                    $this->query("UPDATE bot_managed_members SET state = 'banned' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?", array_values($params));
+                    $this->query("UPDATE bot_managed_members SET state = 'banned' WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?", $keys);
                 }
                 $api('unbanChatMember', $params + ['only_if_banned' => true]);
-                $this->query('DELETE FROM bot_managed_members WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?', [$member['user_id'], $member['chat_id']]);
+                $this->query('DELETE FROM bot_managed_members WHERE {{store}} = store_id AND user_id = ? AND chat_id = ?', $keys);
+                $processed++;
             } catch (TelegramError $exception) {
                 error_log($exception->getMessage());
             }
         }
+
+        return $processed;
     }
 }

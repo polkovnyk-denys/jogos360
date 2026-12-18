@@ -68,6 +68,10 @@ trait ManagesProjects
         $owner = $this->query('SELECT user_id FROM bot_project_owners WHERE project_id = ?', [$project['id']])->fetchColumn();
         $admins = $owner === false ? $this->admins : [...$this->admins, (int) $owner];
 
+        if ($managed && isset($project['manager_id'])) {
+            $admins[] = $project['manager_id'];
+        }
+
         return new CourseBot(
             StoreDatabase::store((int) $project['id']),
             $api !== null
@@ -115,6 +119,8 @@ trait ManagesProjects
                 ], static fn (mixed $value): bool => $value !== null));
             } : null,
             projectMeta: [
+                'owner_id' => (int) $owner,
+                'manager_id' => $project['manager_id'] ?? null,
                 'id' => (int) $project['id'],
                 'name' => $project['name'] ?? null,
                 'bot_id' => $project['bot_id'] !== null ? (int) $project['bot_id'] : null,
@@ -237,8 +243,10 @@ trait ManagesProjects
         $limit = BotConfig::PAGE + 1;
         $projects = $this->query(
             'SELECT p.id, p.name, p.username FROM bot_projects p LEFT JOIN bot_project_owners o ON o.project_id = p.id
-             WHERE p.enabled = 1 AND (? = 1 OR o.user_id = ?) ORDER BY p.id LIMIT ? OFFSET ?',
-            [(int) $this->platformAdmin($user), $user, $limit, $page * BotConfig::PAGE],
+             WHERE p.enabled = 1 AND (? = 1 OR o.user_id = ? OR EXISTS (
+                 SELECT 1 FROM bot_project_managers m WHERE m.store_id = p.id AND m.user_id = ?
+             )) ORDER BY p.id LIMIT ? OFFSET ?',
+            [(int) $this->platformAdmin($user), $user, $user, $limit, $page * BotConfig::PAGE],
         )->fetchAll();
         foreach (array_slice($projects, 0, BotConfig::PAGE) as $project) {
             $buttons[] = [['text' => $this->projectButtonLabel($project), 'callback_data' => "p{$project['id']}|admin:0"]];
@@ -644,6 +652,17 @@ trait ManagesProjects
         return in_array($user, $this->admins, true);
     }
 
+    private function accessibleProject(int $user, int $id): ?array
+    {
+        $full = $this->mayManage($user, $id);
+        if (! $full && ! $this->query('SELECT 1 FROM bot_project_managers WHERE store_id = ? AND user_id = ?', [$id, $user])->fetchColumn()) {
+            return null;
+        }
+        $project = $this->query('SELECT * FROM bot_projects WHERE id = ? AND enabled = 1', [$id])->fetch();
+
+        return $project ? $project + ['manager_id' => $full ? null : $user] : null;
+    }
+
     private function mayManage(int $user, int $project): bool
     {
         return $this->platformAdmin($user) || $this->query(
@@ -723,6 +742,8 @@ trait ManagesProjects
                     'INSERT INTO bot_project_owners VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET user_id = excluded.user_id',
                     [(int) $project, (int) $id],
                 );
+                $this->query('DELETE FROM bot_project_managers WHERE store_id = ?', [(int) $project]);
+                $this->query('DELETE FROM bot_admin_sessions WHERE store_id = ?', [(int) $project]);
                 $this->query('DELETE FROM bot_selections WHERE project_id = ? AND user_id <> ?', [(int) $project, (int) $id]);
             }
         });

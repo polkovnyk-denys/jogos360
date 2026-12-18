@@ -127,6 +127,15 @@ final class ProjectsManager
             $this->ensureAuthorProfile($user);
         }
 
+        $sender = $message['from'] ?? $callback['from'] ?? [];
+        if (($sender['id'] ?? null) === $user && isset($sender['first_name'])) {
+            $this->query(
+                'INSERT INTO bot_subscribers (store_id, username, user_id) VALUES (0, ?, ?)
+                 ON CONFLICT(store_id, user_id) DO UPDATE SET username = excluded.username',
+                [$sender['username'] ?? null, $user],
+            );
+        }
+
         $previousInputState = $this->authorInputState($user);
         if ($command !== '' || $callback !== null || $replyAction !== null) {
             $this->setAuthorInputState($user, null);
@@ -326,10 +335,9 @@ final class ProjectsManager
         }
         if (preg_match('/^p([1-9][0-9]{0,17})\|(.+)$/D', $data, $action)) {
             $projectId = (int) $action[1];
-            $project = $this->mayManage($user, $projectId)
-                ? $this->query('SELECT * FROM bot_projects WHERE id = ? AND enabled = 1', [$projectId])->fetch()
-                : false;
-            if (! $project) {
+            $project = $this->accessibleProject($user, $projectId);
+            if (! $project || (isset($project['manager_id']) && ! in_array(explode(':', $action[2], 2)[0],
+                ['admin', 'pa', 'stats', 'stats_custom', 'stats_export'], true))) {
                 $this->answer($callback);
                 $this->list($user);
 
@@ -384,9 +392,7 @@ final class ProjectsManager
             return false;
         }
 
-        $project = $this->mayManage($user, (int) $id)
-            ? $this->query('SELECT * FROM bot_projects WHERE id = ? AND enabled = 1', [$id])->fetch()
-            : false;
+        $project = $this->accessibleProject($user, (int) $id);
         if ($project) {
             $this->bot($project, true)->updateManaged($update);
         } else {

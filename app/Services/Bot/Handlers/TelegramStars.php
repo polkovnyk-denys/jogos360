@@ -230,6 +230,12 @@ trait TelegramStars
     private function checkout(array $checkout): void
     {
         $user = $checkout['from']['id'];
+        if ($this->customerBlocked($user)) {
+            ($this->api)('answerPreCheckoutQuery', ['pre_checkout_query_id' => $checkout['id'], 'ok' => false,
+                'error_message' => $this->ui($user, 'precheckout_failed')], 5);
+
+            return;
+        }
         $payload = $checkout['invoice_payload'];
         $queryId = $checkout['id'];
         if (str_starts_with($payload, 'donate_')) {
@@ -318,10 +324,10 @@ trait TelegramStars
         }
 
         $giftToken = null;
-        $fulfilled = $this->transaction(function () use ($order, $payload, $charge, $timestamp, $refund, &$giftToken): bool {
+        $fulfilled = $this->transaction(function () use ($order, $payload, $charge, $timestamp, $refund, $event, &$giftToken): bool {
             $inserted = $this->query(
-                'INSERT OR IGNORE INTO bot_payments (store_id, id, payload, charge, paid_at, refunded_at) VALUES ({{store}}, {{next:payments}}, ?, ?, ?, ?)',
-                [$payload, $charge, $timestamp, $refund ? $timestamp : null],
+                'INSERT OR IGNORE INTO bot_payments (store_id, id, payload, charge, paid_at, refunded_at, auto_renew) VALUES ({{store}}, {{next:payments}}, ?, ?, ?, ?, ?)',
+                [$payload, $charge, $timestamp, $refund ? $timestamp : null, (int) ! empty($event['is_recurring'])],
             )->rowCount() > 0;
             $payment = $this->row('SELECT * FROM {{read:payments}} WHERE charge = ? AND payload = ?', [$charge, $payload]);
             if (! $payment) {

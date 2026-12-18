@@ -329,7 +329,7 @@ trait CourseAutomation
         $rows = $this->query(
             "SELECT s.lang, COUNT(*) AS cnt
              FROM {{read:subscribers:s}}
-             WHERE s.started_at IS NOT NULL
+             WHERE s.started_at IS NOT NULL AND s.blocked = 0
                AND s.lang IS NOT NULL
                AND s.lang <> ''
                AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
@@ -443,7 +443,7 @@ trait CourseAutomation
                  WHERE c.product_id IS NOT NULL
              ) r
              JOIN {{read:subscribers:s}} ON s.user_id = r.user_id
-             WHERE s.started_at IS NOT NULL
+             WHERE s.started_at IS NOT NULL AND s.blocked = 0
                AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
              GROUP BY r.product_id',
             [time()],
@@ -463,7 +463,7 @@ trait CourseAutomation
             'SELECT a.course_id, COUNT(DISTINCT s.user_id) AS cnt
              FROM {{read:active_access:a}}
              JOIN {{read:subscribers:s}} ON s.user_id = a.user_id
-             WHERE s.started_at IS NOT NULL
+             WHERE s.started_at IS NOT NULL AND s.blocked = 0
                AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
              GROUP BY a.course_id',
         )->fetchAll();
@@ -546,7 +546,7 @@ trait CourseAutomation
              WHERE ps.tariff_id IS NOT NULL
                AND ps.revoked = 0
                AND (ps.expires_at IS NULL OR ps.expires_at > ?)
-               AND s.started_at IS NOT NULL
+               AND s.started_at IS NOT NULL AND s.blocked = 0
                AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
              GROUP BY ps.tariff_id',
             [time()],
@@ -653,7 +653,7 @@ trait CourseAutomation
             'SELECT t.tag, COUNT(DISTINCT s.user_id) AS cnt
              FROM {{read:subscriber_tags:t}}
              JOIN {{read:subscribers:s}} ON s.user_id = t.user_id
-             WHERE s.started_at IS NOT NULL
+             WHERE s.started_at IS NOT NULL AND s.blocked = 0
                AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
              GROUP BY t.tag',
         )->fetchAll();
@@ -1420,7 +1420,7 @@ trait CourseAutomation
 
     private function broadcastAudience(string $scope, string $filter): array
     {
-        $sql = 'SELECT DISTINCT s.user_id FROM {{read:subscribers:s}} WHERE s.started_at IS NOT NULL AND NOT EXISTS
+        $sql = 'SELECT DISTINCT s.user_id FROM {{read:subscribers:s}} WHERE s.started_at IS NOT NULL AND s.blocked = 0 AND NOT EXISTS
             (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)';
 
         return match ($scope) {
@@ -1577,10 +1577,14 @@ trait CourseAutomation
             $prefix = "Правило #{$job['rule_id']} ({$job['event']} · {$job['kind']})";
             $muted = $job['kind'] !== 'tag' && $job['kind'] !== 'invite'
                 && $this->row('SELECT 1 FROM {{read:muted_users}} WHERE user_id = ?', [$user]);
-            if (! $job['enabled'] || $muted || ($job['locale'] !== '*' && $this->language($user) !== $job['locale'])) {
-                $reason = ! $job['enabled']
-                    ? 'правило выключено'
-                    : ($muted ? 'уведомления выключены пользователем' : "язык {$this->language($user)} ≠ {$job['locale']}");
+            $blocked = $this->customerBlocked($user);
+            if (! $job['enabled'] || $muted || $blocked || ($job['locale'] !== '*' && $this->language($user) !== $job['locale'])) {
+                $reason = match (true) {
+                    ! $job['enabled'] => 'правило выключено',
+                    $blocked => 'клиент заблокирован',
+                    $muted => 'уведомления выключены пользователем',
+                    default => "язык {$this->language($user)} ≠ {$job['locale']}",
+                };
                 $this->query("UPDATE bot_automation_jobs SET state = 'skipped' WHERE {{store}} = store_id AND id = ?", [$job['id']]);
                 QueueMonitor::record('automation', 'skipped', "{$prefix}: {$reason}", $storeId, $user, $ref);
 

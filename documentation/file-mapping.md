@@ -11,6 +11,9 @@
 | Запрос почты перед оплатой и выдачей доступа | `app/Services/Bot/Handlers` (`OrderEmail.php`, `BotMessages.php`, `ProductAdministration.php`, `ProductStorefront.php`, `TelegramStars.php`, `WebCheckout.php`), `app/Services/Bot/Payments/OrderEmailMode.php` |
 | Раздел «Мой бот» (настройки, сообщения, UTM, формы, промокоды, подарки, донаты) | `ChatBotAdministration.php`, `BotMessages.php`, `BotForms.php`, `PromoAdministration.php`, `GiftsAndDonations.php` в `app/Services/Bot/Handlers` |
 | Поддержка, цепочки, рассылки и сообщества | `SupportDesk.php`, `CourseAutomation.php`, `TelegramCommunities.php` в `app/Services/Bot/Handlers` |
+| Администрирование проекта, передача и разрешения | `app/Services/Bot/Handlers/ProjectAdministration.php`, `CourseAdministration.php`, `CourseBot.php`, `app/Services/Bot/Platform/ProjectsManager.php`, `ManagesProjects.php`, `bot_project_managers` |
+| Клиенты, подписки, автопродление и участники чатов | `ProjectCustomers.php`, `TelegramStars.php`, `TelegramCommunities.php` в `app/Services/Bot/Handlers`, `tests/Feature/ProjectAdministrationTest.php` |
+| Шаблон переноса клиентов через поддержку | `resources/templates/import_subscription_template.xlsx` |
 | Статистика проекта и выгрузка в Excel | `ProjectStatistics.php` в `app/Services/Bot/Handlers`, `app/Services/Bot/Export/SimpleXlsx.php` |
 | Переходы в Telegram и команды /start | `TelegramTraffic.php`, `CourseBot.php`, `WebCheckout.php` в `app/Services/Bot/Handlers`, `app/Http/Controllers/Bot/CheckoutController.php`, `bot_telegram_events` |
 | Объявления платформы авторам | `app/Services/Bot/Platform/AnnouncesToAuthors.php` |

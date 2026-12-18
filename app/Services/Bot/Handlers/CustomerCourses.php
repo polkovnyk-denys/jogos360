@@ -821,7 +821,7 @@ trait CustomerCourses
         $rows = $this->query(
             'SELECT s.user_id, s.tariff_plans_due_at
              FROM {{read:subscribers:s}}
-             WHERE s.tariff_plans_due_at IS NOT NULL
+             WHERE s.blocked = 0 AND s.tariff_plans_due_at IS NOT NULL
                AND s.tariff_plans_due_at <= ?
              ORDER BY s.tariff_plans_due_at, s.user_id
              LIMIT 100',

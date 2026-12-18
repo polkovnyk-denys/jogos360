@@ -31,6 +31,8 @@ final class CourseBot
     use ProductNotifications;
     use ProductStorefront;
     use ProductTariffs;
+    use ProjectAdministration;
+    use ProjectCustomers;
     use ProjectStatistics;
     use PromoAdministration;
     use SupportDesk;
@@ -294,6 +296,7 @@ final class CourseBot
             } elseif (($update['message']['chat']['type'] ?? null) === 'private') {
                 $this->message($update['message'], $id);
             } elseif (in_array($update['message']['chat']['type'] ?? null, ['group', 'supergroup', 'channel'], true)) {
+                $this->deleteCommunityNotice($update['message']);
                 $this->handleCommunityGetIdCommand($update['message']);
             } elseif (is_array($update['channel_post'] ?? null)) {
                 $this->handleCommunityGetIdCommand($update['channel_post']);
@@ -350,7 +353,7 @@ final class CourseBot
                 'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs', 'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
                 'cb_display', 'cb_display_set',
-                'stats', 'stats_custom', 'stats_export',
+                'pa', 'stats', 'stats_custom', 'stats_export',
             ], true)) {
                 return;
             }
@@ -536,6 +539,9 @@ final class CourseBot
             return;
         }
 
+        if ($direct && $this->customerBlocked($user)) {
+            return;
+        }
         $text = trim($message['text'] ?? '');
         $admin = $this->canManageInChat($user);
         if (preg_match('~^/([a-z_]+)(?:@[a-z0-9_]+)?(?:\s+(.*))?$~isD', $text, $command)) {
@@ -629,6 +635,11 @@ final class CourseBot
         }
         if ($admin && ($session = $this->row('SELECT data FROM {{read:admin_sessions}} WHERE user_id = ?', [$user]))) {
             $session = json_decode($session['data'], true, flags: JSON_THROW_ON_ERROR);
+            if (isset($this->projectMeta['manager_id']) && ! in_array($session['type'] ?? '', ['pa', 'stats_custom'], true)) {
+                $this->adminList($user);
+
+                return;
+            }
             $content = null;
             if (($session['type'] === 'lesson' && $session['step'] === 'content')
                 || ($session['type'] === 'broadcast' && in_array($session['step'] ?? '', ['text', 'media'], true))
@@ -691,6 +702,9 @@ final class CourseBot
                 return;
             }
             [$action, $argument] = array_pad(explode(':', $callback['data'] ?? '', 2), 2, '');
+            if ($this->control === null && $this->customerBlocked($user)) {
+                return;
+            }
             $id = ctype_digit($argument) && strlen($argument) <= 18 ? (int) $argument : 0;
             $page = min($id, 1_000_000);
             if ($this->control === null) {

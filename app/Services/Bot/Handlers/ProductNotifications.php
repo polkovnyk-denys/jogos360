@@ -337,6 +337,7 @@ trait ProductNotifications
              JOIN {{read:product_notifications:n}} ON n.product_id = s.product_id AND n.enabled = 1
              JOIN {{read:products:p}} ON p.id = s.product_id
              WHERE s.revoked = 0 AND s.expires_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM {{read:subscribers:b}} WHERE b.user_id = s.user_id AND b.blocked = 1)
                AND s.id = (
                    SELECT MAX(sub_latest.id) FROM {{read:product_subscriptions:sub_latest}}
                    WHERE sub_latest.user_id = s.user_id AND sub_latest.product_id = s.product_id AND sub_latest.revoked = 0
