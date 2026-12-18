@@ -618,7 +618,10 @@ trait ProductStorefront
                 if ($promo !== null) {
                     $this->query('UPDATE bot_promo_codes SET uses = uses + 1 WHERE {{store}} = store_id AND id = ?', [$promo['id']]);
                 }
-                $this->grantProductAccess($user, $product, $tariff, "tariff:{$tariff['id']}:{$now}", $now, $days, 'enroll', "tariff_enroll:{$tariff['id']}:{$now}");
+                $source = $promo !== null
+                    ? "promo:{$promo['code']}:{$tariff['id']}:{$now}"
+                    : "tariff:{$tariff['id']}:{$now}";
+                $this->grantProductAccess($user, $product, $tariff, $source, $now, $days, 'enroll', "tariff_enroll:{$tariff['id']}:{$now}");
             });
             $this->send($user, $this->ui($user, 'product_enrolled'), $this->afterProductAccessButtons($user));
 

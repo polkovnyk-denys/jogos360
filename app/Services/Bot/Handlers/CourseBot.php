@@ -31,10 +31,12 @@ final class CourseBot
     use ProductNotifications;
     use ProductStorefront;
     use ProductTariffs;
+    use ProjectStatistics;
     use PromoAdministration;
     use SupportDesk;
     use TelegramCommunities;
     use TelegramStars;
+    use TelegramTraffic;
     use WebCheckout;
 
     private ?string $callbackQueryId = null;
@@ -348,6 +350,7 @@ final class CourseBot
                 'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs', 'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
                 'cb_display', 'cb_display_set',
+                'stats', 'stats_custom', 'stats_export',
             ], true)) {
                 return;
             }
@@ -547,6 +550,9 @@ final class CourseBot
             }
             switch (strtolower($command[1])) {
                 case 'start':
+                    if ($direct && $this->projectMeta !== null && ! str_starts_with($argument, 'preview_')) {
+                        $this->recordTelegramStart($updateId, $user, (int) ($message['date'] ?? time()));
+                    }
                     $this->start($user, $argument);
 
                     return;

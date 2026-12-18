@@ -28,7 +28,7 @@ final class CheckoutController
         } else {
             $projects = $application->projects();
             $project = $projects->checkoutProject($store);
-            if ($project === null) {
+            if ($project === null || ($action === 'telegram' && ! $project['enabled'])) {
                 return response('', 404);
             }
             $bot = $projects->bot($project);

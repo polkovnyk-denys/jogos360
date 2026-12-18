@@ -33,6 +33,9 @@ trait WebCheckout
         if (! $this->checkout) {
             return response('', 404);
         }
+        if ($action === 'telegram') {
+            return $this->redirectToTelegram($request);
+        }
         if ($action === 'webhook') {
             if (! $request->isMethod('POST')) {
                 return response('', 405, ['Allow' => 'POST']);
@@ -814,10 +817,10 @@ trait WebCheckout
                 throw CheckoutError::buyer('claim_unavailable', 503);
             }
             if ($order['gift_id'] !== null && ($order['gift_token'] ?? '') !== '') {
-                $link = e("https://t.me/{$username}?start=gift_{$order['gift_token']}");
+                $link = e($this->telegramStartLink($username, "gift_{$order['gift_token']}"));
                 $content .= "<p>{$text('gift_ready')}</p><p><code>{$link}</code></p><div class='actions'><a class='primary' href='{$link}'>{$text('gift_open_link')}</a></div>";
             } else {
-                $link = e("https://t.me/{$username}?start=claim_{$code}");
+                $link = e($this->telegramStartLink($username, "claim_{$code}"));
                 $paidSlot = $this->isSlotEnabled('payment_received') ? $this->botMessageSlot($locale, 'payment_received') : null;
                 $paidInfo = ($paidSlot['body'] ?? '') !== '' ? e($paidSlot['body']).' ' : '';
                 $content .= "<p>{$paidInfo}{$text('claim_instructions')}</p><div class='actions'><a class='primary' href='{$link}'>{$text('claim_course')}</a></div>";
@@ -968,7 +971,7 @@ trait WebCheckout
             try {
                 $username = ($this->api)('getMe')['username'] ?? '';
                 if (preg_match('/^[A-Za-z0-9_]{4,32}$/D', $username)) {
-                    $link = e("https://t.me/{$username}?start=doc_{$slot}");
+                    $link = e($this->telegramStartLink($username, "doc_{$slot}"));
                     $content .= "<div class='actions'><a class='primary' href='{$link}'>".e(BotLocale::text($locale, 'open_link')).'</a></div>';
                 }
             } catch (TelegramError) {

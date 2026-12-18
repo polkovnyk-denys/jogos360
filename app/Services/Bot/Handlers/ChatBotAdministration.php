@@ -665,7 +665,7 @@ trait ChatBotAdministration
         $botLink = "utm_{$link['code']}";
         $username = $this->botUsername();
         if ($username !== '') {
-            $botLink = "https://t.me/{$username}?start=utm_{$link['code']}";
+            $botLink = $this->telegramStartLink($username, "utm_{$link['code']}");
         }
         $target = $link['course_id']
             ? $this->adminUi($user, 'utm_target_course', ['id' => $link['course_id']])

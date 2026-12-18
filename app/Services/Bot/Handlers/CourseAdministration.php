@@ -219,6 +219,9 @@ trait CourseAdministration
             'cb_promo_del' => $this->deletePromo($user, $id),
             'cb_display' => $this->displayStyleMenu($user),
             'cb_display_set' => $this->selectDisplayStyle($user, $argument),
+            'stats' => $this->showStatistics($user, $argument !== '' ? $argument : 'month'),
+            'stats_custom' => $this->beginStatisticsCustomPeriod($user),
+            'stats_export' => $this->exportStatisticsExcel($user, $argument !== '' ? $argument : 'month'),
             default => null,
         };
     }
@@ -235,7 +238,12 @@ trait CourseAdministration
             $buttons[] = [$this->button($this->adminUi($user, 'btn_support_inbox'), 'support_inbox:0')];
         }
         if ($this->project !== null) {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_project_settings'), 'project_settings')];
+            $buttons[] = [
+                $this->button($this->adminUi($user, 'btn_statistics'), 'stats:month'),
+                $this->button($this->adminUi($user, 'btn_project_settings'), 'project_settings'),
+            ];
+        } else {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_statistics'), 'stats:month')];
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_home'), 'menu')];
         $cabinet = $this->adminUi($user, 'admin_cabinet_title');
@@ -476,7 +484,7 @@ trait CourseAdministration
 
             return;
         }
-        $this->send($user, $this->adminUi($user, 'course_share', ['url' => "https://t.me/{$username}?start=course_{$id}"]), [
+        $this->send($user, $this->adminUi($user, 'course_share', ['url' => $this->telegramStartLink($username, "course_{$id}")]), [
             [$this->button($this->adminUi($user, 'btn_to_course'), "admin_course:{$id}")],
         ]);
     }
@@ -736,6 +744,7 @@ trait CourseAdministration
             'form_create' => fn () => $this->saveNewForm($user, $text),
             'form_media' => fn () => $this->saveFormMedia($user, $session, $message, $content),
             'form_question' => fn () => $this->formQuestionInput($user, $session, $text),
+            'stats_custom' => fn () => $this->handleStatisticsCustomPeriodInput($user, $text),
             default => null,
         };
         if ($handled !== null) {

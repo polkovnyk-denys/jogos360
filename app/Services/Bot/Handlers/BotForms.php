@@ -75,7 +75,7 @@ trait BotForms
         $link = "form_{$id}";
         $username = $this->botUsername();
         if ($username !== '') {
-            $link = "https://t.me/{$username}?start=form_{$id}";
+            $link = $this->telegramStartLink($username, "form_{$id}");
         }
         $status = $this->adminUi($user, $form['enabled'] ? 'form_status_on' : 'form_status_off');
         $text = $this->adminUi($user, 'form_card', [

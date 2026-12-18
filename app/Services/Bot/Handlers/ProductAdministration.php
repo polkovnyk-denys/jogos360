@@ -74,8 +74,9 @@ trait ProductAdministration
 
     private function productDirectUrl(int $user, array $product): string
     {
-        if ($this->hasBot() && $this->botUsername() !== '') {
-            return 'https://t.me/'.$this->botUsername().'?start='.$product['public_id'];
+        $username = $this->botUsername();
+        if ($this->hasBot() && $username !== '') {
+            return $this->telegramStartLink($username, $product['public_id']);
         }
 
         return $product['public_id'].' ('.$this->adminUi($user, 'bot_not_connected_short').')';

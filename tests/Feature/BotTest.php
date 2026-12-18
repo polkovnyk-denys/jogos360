@@ -622,6 +622,11 @@ final class BotTest extends TestCase
         ])->assertNoContent();
         $this->assertDatabaseHas('bot_subscribers', ['store_id' => 999, 'user_id' => 15]);
         $this->assertDatabaseMissing('bot_subscribers', ['store_id' => 0, 'user_id' => 15]);
+        $this->postJson('/api/bot/telegram?project='.$project->route, $this->telegramCallback(15, 'set_language:ru', 2), [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $this->assertDatabaseCount('bot_telegram_events', 1);
+        $this->assertDatabaseHas('bot_telegram_events', ['store_id' => 999, 'user_id' => 15, 'event_type' => 'start']);
     }
 
     public function test_stripe_webhook_rejects_wrong_amount_and_refund_revokes_access(): void
@@ -1730,7 +1735,7 @@ final class BotTest extends TestCase
             $connected = BotLocale::adminText($locale, 'connect_success', ['username' => 'bot']);
             $this->assertStringContainsString(BotLocale::adminText($locale, 'btn_manage_bot'), $connected);
             $cabinetText = BotLocale::adminText($locale, 'admin_cabinet_title');
-            $this->assertSame(5, substr_count($cabinetText, '•'));
+            $this->assertSame(6, substr_count($cabinetText, '•'));
             $this->assertStringContainsString('Telegram Stars', $cabinetText);
         }
     }
@@ -1946,7 +1951,11 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(401, "p{$projectId}|admin_product:1", 26));
         $publicId = (string) DB::table('bot_products')->where('store_id', $projectId)->where('id', 1)->value('public_id');
-        $this->assertStringContainsString("https://t.me/first_project_bot?start={$publicId}", $lastFor(401)['text']);
+        $productLink = last(explode("\n", $lastFor(401)['text']));
+        $this->assertStringContainsString("checkout=telegram&store={$projectId}&", $productLink);
+        $this->get($productLink)->assertRedirect("https://t.me/first_project_bot?start={$publicId}");
+        $this->get(str_replace($publicId, 'utm_other', $productLink))->assertNotFound();
+        $this->assertDatabaseCount('bot_telegram_events', 1);
 
         $push($this->telegramCallback(401, "p{$projectId}|cb_bots", 27));
         $botsConnected = $lastFor(401);
@@ -1967,6 +1976,8 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(401, "p{$projectId}|connect_bot", 30));
         $push($this->message(401, '998:second_bot_secret_token', 31));
         $this->assertDatabaseHas('bot_projects', ['id' => $projectId, 'name' => 'Школа UX/UI', 'bot_id' => 998, 'username' => 'second_project_bot', 'enabled' => 1]);
+        $this->get($productLink)->assertNotFound();
+        $this->assertDatabaseCount('bot_telegram_events', 1);
 
         // Deleting the entire project disables it and frees the bot.
         $push($this->telegramCallback(401, "p{$projectId}|disconnect", 32));
@@ -2536,8 +2547,10 @@ final class BotTest extends TestCase
         $this->assertSame("https://t.me/flexpower_bot?start=preview_{$publicId}", $previewMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
         $this->assertSame("p{$projectId}|admin_product:1", $previewMsg['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
 
+        $eventsBeforePreview = DB::table('bot_telegram_events')->count();
         $pushProject($this->message(501, '/start preview_'.$publicId, 15));
         $pushProject($this->telegramCallback(501, 'set_language:ru', 16));
+        $this->assertDatabaseCount('bot_telegram_events', $eventsBeforePreview);
         $adminPreviewOffer = $lastBuyer(501);
         $this->assertSame('project_cover_photo_id', $adminPreviewOffer['photo'] ?? null);
         $this->assertStringContainsString('Онлайн-курс по растяжке для начинающих', $adminPreviewOffer['caption'] ?? '');
@@ -8679,6 +8692,230 @@ final class BotTest extends TestCase
         $this->assertSame([
             [['text' => 'Перейти на сайт', 'url' => 'https://example.com/site', 'style' => 'danger']],
         ], $deliveredPhoto['reply_markup']['inline_keyboard'] ?? null);
+    }
+
+    public function test_project_statistics_dashboard_periods_custom_range_and_excel_export(): void
+    {
+        Http::swap(new Factory);
+        Http::fake([
+            'api.telegram.org/bot994:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 994, 'username' => 'stats_demo_bot']]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => true]),
+        ]);
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach ($msg['reply_markup']['inline_keyboard'] ?? [] as $row) {
+                foreach ($row as $btn) {
+                    $map[$btn['text']] = $btn['callback_data'] ?? ($btn['url'] ?? '');
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(604, '/start', 1));
+        $push($this->telegramCallback(604, 'set_language:ru', 2));
+        $push($this->telegramCallback(604, 'connect_project', 3));
+        $push($this->message(604, 'Flex Power', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Flex Power')->value('id');
+        $push($this->telegramCallback(604, "p{$projectId}|connect_bot", 5));
+        $push($this->message(604, '994:stats_demo_secret_token', 6));
+
+        // 1) Main project cabinet includes Statistics button and opens empty stats on Month period
+        $push($this->telegramCallback(604, "p{$projectId}|admin:0", 7));
+        $cabinet = $lastFor(604);
+        $this->assertSame("p{$projectId}|stats:month", $buttonsMap($cabinet)['📊 Статистика'] ?? null);
+
+        $push($this->telegramCallback(604, "p{$projectId}|stats:month", 8));
+        $emptyStats = $lastFor(604);
+        $this->assertStringContainsString('📁 Проект: Flex Power', $emptyStats['text']);
+        $this->assertStringContainsString('📊 Статистика', $emptyStats['text']);
+        $this->assertStringContainsString('Период: Месяц', $emptyStats['text']);
+        $this->assertStringContainsString("Аудитория:\n— Переходы в Telegram: 0\n— Нажатия /start: 0\n— Новые подписчики: 0", $emptyStats['text']);
+        $this->assertStringContainsString("Возвраты:\nВ выбранный период возвратов не найдено.", $emptyStats['text']);
+        $this->assertStringContainsString("Доход:\nВ выбранный период оплат не найдено.", $emptyStats['text']);
+        $statsBtns = $buttonsMap($emptyStats);
+        $this->assertSame("p{$projectId}|stats:day", $statsBtns['День'] ?? null);
+        $this->assertSame("p{$projectId}|stats:week", $statsBtns['Неделя'] ?? null);
+        $this->assertSame("p{$projectId}|stats:month", $statsBtns['Месяц'] ?? null);
+        $this->assertSame("p{$projectId}|stats:quarter", $statsBtns['Квартал'] ?? null);
+        $this->assertSame("p{$projectId}|stats:year", $statsBtns['Год'] ?? null);
+        $this->assertSame("p{$projectId}|stats:all", $statsBtns['Все время'] ?? null);
+        $this->assertSame("p{$projectId}|stats_custom", $statsBtns['Другой период'] ?? null);
+        $this->assertSame("p{$projectId}|stats_export:month", $statsBtns['📄 Выгрузка в Excel'] ?? null);
+        $this->assertSame("p{$projectId}|admin:0", $statsBtns['← Назад'] ?? null);
+        $entityTypes = array_column($emptyStats['entities'] ?? [], 'type');
+        $this->assertContains('bold', $entityTypes);
+        $this->assertContains('italic', $entityTypes);
+
+        // 2) Populate realistic historical + today transactions across Stars, Stripe, Web, Trial, Promo, Donations, Refund & Revoke
+        $now = time();
+        $oldTs = strtotime('-45 days', $now);
+        $link = last(explode("\n", $emptyStats['text']));
+        $this->assertStringStartsWith('https://bot.test/api/bot/checkout?checkout=telegram', $link);
+        $this->head($link)->assertRedirect('https://t.me/stats_demo_bot');
+        $this->get($link, ['User-Agent' => 'TelegramBot (like TwitterBot)'])->assertRedirect();
+        $this->get($link, ['Purpose' => 'prefetch'])->assertRedirect();
+        $this->get($link.'&start=invalid')->assertNotFound();
+        $this->post($link)->assertStatus(405);
+        $this->assertDatabaseCount('bot_telegram_events', 0);
+        $this->get($link)->assertRedirect('https://t.me/stats_demo_bot');
+        $this->assertDatabaseCount('bot_telegram_events', 1);
+
+        $project = DB::table('bot_projects')->find($projectId);
+        $sendBuyer = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+        $sendBuyer($this->message(705, '/start', 1));
+        $sendBuyer($this->message(705, '/start', 1));
+        $this->assertDatabaseHas('bot_telegram_events', ['store_id' => $projectId, 'user_id' => 705, 'event_type' => 'start']);
+        $sendBuyer($this->message(705, '/start@stats_demo_bot utm_ad', 2));
+        $this->assertDatabaseCount('bot_telegram_events', 3);
+        DB::table('bot_telegram_events')->insert([
+            ['store_id' => $projectId, 'id' => -1, 'event_type' => 'click', 'created_at' => $oldTs],
+            ['store_id' => 0, 'id' => 1, 'event_type' => 'start', 'created_at' => $now],
+        ]);
+        DB::table('bot_products')->insert([
+            'store_id' => $projectId, 'id' => 1, 'public_id' => 'prt_flex01', 'title' => 'Фитнес клуб', 'published' => 1, 'created_at' => $oldTs,
+        ]);
+        DB::table('bot_tariffs')->insert([
+            ['store_id' => $projectId, 'id' => 1, 'product_id' => 1, 'kind' => 'regular', 'title' => 'Базовый', 'currency' => 'EUR', 'amount' => 1500, 'days' => 30, 'trial_days' => 0, 'trial_amount' => 0, 'enabled' => 1, 'created_at' => $oldTs],
+            ['store_id' => $projectId, 'id' => 2, 'product_id' => 1, 'kind' => 'trial', 'title' => 'Тест-драйв', 'currency' => 'FREE', 'amount' => 0, 'days' => 30, 'trial_days' => 7, 'trial_amount' => 0, 'enabled' => 1, 'created_at' => $oldTs],
+        ]);
+        DB::table('bot_promo_codes')->insert([
+            'store_id' => $projectId, 'id' => 1, 'code' => 'FLEX20', 'percent' => 20, 'course_id' => 0, 'product_id' => 1, 'max_uses' => 10, 'uses' => 1, 'enabled' => 1, 'created_at' => $oldTs,
+        ]);
+        DB::table('bot_subscribers')->insert([
+            ['store_id' => $projectId, 'user_id' => 701, 'lang' => 'ru', 'started_at' => $oldTs],
+            ['store_id' => $projectId, 'user_id' => 702, 'lang' => 'ru', 'started_at' => $now - 3600],
+            ['store_id' => $projectId, 'user_id' => 703, 'lang' => 'ru', 'started_at' => $now - 1800],
+            ['store_id' => $projectId, 'user_id' => 704, 'lang' => 'ru', 'started_at' => $now - 900],
+        ]);
+        // User 701: Repeat buyer (1 Stars payment 45d ago + 1 Stripe payment today with promo) + active subscription
+        DB::table('bot_orders')->insert([
+            'store_id' => $projectId, 'payload' => 'p_old_701', 'user_id' => 701, 'course_id' => 0, 'product_id' => 1, 'tariff_id' => 1,
+            'stars' => 100, 'days' => 30, 'issued_at' => $oldTs,
+        ]);
+        DB::table('bot_payments')->insert([
+            'store_id' => $projectId, 'id' => 1, 'payload' => 'p_old_701', 'charge' => 'ch_old_701', 'paid_at' => $oldTs, 'refunded_at' => null,
+        ]);
+        DB::table('bot_stripe_orders')->insert([
+            'store_id' => $projectId, 'id' => 1, 'reference' => 'ref_st_701', 'user_id' => 701, 'product_id' => 1, 'tariff_id' => 1,
+            'payment_title' => 'Stripe', 'currency' => 'EUR', 'amount' => 1200, 'days' => 30, 'promo_id' => 1, 'promo_code' => 'FLEX20',
+            'state' => 'paid', 'created_at' => $now - 300, 'paid_at' => $now - 300,
+        ]);
+        DB::table('bot_product_subscriptions')->insert([
+            ['store_id' => $projectId, 'id' => 1, 'user_id' => 701, 'product_id' => 1, 'tariff_id' => 1, 'source' => 'stripe_order:1', 'started_at' => $now - 300, 'expires_at' => $now + 30 * 86400, 'revoked' => 0],
+            // User 702: Activated trial today, expired earlier today & not renewed
+            ['store_id' => $projectId, 'id' => 2, 'user_id' => 702, 'product_id' => 1, 'tariff_id' => 2, 'source' => 'tariff:2:1', 'started_at' => $now - 7200, 'expires_at' => $now - 600, 'revoked' => 0],
+        ]);
+        // User 703: Never bought, donated 50 XTR today
+        DB::table('bot_donations')->insert([
+            'store_id' => $projectId, 'id' => 1, 'reference' => 'don_703', 'user_id' => 703, 'channel' => 'stars', 'provider' => 'stars',
+            'amount' => 50, 'currency' => 'XTR', 'state' => 'paid', 'created_at' => $now - 500, 'paid_at' => $now - 500,
+        ]);
+        // User 704: Stars purchase today + Refunded (50 XTR) + Web Checkout revoked without refund (15 EUR)
+        DB::table('bot_orders')->insert([
+            'store_id' => $projectId, 'payload' => 'p_ref_704', 'user_id' => 704, 'course_id' => 0, 'product_id' => 1, 'tariff_id' => 1,
+            'stars' => 50, 'days' => 30, 'issued_at' => $now - 400,
+        ]);
+        DB::table('bot_payments')->insert([
+            'store_id' => $projectId, 'id' => 2, 'payload' => 'p_ref_704', 'charge' => 'ch_ref_704', 'paid_at' => $now - 400, 'refunded_at' => $now - 200,
+        ]);
+        DB::table('bot_external_orders')->insert([
+            'store_id' => $projectId, 'id' => 1, 'reference' => 'ext_rev_704', 'claim_hash' => hash('sha256', 'c1'),
+            'course_id' => 0, 'product_id' => 1, 'tariff_id' => 1, 'course_title' => 'Фитнес клуб', 'tariff_title' => 'Базовый',
+            'days' => 30, 'cents' => 1500, 'provider' => 'wayforpay', 'state' => 'revoked',
+            'created_at' => $now - 100, 'paid_at' => $now - 100, 'claimed_by' => 704, 'claimed_at' => $now - 100,
+        ]);
+        DB::table('bot_external_order_context')->insert([
+            'store_id' => $projectId, 'order_id' => 1, 'currency' => 'EUR',
+        ]);
+
+        // 3) Check "Day" period: ignores 45d-old Stars payment for income/visits, classifies 701 as repeat & 704 as first-time
+        $push($this->telegramCallback(604, "p{$projectId}|stats:day", 9));
+        $dayText = $lastFor(604)['text'];
+        $this->assertStringContainsString('Период: День', $dayText);
+        $this->assertStringContainsString('— Переходы в Telegram: 1', $dayText);
+        $this->assertStringContainsString('— Нажатия /start: 2', $dayText);
+        $this->assertStringContainsString('— Новые подписчики: 3', $dayText);
+        $this->assertStringContainsString('— Активные клиенты: 1', $dayText);
+        $this->assertStringContainsString('— Купившие впервые: 1', $dayText);
+        $this->assertStringContainsString('— Купившие повторно: 1', $dayText);
+        $this->assertStringContainsString('— Не продлившие: 1', $dayText);
+        $this->assertStringContainsString('— Не приобретавшие: 2', $dayText);
+        $this->assertStringContainsString('— Активировали: 1', $dayText);
+        $this->assertStringContainsString('— Применили: 1', $dayText);
+        $this->assertStringContainsString('— Клиенты: 2', $dayText);
+        $this->assertStringContainsString('— Оплаты: 2', $dayText);
+        $this->assertStringContainsString('— Разовый: 2', $dayText);
+        $this->assertStringContainsString('— Рекуррентный: 0', $dayText);
+        $this->assertStringContainsString('— Поддержали: 1', $dayText);
+        $this->assertStringContainsString('— Возврат средств: 1', $dayText);
+        $this->assertStringContainsString('— Без возврата средств: 1', $dayText);
+        $this->assertStringContainsString("Возвраты:\n— 50 ⭐", $dayText);
+        $this->assertStringContainsString("Доход:\n— 27 EUR\n— 50 ⭐", $dayText);
+
+        // 4) Check "All time" includes 45d-old subscriber & 100 XTR payment (total 150 ⭐)
+        $push($this->telegramCallback(604, "p{$projectId}|stats:all", 10));
+        $allText = $lastFor(604)['text'];
+        $this->assertStringContainsString('Период: Все время', $allText);
+        $this->assertStringContainsString('— Переходы в Telegram: 2', $allText);
+        $this->assertStringContainsString('— Нажатия /start: 2', $allText);
+        $this->assertStringContainsString('— Новые подписчики: 4', $allText);
+        $this->assertStringContainsString('— Оплаты: 3', $allText);
+        $this->assertStringContainsString("Доход:\n— 27 EUR\n— 150 ⭐", $allText);
+
+        // 5) Check "Custom period" rejects invalid dates and filters historical 45d-ago window cleanly
+        $push($this->telegramCallback(604, "p{$projectId}|stats_custom", 11));
+        $this->assertStringContainsString('📅 Другой период', $lastFor(604)['text']);
+        $push($this->message(604, '31.02.2026 - 01.03.2026', 12));
+        $this->assertStringContainsString('Не удалось распознать период', $lastFor(604)['text']);
+
+        $oldDate = (new \DateTimeImmutable("@{$oldTs}"))->setTimezone(new \DateTimeZone('UTC'))->format('d.m.Y');
+        $push($this->message(604, "{$oldDate} - {$oldDate}", 13));
+        $customMsg = $lastFor(604);
+        $this->assertStringContainsString("Период: {$oldDate}", $customMsg['text']);
+        $this->assertStringContainsString('— Переходы в Telegram: 1', $customMsg['text']);
+        $this->assertStringContainsString('— Нажатия /start: 0', $customMsg['text']);
+        $this->assertStringContainsString('— Новые подписчики: 1', $customMsg['text']);
+        $this->assertStringContainsString('— Оплаты: 1', $customMsg['text']);
+        $this->assertStringContainsString("Доход:\n— 100 ⭐", $customMsg['text']);
+        $customYmd = (new \DateTimeImmutable("@{$oldTs}"))->setTimezone(new \DateTimeZone('UTC'))->format('Ymd');
+        $this->assertSame("p{$projectId}|stats_export:custom:{$customYmd}-{$customYmd}", $buttonsMap($customMsg)['📄 Выгрузка в Excel'] ?? null);
+
+        // 6) Check Excel (.xlsx) export produces valid OOXML ZipArchive with Summary and Transactions sheets
+        $push($this->telegramCallback(604, "p{$projectId}|stats_export:all", 14));
+        $docReq = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot'.config('bot.bot_token').'/sendDocument') && $r->isMultipart())->last()[0];
+        $docPart = collect($docReq->data())->firstWhere('name', 'document');
+        $this->assertIsArray($docPart);
+        $this->assertSame('stats_all.xlsx', $docPart['filename'] ?? null);
+        $xlsxTmp = tempnam(sys_get_temp_dir(), 'test_xlsx_');
+        file_put_contents($xlsxTmp, $docPart['contents']);
+        try {
+            $zip = new \ZipArchive;
+            $this->assertTrue($zip->open($xlsxTmp) === true);
+            $sheet1 = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $sheet2 = $zip->getFromName('xl/worksheets/sheet2.xml');
+            $workbook = $zip->getFromName('xl/workbook.xml');
+            $zip->close();
+            $this->assertIsString($workbook);
+            $this->assertStringContainsString('Сводка', $workbook);
+            $this->assertStringContainsString('Оплаты и возвраты', $workbook);
+            $this->assertIsString($sheet1);
+            $this->assertStringContainsString('Flex Power', $sheet1);
+            $this->assertStringContainsString('Переходы в Telegram</t></is></c><c r="C5"><v>2</v>', $sheet1);
+            $this->assertStringContainsString('Нажатия /start</t></is></c><c r="C6"><v>2</v>', $sheet1);
+            $this->assertIsString($sheet2);
+            $this->assertStringContainsString('Telegram Stars', $sheet2);
+            $this->assertStringContainsString('Stripe', $sheet2);
+            $this->assertStringContainsString('FLEX20', $sheet2);
+        } finally {
+            @unlink($xlsxTmp);
+        }
     }
 
     private function enableServiceNotifications(): void
