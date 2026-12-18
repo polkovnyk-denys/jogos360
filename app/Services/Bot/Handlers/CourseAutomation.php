@@ -218,6 +218,7 @@ trait CourseAutomation
         $buttons = [
             [$this->button($this->adminUi($user, 'btn_bc_all'), 'broadcast_scope:all'), $this->button($this->adminUi($user, 'btn_bc_lang'), 'broadcast_scope:lang')],
             [$this->button($this->adminUi($user, 'btn_bc_tag'), 'broadcast_scope:tag'), $this->button($this->adminUi($user, 'btn_bc_course'), 'broadcast_scope:course')],
+            [$this->button($this->adminUi($user, 'btn_bc_tariffs'), 'broadcast_scope:tariffs')],
         ];
         $slice = array_slice($rules, 0, BotConfig::PAGE);
         $formIds = [];
@@ -247,7 +248,12 @@ trait CourseAutomation
 
     private function beginBroadcast(int $user, string $scope): void
     {
-        if (! $this->canManageInChat($user) || ! in_array($scope, ['all', 'lang', 'tag', 'course'], true)) {
+        if (! $this->canManageInChat($user) || ! in_array($scope, ['all', 'lang', 'tag', 'course', 'tariffs'], true)) {
+            return;
+        }
+        if ($scope === 'tariffs') {
+            $this->openBroadcastTariffPicker($user, [], 0);
+
             return;
         }
         if ($scope === 'tag') {
@@ -364,7 +370,8 @@ trait CourseAutomation
         $buttons = [];
         foreach ($slice as $item) {
             $prefix = $item['kind'] === 'product' ? 'p' : 'c';
-            $label = '🎓 '.mb_strimwidth($item['title'], 0, 32, '…')." ({$item['count']})";
+            $icon = $item['kind'] === 'product' ? '📦 ' : '🎓 ';
+            $label = $icon.mb_strimwidth($item['title'], 0, 32, '…')." ({$item['count']})";
             $buttons[] = [$this->button($label, "broadcast_course:{$prefix}{$item['id']}")];
         }
         if ($page > 0 || $page < $maxPage) {
@@ -492,6 +499,144 @@ trait CourseAutomation
         ]);
     }
 
+    private function openBroadcastTariffPicker(int $user, array $tariffIds, int $page, ?string $notice = null): void
+    {
+        $selectedIds = $this->normalizeTariffIds($tariffIds);
+        $this->saveSession($user, [
+            'type' => 'broadcast',
+            'scope' => 'tariffs',
+            'step' => 'filter',
+            'filter' => '',
+            'tariff_ids' => $selectedIds,
+            'page' => $page,
+        ]);
+        $header = $this->adminUi($user, 'bc_prompt_tariffs_pick');
+        $this->renderPromoTariffPicker(
+            user: $user,
+            page: $page,
+            selected: array_flip($selectedIds),
+            header: $notice !== null ? $notice."\n\n".$header : $header,
+            togglePrefix: 'broadcast_tariff:t',
+            pagePrefix: 'broadcast_tariff:p',
+            allAction: null,
+            confirmAction: 'broadcast_tariff:done',
+            backLabel: $this->adminUi($user, 'btn_cancel'),
+            backAction: 'broadcast:0',
+            emptyKey: 'bc_tariffs_empty',
+            counts: $this->broadcastTariffRecipientCounts(),
+        );
+    }
+
+    /** Count active, unmuted subscribers per tariff plan for the current store. */
+    private function broadcastTariffRecipientCounts(): array
+    {
+        $rows = $this->query(
+            'SELECT ps.tariff_id, COUNT(DISTINCT s.user_id) AS cnt
+             FROM {{read:product_subscriptions:ps}}
+             JOIN {{read:subscribers:s}} ON s.user_id = ps.user_id
+             WHERE ps.tariff_id IS NOT NULL
+               AND ps.revoked = 0
+               AND (ps.expires_at IS NULL OR ps.expires_at > ?)
+               AND s.started_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM {{read:muted_users:m}} WHERE m.user_id = s.user_id)
+             GROUP BY ps.tariff_id',
+            [time()],
+        )->fetchAll();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(int) $row['tariff_id']] = (int) ($row['cnt'] ?? 0);
+        }
+
+        return $counts;
+    }
+
+    private function handleBroadcastTariffAction(int $user, string $argument): void
+    {
+        if (! $this->canManageInChat($user)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'broadcast'
+            || ($session['scope'] ?? '') !== 'tariffs'
+            || ($session['step'] ?? '') !== 'filter') {
+            return;
+        }
+        $current = $this->normalizeTariffIds($session['tariff_ids'] ?? []);
+        $page = max(0, (int) ($session['page'] ?? 0));
+
+        if ($argument === 'done') {
+            if ($current === []) {
+                $this->openBroadcastTariffPicker($user, [], $page, $this->adminUi($user, 'bc_tariffs_need_pick'));
+
+                return;
+            }
+            $this->promptBroadcastTextStep($user, ['scope' => 'tariffs', 'filter' => implode(',', $current)]);
+
+            return;
+        }
+        if (preg_match('/^p([0-9]{1,6})$/D', $argument, $match)) {
+            $this->openBroadcastTariffPicker($user, $current, (int) $match[1]);
+
+            return;
+        }
+        if (preg_match('/^t([1-9][0-9]{0,17})\.([0-9]{1,6})$/D', $argument, $match)) {
+            $tariffId = (int) $match[1];
+            $targetPage = (int) $match[2];
+            if (! $this->getTariff($tariffId)) {
+                return;
+            }
+            $updated = in_array($tariffId, $current, true)
+                ? array_values(array_filter($current, static fn (int $tid): bool => $tid !== $tariffId))
+                : [...$current, $tariffId];
+            $this->openBroadcastTariffPicker($user, $updated, $targetPage);
+        }
+    }
+
+    /** Normalize positive unique sorted tariff IDs from an array or comma-separated filter string. */
+    private function normalizeTariffIds(mixed $ids): array
+    {
+        if (is_string($ids)) {
+            $ids = explode(',', $ids);
+        }
+        if (! is_array($ids)) {
+            return [];
+        }
+        $clean = array_values(array_unique(array_filter(
+            array_map('intval', $ids),
+            static fn (int $tid): bool => $tid > 0,
+        )));
+        sort($clean);
+
+        return $clean;
+    }
+
+    private function broadcastTariffsLabel(array $tariffIds): string
+    {
+        if ($tariffIds === []) {
+            return '—';
+        }
+        $placeholders = implode(', ', array_fill(0, count($tariffIds), '?'));
+        $rows = $this->query(
+            "SELECT t.title, p.title AS product_title
+             FROM {{read:tariffs:t}}
+             JOIN {{read:products:p}} ON p.id = t.product_id
+             WHERE t.id IN ({$placeholders})
+             ORDER BY p.id DESC, t.sort_order ASC, t.id DESC",
+            $tariffIds,
+        )->fetchAll();
+        if ($rows === []) {
+            return '—';
+        }
+        $multiProduct = (int) ($this->row('SELECT COUNT(DISTINCT product_id) AS cnt FROM {{read:tariffs}}')['cnt'] ?? 0) > 1;
+        $titles = array_map(
+            static fn (array $r): string => $multiProduct ? $r['product_title'].' · '.$r['title'] : $r['title'],
+            $rows,
+        );
+
+        return mb_strimwidth(implode(', ', $titles), 0, 140, '…');
+    }
+
     /** Count active, unmuted subscribers per tag for the current store. */
     private function broadcastTagRecipientCounts(): array
     {
@@ -554,6 +699,12 @@ trait CourseAutomation
             $text = $this->adminUi($user, 'bc_prompt_lang_text', [
                 'language' => BotLocale::NAMES[$filter] ?? $filter,
                 'count' => $this->broadcastRecipientCount('lang', $filter),
+            ]);
+        } elseif ($scope === 'tariffs') {
+            $ids = $this->normalizeTariffIds($filter);
+            $text = $this->adminUi($user, 'bc_prompt_tariffs_text', [
+                'titles' => $this->broadcastTariffsLabel($ids),
+                'count' => $this->broadcastRecipientCount('tariffs', $filter),
             ]);
         } elseif ($scope === 'product' || $scope === 'course') {
             $label = trim((string) ($session['label'] ?? ''));
@@ -689,6 +840,11 @@ trait CourseAutomation
     private function broadcastInput(int $user, array $session, string $text): void
     {
         if ($session['step'] === 'filter') {
+            if ($session['scope'] === 'tariffs') {
+                $this->send($user, $this->adminUi($user, 'promo_tariffs_use_buttons'));
+
+                return;
+            }
             $value = $session['scope'] === 'tag' ? trim($text) : $text;
             $valid = match ($session['scope']) {
                 'lang' => BotLocale::supports($value),
@@ -734,6 +890,7 @@ trait CourseAutomation
         return match ($scope) {
             'lang' => [$sql.' AND s.lang = ?', [$filter]],
             'tag' => [$sql.' AND EXISTS (SELECT 1 FROM {{read:subscriber_tags:t}} WHERE t.user_id = s.user_id AND t.tag = ?)', [$filter]],
+            'tariffs' => $this->broadcastTariffsAudience($sql, $filter),
             'product' => [
                 $sql.' AND (
                     EXISTS (
@@ -754,6 +911,27 @@ trait CourseAutomation
             'course' => [$sql.' AND EXISTS (SELECT 1 FROM {{read:active_access:a}} WHERE a.user_id = s.user_id AND a.course_id = ?)', [(int) $filter]],
             default => [$sql, []],
         };
+    }
+
+    /** Build subscriber audience query across one or more selected tariff plans. */
+    private function broadcastTariffsAudience(string $baseSql, string $filter): array
+    {
+        $ids = $this->normalizeTariffIds($filter);
+        if ($ids === []) {
+            return [$baseSql.' AND 1 = 0', []];
+        }
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+
+        return [
+            $baseSql." AND EXISTS (
+                SELECT 1 FROM {{read:product_subscriptions:ps}}
+                WHERE ps.user_id = s.user_id
+                  AND ps.tariff_id IN ({$placeholders})
+                  AND ps.revoked = 0
+                  AND (ps.expires_at IS NULL OR ps.expires_at > ?)
+            )",
+            [...$ids, time()],
+        ];
     }
 
     private function confirmBroadcast(int $user, string $nonce): void

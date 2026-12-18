@@ -7874,4 +7874,533 @@ final class BotTest extends TestCase
         $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
         $buttonsMap = static function (array $msg): array {
             $map = [];
-... [truncated for diff preview]
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(598, '/start', 1));
+        $push($this->telegramCallback(598, 'set_language:ru', 2));
+        $push($this->telegramCallback(598, 'connect_project', 3));
+        $push($this->message(598, 'Forms Media Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Forms Media Studio')->value('id');
+        $push($this->telegramCallback(598, "p{$projectId}|connect_bot", 5));
+        $push($this->message(598, '990:form_media_bot_secret_token', 6));
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_forms:0", 20));
+        $formsScreen = $lastFor(598);
+        $this->assertStringContainsString('Формы нужны для сбора заявок, анкет, обратной связи и опросов', $formsScreen['text']);
+        $this->assertStringContainsString('Как использовать:', $formsScreen['text']);
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 7));
+        $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->where('title', 'Анкета медиа')->value('id');
+        $card = $lastFor(598);
+        $this->assertStringContainsString('Медиа: Нет', $card['text']);
+        $this->assertStringContainsString('Как добавить вопросы:', $card['text']);
+        $this->assertSame('📝 Вопрос со свободным ответом', $card['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertCount(1, $card['reply_markup']['inline_keyboard'][0] ?? []);
+        $this->assertSame('📊 Вопрос с кнопками выбора', $card['reply_markup']['inline_keyboard'][1][0]['text'] ?? null);
+        $this->assertCount(1, $card['reply_markup']['inline_keyboard'][1] ?? []);
+        $cardBtns = $buttonsMap($card);
+        $this->assertSame("p{$projectId}|cb_form_media:{$formId}", $cardBtns['💿 Добавить медиа'] ?? null);
+        $this->assertSame("p{$projectId}|cb_form_preview:{$formId}", $cardBtns['🖥️ Предпросмотр'] ?? null);
+
+        // Preview before adding questions shows header + empty notice + Back button
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_preview:{$formId}", 9));
+        $emptyPreview = $lastFor(598);
+        $this->assertStringContainsString("Анкета медиа\n\nВопросы ещё не добавлены.", $emptyPreview['text']);
+        $this->assertSame("p{$projectId}|cb_form_info:{$formId}", $buttonsMap($emptyPreview)['← Назад'] ?? null);
+
+        // Add media prompt rejects plain text, accepts photo and transfers file_id to project bot
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_media:{$formId}", 10));
+        $this->assertStringContainsString('Отправьте фото, видео, анимацию, аудио или документ для формы.', $lastFor(598)['text']);
+        $push($this->message(598, 'не медиа', 11));
+        $this->assertStringContainsString('Отправьте фото, видео, анимацию, аудио или документ.', $lastFor(598)['text']);
+
+        $push(['update_id' => 12, 'message' => [
+            'message_id' => 12, 'chat' => ['id' => 598, 'type' => 'private'], 'date' => time(),
+            'photo' => [['file_id' => 'ctrl_form_photo_id', 'width' => 800, 'height' => 600]],
+        ]]);
+        $this->assertDatabaseHas('bot_forms', [
+            'store_id' => $projectId, 'id' => $formId, 'media_kind' => 'photo', 'file_id' => 'project_form_photo_id',
+        ]);
+        $updatedCard = $lastFor(598);
+        $this->assertStringContainsString('Медиа: Фото', $updatedCard['text']);
+        $this->assertSame("p{$projectId}|cb_form_del_media:{$formId}", $buttonsMap($updatedCard)['💿 Удалить медиа'] ?? null);
+
+        // Add choice + text questions and verify preview renders transferred media with Q1 buttons
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_choice:{$formId}", 13));
+        $this->assertStringContainsString('📊 Вопрос с кнопками выбора (шаг 1 из 2)', $lastFor(598)['text']);
+        $push($this->message(598, 'Любимый формат?', 14));
+        $this->assertStringContainsString('📊 Варианты ответов для кнопок (шаг 2 из 2)', $lastFor(598)['text']);
+        $push($this->message(598, "Видео\nТекст", 15));
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_text:{$formId}", 16));
+        $this->assertStringContainsString('📝 Вопрос со свободным ответом', $lastFor(598)['text']);
+        $push($this->message(598, 'Ваш комментарий?', 17));
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_preview:{$formId}", 18));
+        Http::assertSent(function ($request) use ($projectId, $formId): bool {
+            if (! str_ends_with($request->url(), '/bot'.config('bot.bot_token').'/sendPhoto')) {
+                return false;
+            }
+            $body = $request->body();
+
+            return str_contains($body, "Анкета медиа\n\nЛюбимый формат?")
+                && str_contains($body, 'Видео')
+                && str_contains($body, "p{$projectId}|cb_form_info:{$formId}");
+        });
+
+        // Buyer starting the form receives Q1 with photo, then Q2 as text without repeating media
+        $project = DB::table('bot_projects')->where('id', $projectId)->first();
+        $buyerBot = fn (array $update) => $this->postJson('/api/bot/telegram?project='.$project->route, $update, [
+            'X-Telegram-Bot-Api-Secret-Token' => $project->secret,
+        ])->assertNoContent();
+
+        $buyerBot($this->message(890, "/start form_{$formId}", 1));
+        $buyerBot($this->telegramCallback(890, 'set_language:ru', 2));
+        $buyerQ1 = Http::recorded(fn ($r) => str_contains($r->url(), '/bot990:') && str_ends_with($r->url(), '/sendPhoto') && ($r->data()['chat_id'] ?? null) === 890)->last()[0]->data();
+        $this->assertSame('project_form_photo_id', $buyerQ1['photo'] ?? null);
+        $this->assertSame("Анкета медиа\n\nЛюбимый формат?", $buyerQ1['caption'] ?? null);
+        $this->assertSame('form_ans:0', $buyerQ1['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null);
+
+        $buyerBot($this->telegramCallback(890, 'form_ans:0', 3));
+        $buyerQ2 = $lastFor(890);
+        $this->assertSame("Анкета медиа\n\nВаш комментарий?", $buyerQ2['text']);
+
+        // Delete media resets form card back to "Медиа: нет"
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_del_media:{$formId}", 19));
+        $this->assertDatabaseHas('bot_forms', ['store_id' => $projectId, 'id' => $formId, 'media_kind' => null, 'file_id' => null]);
+        $this->assertStringContainsString('Медиа: Нет', $lastFor(598)['text']);
+    }
+
+    public function test_managed_form_analytics_renders_quotes_and_exports_txt_for_100_responses(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+
+        $push($this->message(598, '/start', 1));
+        $push($this->telegramCallback(598, 'set_language:ru', 2));
+        $push($this->telegramCallback(598, 'connect_project', 3));
+        $push($this->message(598, 'Мой опрос', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Мой опрос')->value('id');
+        $push($this->telegramCallback(598, "p{$projectId}|connect_bot", 21));
+        $push($this->message(598, '991:forms_demo_secret_token', 22));
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 5));
+        $push($this->message(598, 'Большая анкета 🚀', 6));
+        $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->value('id');
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_choice:{$formId}", 7));
+        $push($this->message(598, 'Ваш тариф?', 8));
+        $push($this->message(598, "Базовый\nПремиум", 9));
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_q_text:{$formId}", 10));
+        $push($this->message(598, 'Подробный комментарий', 11));
+
+        $qIds = DB::table('bot_form_questions')
+            ->where('store_id', $projectId)->where('form_id', $formId)->orderBy('position')->pluck('id')->all();
+
+        $now = time();
+        for ($i = 1; $i <= 100; $i++) {
+            $uid = 5000 + $i;
+            DB::table('bot_subscribers')->insert([
+                'store_id' => $projectId,
+                'user_id' => $uid,
+                'lang' => 'ru',
+                'username' => "user{$i}",
+                'first_name' => "Клиент {$i}",
+            ]);
+            DB::table('bot_form_submissions')->insert([
+                'store_id' => $projectId,
+                'id' => $i,
+                'form_id' => $formId,
+                'user_id' => $uid,
+                'answers' => json_encode([
+                    ['question_id' => $qIds[0], 'prompt' => 'Ваш тариф?', 'answer' => $i % 2 === 0 ? 'Премиум' : 'Базовый'],
+                    ['question_id' => $qIds[1], 'prompt' => 'Подробный комментарий', 'answer' => "Развёрнутый фидбек участника номер {$i} 🎯 с деталями"],
+                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                'submitted_at' => $now - (100 - $i) * 60,
+            ]);
+        }
+
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_stats:{$formId}.0", 12));
+        $page0 = $lastFor(598);
+        $this->assertLessThanOrEqual(4096, strlen(mb_convert_encoding($page0['text'], 'UTF-16BE', 'UTF-8')) / 2);
+        $this->assertStringContainsString('Всего прохождений: 100', $page0['text']);
+        $this->assertStringContainsString('Базовый: 50 (50%)', $page0['text']);
+        $this->assertStringContainsString('Премиум: 50 (50%)', $page0['text']);
+        $this->assertStringContainsString('.txt', $page0['text']);
+        $this->assertStringContainsString('#100 · ID 5100 · Клиент 100 (@user100)', $page0['text']);
+
+        // Every quote entity strictly slices valid respondent Q&A content in UTF-16 coordinates
+        $quotes = array_values(array_filter($page0['entities'] ?? [], static fn (array $e): bool => $e['type'] === 'blockquote'));
+        $this->assertNotEmpty($quotes);
+        $utf16 = mb_convert_encoding($page0['text'], 'UTF-16BE', 'UTF-8');
+        $firstQuote = mb_convert_encoding(substr($utf16, $quotes[0]['offset'] * 2, $quotes[0]['length'] * 2), 'UTF-8', 'UTF-16BE');
+        $this->assertStringContainsString('1. Ваш тариф?', $firstQuote);
+        $this->assertStringContainsString('Развёрнутый фидбек участника номер 100 🎯 с деталями', $firstQuote);
+
+        $flatCallbacks = array_map(
+            static fn (array $btn): string => $btn['callback_data'],
+            array_merge(...$page0['reply_markup']['inline_keyboard']),
+        );
+        $this->assertContains("p{$projectId}|cb_form_stats:{$formId}.1", $flatCallbacks);
+        $this->assertContains("p{$projectId}|cb_form_export:{$formId}", $flatCallbacks);
+
+        // Overflow auto-sends complete .txt report via controller bot containing all 100 answers
+        $docs = Http::recorded(fn ($r) => str_ends_with($r->url(), '/bot'.config('bot.bot_token').'/sendDocument') && $r->isMultipart());
+        $this->assertCount(1, $docs);
+        $docBody = $docs->first()[0]->body();
+        $this->assertStringContainsString("form_{$formId}_responses.txt", $docBody);
+        $this->assertStringContainsString('#100 · ID 5100 · Клиент 100 (@user100)', $docBody);
+        $this->assertStringContainsString('#1 · ID 5001 · Клиент 1 (@user1)', $docBody);
+        $this->assertStringContainsString('Развёрнутый фидбек участника номер 1 🎯 с деталями', $docBody);
+
+        // Opening page 1 paginates cleanly without re-sending duplicate .txt file
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_stats:{$formId}.1", 13));
+        $page1 = $lastFor(598);
+        $this->assertLessThanOrEqual(4096, strlen(mb_convert_encoding($page1['text'], 'UTF-16BE', 'UTF-8')) / 2);
+        $this->assertCount(1, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendDocument')));
+
+        // Manual export button triggers a fresh .txt download anytime
+        $push($this->telegramCallback(598, "p{$projectId}|cb_form_export:{$formId}", 14));
+        $this->assertCount(2, Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendDocument')));
+    }
+
+    public function test_broadcast_by_course_lists_available_courses_and_delivers_to_active_students(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(599, '/start', 1));
+        $push($this->telegramCallback(599, 'set_language:ru', 2));
+        $push($this->telegramCallback(599, 'connect_project', 3));
+        $push($this->message(599, 'Course Broadcast Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Course Broadcast Studio')->value('id');
+        $push($this->telegramCallback(599, "p{$projectId}|connect_bot", 5));
+        $push($this->message(599, '992:course_bc_bot_secret_token', 6));
+
+        // Broadcast menu labels renamed "📦 Продукты" and adds "🗓 Тарифные планы"
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast:0", 20));
+        $menuMap = $buttonsMap($lastFor(599));
+        $this->assertSame("p{$projectId}|broadcast_scope:course", $menuMap['📦 Продукты'] ?? null);
+        $this->assertSame("p{$projectId}|broadcast_scope:tariffs", $menuMap['🗓 Тарифные планы'] ?? null);
+
+        // When no products or courses exist, show empty prompt with cancel button
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_scope:course", 7));
+        $this->assertStringContainsString('Доступных продуктов пока нет', $lastFor(599)['text']);
+
+        // Seed products (with resources + subscriptions) and standalone course, plus mixed student statuses
+        $now = time();
+        for ($i = 1; $i <= 8; $i++) {
+            DB::table('bot_products')->insert([
+                'store_id' => $projectId,
+                'id' => $i,
+                'public_id' => "prt_bc_course_{$i}",
+                'title' => $i === 8 ? 'Йога интенсив' : "Архивный поток {$i}",
+                'description' => '',
+                'published' => 1,
+                'created_at' => $now + $i,
+            ]);
+        }
+        DB::table('bot_courses')->insert([
+            ['store_id' => $projectId, 'id' => 1, 'product_id' => 8, 'title' => 'Модуль Йоги (внутри продукта)', 'description' => '', 'stars' => 0, 'days' => 30, 'published' => 0],
+            ['store_id' => $projectId, 'id' => 2, 'product_id' => null, 'title' => 'Отдельный мини-курс', 'description' => '', 'stars' => 100, 'days' => 30, 'published' => 1],
+        ]);
+        DB::table('bot_product_resources')->insert(['store_id' => $projectId, 'product_id' => 8, 'course_id' => 1]);
+
+        DB::table('bot_subscribers')->insert([
+            ['store_id' => $projectId, 'user_id' => 901, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 902, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 903, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 904, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 905, 'lang' => 'ru', 'started_at' => $now],
+        ]);
+        DB::table('bot_muted_users')->insert(['store_id' => $projectId, 'user_id' => 903]);
+        DB::table('bot_product_subscriptions')->insert([
+            ['store_id' => $projectId, 'id' => 1, 'user_id' => 901, 'product_id' => 8, 'tariff_id' => null, 'source' => 'ext:1', 'started_at' => $now - 60, 'expires_at' => $now + 86400, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 2, 'user_id' => 903, 'product_id' => 8, 'tariff_id' => null, 'source' => 'ext:2', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 3, 'user_id' => 904, 'product_id' => 8, 'tariff_id' => null, 'source' => 'ext:3', 'started_at' => $now - 7200, 'expires_at' => $now - 60, 'revoked' => 0],
+        ]);
+        DB::table('bot_enrollments')->insert([
+            ['store_id' => $projectId, 'user_id' => 902, 'course_id' => 1, 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 901, 'course_id' => 1, 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 905, 'course_id' => 2, 'started_at' => $now],
+        ]);
+        DB::table('bot_access_grants')->insert([
+            ['store_id' => $projectId, 'user_id' => 902, 'course_id' => 1, 'source' => 'ext:4', 'expires_at' => null],
+            ['store_id' => $projectId, 'user_id' => 901, 'course_id' => 1, 'source' => 'ext:1', 'expires_at' => $now + 86400],
+            ['store_id' => $projectId, 'user_id' => 905, 'course_id' => 2, 'source' => 'stars:1', 'expires_at' => null],
+        ]);
+
+        // Picker lists available products & paginates cleanly without showing internal resource rows
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_scope:course", 8));
+        $pickerPage0 = $lastFor(599);
+        $this->assertStringContainsString('Выберите продукт или курс ниже', $pickerPage0['text']);
+        $map0 = $buttonsMap($pickerPage0);
+        $this->assertSame("p{$projectId}|broadcast_course:p8", $map0['📦 Йога интенсив (2)'] ?? null);
+        $this->assertArrayNotHasKey('🎓 Модуль Йоги (внутри продукта) (2)', $map0);
+        $this->assertSame("p{$projectId}|broadcast_course:page_1", $map0['▶️'] ?? null);
+
+        // Next page shows standalone course with live student count
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_course:page_1", 9));
+        $map1 = $buttonsMap($lastFor(599));
+        $this->assertSame("p{$projectId}|broadcast_course:c2", $map1['🎓 Отдельный мини-курс (1)'] ?? null);
+
+        // Select "Йога интенсив" -> send message -> enqueue -> bot:tick delivers only to 901 and 902
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_course:p8", 10));
+        $prompt = $lastFor(599);
+        $this->assertStringContainsString("📦 Продукт: Йога интенсив · получателей: 2\n\nОтправьте текст сообщения или нажмите «📋 Отправить форму».", $prompt['text']);
+        $push($this->message(599, 'Напоминание для потока Йоги!', 11));
+        $this->assertStringContainsString('Получателей сейчас — 2.', $lastFor(599)['text']);
+        $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 599)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_send:{$nonce}", 12));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot992:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['text'] ?? '') === 'Напоминание для потока Йоги!')
+            ->map(fn ($pair) => $pair[0]->data()['chat_id'])
+            ->values()
+            ->all();
+        sort($deliveredChats);
+        $this->assertSame([901, 902], $deliveredChats);
+
+        // Selecting standalone course delivers strictly to standalone course student (905)
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_scope:course", 13));
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_course:c2", 14));
+        $this->assertStringContainsString('📦 Продукт: Отдельный мини-курс · получателей: 1', $lastFor(599)['text']);
+        $push($this->message(599, 'Новость мини-курса!', 15));
+        $nonce2 = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 599)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_send:{$nonce2}", 16));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $miniChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot992:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['text'] ?? '') === 'Новость мини-курса!')
+            ->map(fn ($pair) => $pair[0]->data()['chat_id'])
+            ->values()
+            ->all();
+        $this->assertSame([905], $miniChats);
+    }
+
+    public function test_broadcast_by_language_shows_only_active_user_languages_and_delivers(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(600, '/start', 1));
+        $push($this->telegramCallback(600, 'set_language:ru', 2));
+        $push($this->telegramCallback(600, 'connect_project', 3));
+        $push($this->message(600, 'Lang Broadcast Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Lang Broadcast Studio')->value('id');
+        $push($this->telegramCallback(600, "p{$projectId}|connect_bot", 5));
+        $push($this->message(600, '993:lang_bc_bot_secret_token', 6));
+
+        // Before any subscribers exist, "По языку" falls back to manual code prompt
+        $push($this->telegramCallback(600, "p{$projectId}|broadcast_scope:lang", 7));
+        $this->assertStringContainsString('Введите код языка:', $lastFor(600)['text']);
+
+        $now = time();
+        DB::table('bot_subscribers')->insert([
+            ['store_id' => $projectId, 'user_id' => 911, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 912, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 913, 'lang' => 'en', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 914, 'lang' => 'uk', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 915, 'lang' => 'es', 'started_at' => null],
+        ]);
+        DB::table('bot_muted_users')->insert(['store_id' => $projectId, 'user_id' => 914]);
+
+        // Opening "По языку" shows buttons only for languages that actually have active unmuted subscribers
+        $push($this->telegramCallback(600, "p{$projectId}|broadcast_scope:lang", 8));
+        $picker = $lastFor(600);
+        $this->assertStringContainsString('Выберите язык получателей ниже', $picker['text']);
+        $map = $buttonsMap($picker);
+        $this->assertSame("p{$projectId}|broadcast_lang:ru", $map['🇷🇺 Русский (2)'] ?? null);
+        $this->assertSame("p{$projectId}|broadcast_lang:en", $map['🇬🇧 English (1)'] ?? null);
+        $this->assertArrayNotHasKey('🇺🇦 Українська (1)', $map);
+        $this->assertArrayNotHasKey('🇪🇸 Español (1)', $map);
+        $this->assertCount(2, $picker['reply_markup']['inline_keyboard'][0] ?? []);
+
+        // Selecting Russian opens text/form prompt with exact count and delivers via bot:tick strictly to 911 and 912
+        $push($this->telegramCallback(600, "p{$projectId}|broadcast_lang:ru", 9));
+        $this->assertStringContainsString("🌐 Язык: 🇷🇺 Русский · получателей: 2\n\nОтправьте текст сообщения или нажмите «📋 Отправить форму».", $lastFor(600)['text']);
+        $push($this->message(600, 'Русскоязычный анонс!', 10));
+        $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 600)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(600, "p{$projectId}|broadcast_send:{$nonce}", 11));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot993:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['text'] ?? '') === 'Русскоязычный анонс!')
+            ->map(fn ($pair) => $pair[0]->data()['chat_id'])
+            ->values()
+            ->all();
+        sort($deliveredChats);
+        $this->assertSame([911, 912], $deliveredChats);
+    }
+
+    public function test_broadcast_by_tariff_plans_supports_multi_select_and_deduplicates_recipients(): void
+    {
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(601, '/start', 1));
+        $push($this->telegramCallback(601, 'set_language:ru', 2));
+        $push($this->telegramCallback(601, 'connect_project', 3));
+        $push($this->message(601, 'Tariffs Broadcast Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Tariffs Broadcast Studio')->value('id');
+        $push($this->telegramCallback(601, "p{$projectId}|connect_bot", 5));
+        $push($this->message(601, '994:tariffs_bc_bot_secret_token', 6));
+
+        // Empty state before tariffs exist
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_scope:tariffs", 7));
+        $this->assertStringContainsString('В проекте пока нет тарифных планов', $lastFor(601)['text']);
+
+        // Seed 2 products and 9 tariff plans (> PAGE=8) to test multi-product labels, counts & cross-page multi-select
+        $now = time();
+        DB::table('bot_products')->insert([
+            ['store_id' => $projectId, 'id' => 1, 'public_id' => 'prt_tb_1', 'title' => 'Курс А', 'description' => '', 'published' => 1, 'created_at' => $now],
+            ['store_id' => $projectId, 'id' => 2, 'public_id' => 'prt_tb_2', 'title' => 'Клуб Б', 'description' => '', 'published' => 1, 'created_at' => $now + 1],
+        ]);
+        for ($i = 1; $i <= 8; $i++) {
+            DB::table('bot_tariffs')->insert([
+                'store_id' => $projectId, 'id' => $i, 'product_id' => 1, 'kind' => 'regular',
+                'title' => "Тариф {$i}", 'currency' => 'USD', 'amount' => 1000, 'days' => 30, 'sort_order' => $i, 'created_at' => $now,
+            ]);
+        }
+        DB::table('bot_tariffs')->insert([
+            'store_id' => $projectId, 'id' => 9, 'product_id' => 2, 'kind' => 'regular',
+            'title' => 'VIP Месяц', 'currency' => 'USD', 'amount' => 2000, 'days' => 30, 'sort_order' => 1, 'created_at' => $now,
+        ]);
+
+        // Subscribers: u1 on t9, u2 on t8, u3 on both t9 and t8 (deduplicated!), u4 revoked on t9, u5 expired on t9, u6 muted on t9, u7 on t2
+        DB::table('bot_subscribers')->insert([
+            ['store_id' => $projectId, 'user_id' => 921, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 922, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 923, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 924, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 925, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 926, 'lang' => 'ru', 'started_at' => $now],
+            ['store_id' => $projectId, 'user_id' => 927, 'lang' => 'ru', 'started_at' => $now],
+        ]);
+        DB::table('bot_muted_users')->insert(['store_id' => $projectId, 'user_id' => 926]);
+        DB::table('bot_product_subscriptions')->insert([
+            ['store_id' => $projectId, 'id' => 1, 'user_id' => 921, 'product_id' => 2, 'tariff_id' => 9, 'source' => 's:1', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 2, 'user_id' => 922, 'product_id' => 1, 'tariff_id' => 8, 'source' => 's:2', 'started_at' => $now - 60, 'expires_at' => $now + 86400, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 3, 'user_id' => 923, 'product_id' => 2, 'tariff_id' => 9, 'source' => 's:3', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 4, 'user_id' => 923, 'product_id' => 1, 'tariff_id' => 8, 'source' => 's:4', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 5, 'user_id' => 924, 'product_id' => 2, 'tariff_id' => 9, 'source' => 's:5', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 1],
+            ['store_id' => $projectId, 'id' => 6, 'user_id' => 925, 'product_id' => 2, 'tariff_id' => 9, 'source' => 's:6', 'started_at' => $now - 7200, 'expires_at' => $now - 60, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 7, 'user_id' => 926, 'product_id' => 2, 'tariff_id' => 9, 'source' => 's:7', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 0],
+            ['store_id' => $projectId, 'id' => 8, 'user_id' => 927, 'product_id' => 1, 'tariff_id' => 2, 'source' => 's:8', 'started_at' => $now - 60, 'expires_at' => null, 'revoked' => 0],
+        ]);
+
+        // Open tariff picker (page 0): t9 shows count 2, no "Continue" yet
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_scope:tariffs", 8));
+        $page0Map = $buttonsMap($lastFor(601));
+        $this->assertSame("p{$projectId}|broadcast_tariff:t9.0", $page0Map['⬜ Клуб Б · VIP Месяц (2)'] ?? null);
+        $this->assertArrayNotHasKey('✅ Продолжить (0)', $page0Map);
+
+        // Select t9 on page 0 -> flips to checked and shows "✅ Продолжить (1)"
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_tariff:t9.0", 9));
+        $afterPick1 = $buttonsMap($lastFor(601));
+        $this->assertSame("p{$projectId}|broadcast_tariff:t9.0", $afterPick1['✅ Клуб Б · VIP Месяц (2)'] ?? null);
+        $this->assertSame("p{$projectId}|broadcast_tariff:done", $afterPick1['✅ Продолжить (1)'] ?? null);
+
+        // Paginate to page 1 and also select t8 -> keeps both selections ("✅ Продолжить (2)")
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_tariff:p1", 10));
+        $page1Map = $buttonsMap($lastFor(601));
+        $this->assertSame("p{$projectId}|broadcast_tariff:t8.1", $page1Map['⬜ Курс А · Тариф 8 (2)'] ?? null);
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_tariff:t8.1", 11));
+        $afterPick2 = $buttonsMap($lastFor(601));
+        $this->assertSame("p{$projectId}|broadcast_tariff:done", $afterPick2['✅ Продолжить (2)'] ?? null);
+
+        // Confirm tariff selection -> shows combined deduplicated count (3) and delivers once per user via bot:tick
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_tariff:done", 12));
+        $textPrompt = $lastFor(601)['text'];
+        $this->assertStringContainsString('Клуб Б · VIP Месяц', $textPrompt);
+        $this->assertStringContainsString('Курс А · Тариф 8', $textPrompt);
+        $this->assertStringContainsString('получателей: 3', $textPrompt);
+
+        $push($this->message(601, 'Спецпредложение для выбранных тарифов!', 13));
+        $this->assertStringContainsString('Получателей сейчас — 3.', $lastFor(601)['text']);
+        $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 601)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_send:{$nonce}", 14));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredChats = Http::recorded(fn ($r) => str_contains($r->url(), '/bot994:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['text'] ?? '') === 'Спецпредложение для выбранных тарифов!')
+            ->map(fn ($pair) => $pair[0]->data()['chat_id'])
+            ->values()
+            ->all();
+        sort($deliveredChats);
+        $this->assertSame([921, 922, 923], $deliveredChats);
+    }
+
+    private function enableServiceNotifications(): void
+    {
+        config(['bot.service_bot_token' => '777:service_token', 'bot.service_chat_id' => '-1001234567890']);
+    }
+
+    private function course(int $store, int $course, string $title = 'Course'): void
+    {
+        DB::table('bot_courses')->insert([
+            'store_id' => $store, 'id' => $course, 'title' => $title, 'description' => 'Details', 'stars' => 100, 'days' => 7, 'published' => 1,
+        ]);
+    }
+
+    private function message(int $user, string $text, int $update): array
+    {
+        return ['update_id' => $update, 'message' => ['message_id' => $update, 'text' => $text,
+            'chat' => ['id' => $user, 'type' => 'private'], 'date' => time()]];
+    }
+
+    private function telegramCallback(int $user, string $action, int $update, ?int $messageId = null): array
+    {
+        $message = ['chat' => ['id' => $user, 'type' => 'private']];
+        if ($messageId !== null) {
+            $message['message_id'] = $messageId;
+        }
+
+        return ['update_id' => $update, 'callback_query' => ['id' => 'query-'.$update, 'data' => $action, 'from' => ['id' => $user],
+            'message' => $message]];
+    }
+}

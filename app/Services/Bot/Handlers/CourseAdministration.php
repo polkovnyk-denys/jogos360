@@ -114,6 +114,7 @@ trait CourseAdministration
             'broadcast_lang' => $this->selectBroadcastLang($user, $argument),
             'broadcast_tag' => $this->selectBroadcastTag($user, $argument),
             'broadcast_course' => $this->selectBroadcastCourse($user, $argument),
+            'broadcast_tariff' => $this->handleBroadcastTariffAction($user, $argument),
             'broadcast_form' => $this->handleBroadcastFormAction($user, $argument),
             'broadcast_send' => $this->confirmBroadcast($user, $argument),
             'broadcast_info', 'broadcast_stop' => $this->broadcastInfo($user, $id, $action === 'broadcast_stop'),

@@ -373,7 +373,7 @@ trait PromoAdministration
         $this->showPromoEditTariffs($user, $promoId, 0);
     }
 
-    /** Render a paginated multi-select tariff checklist for promo creation or editing. */
+    /** Render a paginated multi-select tariff checklist for promo management or targeted broadcasts. */
     private function renderPromoTariffPicker(
         int $user,
         int $page,
@@ -385,6 +385,9 @@ trait PromoAdministration
         ?string $confirmAction,
         string $backLabel,
         string $backAction,
+        string $emptyKey = 'promo_tariffs_empty',
+        string $confirmKey = 'btn_promo_tariffs_done',
+        ?array $counts = null,
     ): void {
         $limit = BotConfig::PAGE + 1;
         $tariffs = $this->query(
@@ -401,20 +404,22 @@ trait PromoAdministration
         foreach (array_slice($tariffs, 0, BotConfig::PAGE) as $tariff) {
             $tid = (int) $tariff['id'];
             $prefix = isset($selected[$tid]) ? '✅ ' : '⬜ ';
-            $label = $multiProduct
-                ? mb_strimwidth($tariff['product_title'].' · '.$tariff['title'], 0, 56, '…')
-                : $tariff['title'];
-            $buttons[] = [$this->button($prefix.$label, $togglePrefix.$tid.'.'.$page)];
+            $suffix = $counts !== null ? ' ('.(int) ($counts[$tid] ?? 0).')' : '';
+            $baseTitle = $multiProduct ? $tariff['product_title'].' · '.$tariff['title'] : $tariff['title'];
+            $label = $multiProduct || $suffix !== ''
+                ? mb_strimwidth($baseTitle, 0, $suffix !== '' ? 46 : 56, '…')
+                : $baseTitle;
+            $buttons[] = [$this->button($prefix.$label.$suffix, $togglePrefix.$tid.'.'.$page)];
         }
         if ($confirmAction !== null && $selected !== []) {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_promo_tariffs_done', ['count' => count($selected)]), $confirmAction)];
+            $buttons[] = [$this->button($this->adminUi($user, $confirmKey, ['count' => count($selected)]), $confirmAction)];
         }
         if ($allAction !== null) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_promo_all'), $allAction)];
         }
 
         $text = ($tariffs === [] && $page === 0)
-            ? $header."\n\n".$this->adminUi($user, 'promo_tariffs_empty')
+            ? $header."\n\n".$this->adminUi($user, $emptyKey)
             : $header;
         $this->send(
             $user,
