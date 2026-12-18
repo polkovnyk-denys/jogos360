@@ -242,6 +242,10 @@ trait CourseAutomation
                 $mediaText = trim((string) ($mediaPayload['text'] ?? ''));
                 $mediaLabel = $this->productMediaLabel($user, (string) ($mediaPayload['media_kind'] ?? ''));
                 $title = '📎 '.mb_strimwidth($mediaText !== '' ? preg_replace('/\s+/', ' ', $mediaText) : $mediaLabel, 0, 32, '…');
+            } elseif (($rule['kind'] ?? 'message') === 'post') {
+                $postPayload = json_decode((string) $rule['value'], true) ?: [];
+                $postText = trim((string) ($postPayload['text'] ?? ''));
+                $title = '🔗 '.mb_strimwidth($postText !== '' ? preg_replace('/\s+/', ' ', $postText) : 'Post', 0, 32, '…');
             } else {
                 $title = mb_strimwidth(preg_replace('/\s+/', ' ', $rule['value']), 0, 35, '…');
             }
@@ -291,7 +295,7 @@ trait CourseAutomation
             return;
         }
         if ($scope === 'all') {
-            $this->promptBroadcastTextStep($user, ['scope' => 'all', 'filter' => '']);
+            $this->promptBroadcastChoiceStep($user, ['scope' => 'all', 'filter' => '']);
 
             return;
         }
@@ -355,7 +359,7 @@ trait CourseAutomation
             || ($session['step'] ?? '') !== 'filter') {
             return;
         }
-        $this->promptBroadcastTextStep($user, ['scope' => 'lang', 'filter' => $argument]);
+        $this->promptBroadcastChoiceStep($user, ['scope' => 'lang', 'filter' => $argument]);
     }
 
     private function openBroadcastCoursePicker(int $user, int $page): void
@@ -497,7 +501,7 @@ trait CourseAutomation
         if (! $record) {
             return;
         }
-        $this->promptBroadcastTextStep($user, [
+        $this->promptBroadcastChoiceStep($user, [
             'scope' => $kind,
             'filter' => (string) $targetId,
             'label' => (string) $record['title'],
@@ -576,7 +580,7 @@ trait CourseAutomation
 
                 return;
             }
-            $this->promptBroadcastTextStep($user, ['scope' => 'tariffs', 'filter' => implode(',', $current)]);
+            $this->promptBroadcastChoiceStep($user, ['scope' => 'tariffs', 'filter' => implode(',', $current)]);
 
             return;
         }
@@ -681,7 +685,73 @@ trait CourseAutomation
         if ($tag === '') {
             return;
         }
-        $this->promptBroadcastTextStep($user, ['scope' => 'tag', 'filter' => $tag]);
+        $this->promptBroadcastChoiceStep($user, ['scope' => 'tag', 'filter' => $tag]);
+    }
+
+    private function broadcastAudienceHeader(int $user, array $session): string
+    {
+        $scope = (string) ($session['scope'] ?? 'all');
+        $filter = (string) ($session['filter'] ?? '');
+        $label = trim((string) ($session['label'] ?? ''));
+
+        if ($scope === 'tag') {
+            return $this->adminUi($user, 'bc_audience_tag', [
+                'tag' => $filter,
+                'count' => $this->broadcastRecipientCount('tag', $filter),
+            ]);
+        }
+        if ($scope === 'lang') {
+            return $this->adminUi($user, 'bc_audience_lang', [
+                'language' => BotLocale::NAMES[$filter] ?? $filter,
+                'count' => $this->broadcastRecipientCount('lang', $filter),
+            ]);
+        }
+        if ($scope === 'tariffs') {
+            return $this->adminUi($user, 'bc_audience_tariffs', [
+                'titles' => $this->broadcastTariffsLabel($this->normalizeTariffIds($filter)),
+                'count' => $this->broadcastRecipientCount('tariffs', $filter),
+            ]);
+        }
+        if ($scope === 'product' || $scope === 'course') {
+            if ($label === '') {
+                $record = $scope === 'product' ? $this->getProduct((int) $filter) : $this->getCourse((int) $filter);
+                $label = (string) ($record['title'] ?? "#{$filter}");
+            }
+
+            return $this->adminUi($user, 'bc_audience_course', [
+                'title' => $label,
+                'count' => $this->broadcastRecipientCount($scope, $filter),
+            ]);
+        }
+
+        return $this->adminUi($user, 'bc_audience_all', [
+            'count' => $this->broadcastRecipientCount('all', ''),
+        ]);
+    }
+
+    private function promptBroadcastChoiceStep(int $user, array $session): void
+    {
+        $scope = (string) ($session['scope'] ?? 'all');
+        $filter = (string) ($session['filter'] ?? '');
+        $label = trim((string) ($session['label'] ?? ''));
+
+        $nextSession = [
+            'type' => 'broadcast',
+            'scope' => $scope,
+            'filter' => $filter,
+            'step' => 'choice',
+            'kind' => 'message',
+        ];
+        if ($label !== '') {
+            $nextSession['label'] = $label;
+        }
+        $this->saveSession($user, $nextSession);
+
+        $header = $this->broadcastAudienceHeader($user, $nextSession);
+        $this->send($user, $header."\n\n".$this->adminUi($user, 'bc_choose_format'), [
+            [$this->button($this->adminUi($user, 'btn_bc_type_message'), 'broadcast_form:text'), $this->button($this->adminUi($user, 'btn_bc_type_form'), 'broadcast_form:list')],
+            [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
+        ]);
     }
 
     private function promptBroadcastTextStep(int $user, array $session): void
@@ -693,6 +763,7 @@ trait CourseAutomation
         $fileId = trim((string) ($session['file_id'] ?? ''));
         $hasMedia = $mediaKind !== '' && $fileId !== '';
 
+        $buttons = $this->normalizeBroadcastButtons($session['buttons'] ?? []);
         $nextSession = [
             'type' => 'broadcast',
             'scope' => $scope,
@@ -707,55 +778,31 @@ trait CourseAutomation
             $nextSession['media_kind'] = $mediaKind;
             $nextSession['file_id'] = $fileId;
         }
+        if ($buttons !== []) {
+            $nextSession['buttons'] = $buttons;
+        }
         $this->saveSession($user, $nextSession);
 
-        if ($scope === 'tag') {
-            $text = $this->adminUi($user, 'bc_prompt_tag_text', [
-                'tag' => $filter,
-                'count' => $this->broadcastRecipientCount('tag', $filter),
-            ]);
-        } elseif ($scope === 'lang') {
-            $text = $this->adminUi($user, 'bc_prompt_lang_text', [
-                'language' => BotLocale::NAMES[$filter] ?? $filter,
-                'count' => $this->broadcastRecipientCount('lang', $filter),
-            ]);
-        } elseif ($scope === 'tariffs') {
-            $ids = $this->normalizeTariffIds($filter);
-            $text = $this->adminUi($user, 'bc_prompt_tariffs_text', [
-                'titles' => $this->broadcastTariffsLabel($ids),
-                'count' => $this->broadcastRecipientCount('tariffs', $filter),
-            ]);
-        } elseif ($scope === 'product' || $scope === 'course') {
-            if ($label === '') {
-                $record = $scope === 'product' ? $this->getProduct((int) $filter) : $this->getCourse((int) $filter);
-                $label = (string) ($record['title'] ?? "#{$filter}");
-            }
-            $text = $this->adminUi($user, 'bc_prompt_course_text', [
-                'title' => $label,
-                'count' => $this->broadcastRecipientCount($scope, $filter),
-            ]);
-        } else {
-            $text = $this->adminUi($user, 'bc_prompt_text');
-        }
+        $text = $this->broadcastAudienceHeader($user, $nextSession);
 
         if ($hasMedia) {
             $text .= "\n\n".$this->adminUi($user, 'bc_media_attached', [
                 'media' => $this->productMediaLabel($user, $mediaKind),
             ]);
-            $buttons = [
+            $rows = [
                 [$this->button($this->adminUi($user, 'btn_bc_skip_text'), 'broadcast_media:skip_text')],
-                [$this->button($this->adminUi($user, 'btn_bc_del_media'), 'broadcast_media:del'), $this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
-                [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
+                [$this->button($this->adminUi($user, 'btn_bc_del_media'), 'broadcast_media:del')],
+                [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_form:choice'), $this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
             ];
         } else {
-            $text .= "\n\n".$this->adminUi($user, 'bc_media_hint');
-            $buttons = [
-                [$this->button($this->adminUi($user, 'btn_bc_attach_media'), 'broadcast_media:add'), $this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
-                [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
+            $text .= "\n\n".$this->adminUi($user, 'bc_prompt_msg_body');
+            $rows = [
+                [$this->button($this->adminUi($user, 'btn_bc_attach_media'), 'broadcast_media:add')],
+                [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_form:choice'), $this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
             ];
         }
 
-        $this->send($user, $text, $buttons);
+        $this->send($user, $text, $rows);
     }
 
     private function handleBroadcastMediaAction(int $user, string $argument): void
@@ -770,7 +817,7 @@ trait CourseAutomation
         $step = (string) ($session['step'] ?? '');
 
         if (($argument === 'add' && $step === 'text')
-            || ($argument === 'add_from_confirm' && $step === 'confirm' && ($session['kind'] ?? '') === 'message')) {
+            || ($argument === 'add_from_confirm' && $step === 'confirm' && in_array($session['kind'] ?? '', ['message', 'post'], true))) {
             if ($this->control !== null && ! $this->hasBot()) {
                 $this->sendBotRequired($user, 'broadcast:0');
 
@@ -778,7 +825,7 @@ trait CourseAutomation
             }
             $next = [...$session, 'step' => 'media'];
             if ($argument === 'add_from_confirm') {
-                $next['pending_text'] = (string) ($session['value'] ?? '');
+                $next['pending_text'] = $this->extractBroadcastDraftText($session);
             } else {
                 unset($next['pending_text']);
             }
@@ -793,27 +840,25 @@ trait CourseAutomation
         if ($argument === 'back' && in_array($step, ['media', 'text'], true)) {
             $pendingText = trim((string) ($session['pending_text'] ?? ''));
             unset($session['pending_text']);
-            if ($step === 'media' && $pendingText !== '') {
-                $this->showBroadcastConfirmPreview($user, $session, 'message', $pendingText);
+            if ($step === 'media' && ($pendingText !== '' || $this->normalizeBroadcastButtons($session['buttons'] ?? []) !== [])) {
+                if ($pendingText !== '') {
+                    $this->showBroadcastConfirmFromSession($user, $session, $pendingText);
 
-                return;
+                    return;
+                }
             }
             $this->promptBroadcastTextStep($user, $session);
 
             return;
         }
         if ($argument === 'del' && in_array($step, ['text', 'confirm'], true)) {
-            if ($step === 'confirm' && ($session['kind'] ?? '') === 'media') {
-                $payload = json_decode((string) ($session['value'] ?? ''), true) ?: [];
-                $body = trim((string) ($payload['text'] ?? ''));
-                unset($session['media_kind'], $session['file_id']);
-                if ($body !== '') {
-                    $this->showBroadcastConfirmPreview($user, $session, 'message', $body);
-
-                    return;
-                }
-            }
+            $body = $step === 'confirm' ? trim($this->extractBroadcastDraftText($session)) : '';
             unset($session['media_kind'], $session['file_id']);
+            if ($step === 'confirm' && $body !== '') {
+                $this->showBroadcastConfirmFromSession($user, $session, $body);
+
+                return;
+            }
             $this->promptBroadcastTextStep($user, $session);
 
             return;
@@ -824,27 +869,29 @@ trait CourseAutomation
             if ($mediaKind === '' || $fileId === '') {
                 return;
             }
-            $value = json_encode(['media_kind' => $mediaKind, 'file_id' => $fileId, 'text' => ''], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-            $this->showBroadcastConfirmPreview($user, $session, 'media', $value, $mediaKind, $fileId, '');
+            $this->showBroadcastConfirmFromSession($user, $session, '');
 
             return;
         }
-        if ($argument === 'preview' && $step === 'confirm' && ($session['kind'] ?? '') === 'media') {
+        if ($argument === 'preview' && $step === 'confirm' && in_array($session['kind'] ?? '', ['media', 'post'], true)) {
             $payload = json_decode((string) ($session['value'] ?? ''), true) ?: [];
             $mediaKind = (string) ($payload['media_kind'] ?? '');
             $fileId = (string) ($payload['file_id'] ?? '');
             $body = (string) ($payload['text'] ?? '');
-            if ($mediaKind === '' || $fileId === '') {
-                return;
-            }
-            $backBtn = [[$this->button($this->adminUi($user, 'btn_back'), 'broadcast_media:back_confirm')]];
-            if ($body !== '' && ($mediaKind === 'video_note' || mb_strlen($body) > 1000)) {
-                $this->sendPreviewMaterial($user, $mediaKind, $fileId, '', []);
-                $this->send($user, $body, $backBtn, boldHeading: false);
+            $urlRows = $this->buildBroadcastUrlKeyboard($this->normalizeBroadcastButtons($payload['buttons'] ?? []));
+            $backRow = [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_media:back_confirm')];
+            if ($mediaKind !== '' && $fileId !== '') {
+                if ($body !== '' && ($mediaKind === 'video_note' || mb_strlen($body) > 1000)) {
+                    $this->sendPreviewMaterial($user, $mediaKind, $fileId, '', []);
+                    $this->send($user, $body, [...$urlRows, $backRow], boldHeading: false);
+
+                    return;
+                }
+                $this->sendPreviewMaterial($user, $mediaKind, $fileId, $body, [...$urlRows, $backRow]);
 
                 return;
             }
-            $this->sendPreviewMaterial($user, $mediaKind, $fileId, $body, $backBtn);
+            $this->send($user, $body, [...$urlRows, $backRow], boldHeading: false);
 
             return;
         }
@@ -854,22 +901,213 @@ trait CourseAutomation
             return;
         }
         if ($argument === 'back_confirm' && $step === 'confirm') {
-            if (($session['kind'] ?? '') === 'media') {
-                $payload = json_decode((string) ($session['value'] ?? ''), true) ?: [];
-                $this->showBroadcastConfirmPreview(
-                    $user,
-                    $session,
-                    'media',
-                    (string) ($session['value'] ?? ''),
-                    (string) ($payload['media_kind'] ?? ''),
-                    (string) ($payload['file_id'] ?? ''),
-                    (string) ($payload['text'] ?? ''),
-                );
+            $this->showBroadcastConfirmFromSession($user, $session);
+        }
+    }
+
+    private function handleBroadcastButtonAction(int $user, string $argument): void
+    {
+        if (! $this->canManageInChat($user)) {
+            return;
+        }
+        $session = $this->adminSessionData($user);
+        if (($session['type'] ?? '') !== 'broadcast') {
+            return;
+        }
+        $buttons = $this->normalizeBroadcastButtons($session['buttons'] ?? []);
+
+        if ($argument === 'menu') {
+            $this->openBroadcastButtonsMenu($user, $session);
+
+            return;
+        }
+        if ($argument === 'back') {
+            $this->showBroadcastConfirmFromSession($user, $session);
+
+            return;
+        }
+        if ($argument === 'add') {
+            if (count($buttons) >= 3) {
+                $this->answerCallbackAlert($this->adminUi($user, 'bc_btn_limit'), true);
 
                 return;
             }
-            $this->showBroadcastConfirmPreview($user, $session, (string) ($session['kind'] ?? 'message'), (string) ($session['value'] ?? ''));
+            $next = [...$session, 'step' => 'btn_text'];
+            unset($next['btn_draft']);
+            $this->saveSession($user, $next);
+            $this->send($user, $this->adminUi($user, 'bc_btn_text_prompt', ['num' => count($buttons) + 1]), [
+                [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_btn:menu')],
+            ]);
+
+            return;
         }
+        if (preg_match('/^del_([0-2])$/D', $argument, $match)) {
+            $idx = (int) $match[1];
+            if (isset($buttons[$idx])) {
+                array_splice($buttons, $idx, 1);
+                $session['buttons'] = $buttons;
+            }
+            $this->openBroadcastButtonsMenu($user, $session);
+
+            return;
+        }
+        if (preg_match('/^cycle_([0-2])$/D', $argument, $match)) {
+            $idx = (int) $match[1];
+            if (isset($buttons[$idx])) {
+                $order = [null, 'primary', 'success', 'danger'];
+                $current = $buttons[$idx]['style'] ?? null;
+                $pos = array_search($current, $order, true);
+                $buttons[$idx]['style'] = $order[(($pos === false ? 0 : $pos) + 1) % count($order)];
+                $session['buttons'] = $buttons;
+            }
+            $this->openBroadcastButtonsMenu($user, $session);
+
+            return;
+        }
+        if (preg_match('/^color_(default|primary|success|danger)$/D', $argument, $match)
+            && ($session['step'] ?? '') === 'btn_color') {
+            $draft = $session['btn_draft'] ?? null;
+            if (! is_array($draft) || trim((string) ($draft['text'] ?? '')) === '' || trim((string) ($draft['url'] ?? '')) === '') {
+                $this->openBroadcastButtonsMenu($user, $session);
+
+                return;
+            }
+            if (count($buttons) >= 3) {
+                $this->answerCallbackAlert($this->adminUi($user, 'bc_btn_limit'), true);
+                $this->openBroadcastButtonsMenu($user, $session);
+
+                return;
+            }
+            $style = $match[1] === 'default' ? null : $match[1];
+            $buttons[] = ['text' => (string) $draft['text'], 'url' => (string) $draft['url'], 'style' => $style];
+            $session['buttons'] = $buttons;
+            unset($session['btn_draft']);
+            $this->openBroadcastButtonsMenu($user, $session);
+        }
+    }
+
+    private function openBroadcastButtonsMenu(int $user, array $session): void
+    {
+        $buttons = $this->normalizeBroadcastButtons($session['buttons'] ?? []);
+        $saved = [...$session, 'step' => 'btn_menu', 'buttons' => $buttons];
+        unset($saved['btn_draft']);
+        $this->saveSession($user, $saved);
+
+        $text = $this->adminUi($user, 'bc_btn_menu_title', ['count' => count($buttons)]);
+        $keyboard = [];
+        if ($buttons === []) {
+            $text .= "\n\n".$this->adminUi($user, 'bc_btn_empty');
+        } else {
+            foreach ($buttons as $index => $btn) {
+                $num = $index + 1;
+                $style = $btn['style'] ?? null;
+                $emoji = $this->broadcastColorEmoji($style);
+                $text .= "\n\n{$num}. {$emoji} {$btn['text']}\n{$btn['url']}";
+                $keyboard[] = [
+                    $this->button($this->adminUi($user, 'btn_bc_btn_color').': '.$emoji, "broadcast_btn:cycle_{$index}", $style),
+                    $this->button($this->adminUi($user, 'btn_bc_btn_del'), "broadcast_btn:del_{$index}"),
+                ];
+            }
+        }
+        if (count($buttons) < 3) {
+            $keyboard[] = [$this->button($this->adminUi($user, 'btn_bc_btn_add'), 'broadcast_btn:add')];
+        }
+        $keyboard[] = [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_btn:back')];
+
+        $this->send($user, $text, $keyboard);
+    }
+
+    private function broadcastColorEmoji(?string $style): string
+    {
+        return match ($style) {
+            'primary' => '🔵',
+            'success' => '🟢',
+            'danger' => '🔴',
+            default => '⚪',
+        };
+    }
+
+    private function normalizeBroadcastButtons(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
+        }
+        $normalized = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $label = trim((string) ($item['text'] ?? ''));
+            $url = trim((string) ($item['url'] ?? ''));
+            if ($label === '' || $url === '' || ! BotConfig::https($url)) {
+                continue;
+            }
+            $style = in_array($item['style'] ?? null, ['primary', 'success', 'danger'], true) ? $item['style'] : null;
+            $normalized[] = ['text' => $label, 'url' => $url, 'style' => $style];
+            if (count($normalized) >= 3) {
+                break;
+            }
+        }
+
+        return $normalized;
+    }
+
+    private function buildBroadcastUrlKeyboard(array $buttons): array
+    {
+        $rows = [];
+        foreach ($buttons as $item) {
+            $btn = ['text' => $item['text'], 'url' => $item['url']];
+            if (in_array($item['style'] ?? null, ['primary', 'success', 'danger'], true)) {
+                $btn['style'] = $item['style'];
+            }
+            $rows[] = [$btn];
+        }
+
+        return $rows;
+    }
+
+    private function extractBroadcastDraftText(array $session): string
+    {
+        $kind = (string) ($session['kind'] ?? 'message');
+        $raw = (string) ($session['value'] ?? '');
+        if (in_array($kind, ['media', 'post'], true)) {
+            $payload = json_decode($raw, true);
+            if (is_array($payload)) {
+                return (string) ($payload['text'] ?? '');
+            }
+        }
+
+        return $raw;
+    }
+
+    private function showBroadcastConfirmFromSession(int $user, array $session, ?string $textOverride = null): void
+    {
+        $buttons = $this->normalizeBroadcastButtons($session['buttons'] ?? []);
+        $mediaKind = trim((string) ($session['media_kind'] ?? ''));
+        $fileId = trim((string) ($session['file_id'] ?? ''));
+        $text = $textOverride ?? $this->extractBroadcastDraftText($session);
+
+        if ($mediaKind !== '' && $fileId !== '') {
+            $value = json_encode([
+                'media_kind' => $mediaKind,
+                'file_id' => $fileId,
+                'text' => $text,
+                'buttons' => $buttons,
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            $this->showBroadcastConfirmPreview($user, $session, 'media', $value, $mediaKind, $fileId, $text, $buttons);
+
+            return;
+        }
+        if ($buttons !== []) {
+            $value = json_encode([
+                'text' => $text,
+                'buttons' => $buttons,
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            $this->showBroadcastConfirmPreview($user, $session, 'post', $value, null, null, $text, $buttons);
+
+            return;
+        }
+        $this->showBroadcastConfirmPreview($user, $session, 'message', $text);
     }
 
     private function showBroadcastConfirmPreview(
@@ -880,42 +1118,64 @@ trait CourseAutomation
         ?string $mediaKind = null,
         ?string $fileId = null,
         string $captionText = '',
+        array $buttons = [],
     ): void {
         [$audience, $params] = $this->broadcastAudience($session['scope'], $session['filter']);
         $count = (int) $this->query("SELECT COUNT(*) FROM ({$audience}) recipients", $params)->fetchColumn();
         $nonce = bin2hex(random_bytes(8));
         $saved = [...$session, 'step' => 'confirm', 'kind' => $kind, 'value' => $value, 'nonce' => $nonce];
+        unset($saved['pending_text'], $saved['btn_draft']);
         if ($kind === 'media' && $mediaKind !== null && $fileId !== null) {
             $saved['media_kind'] = $mediaKind;
             $saved['file_id'] = $fileId;
         } else {
             unset($saved['media_kind'], $saved['file_id']);
         }
+        if ($buttons !== []) {
+            $saved['buttons'] = $buttons;
+        } else {
+            unset($saved['buttons']);
+        }
         $this->saveSession($user, $saved);
+
+        $buttonsSummary = '';
+        $btnCount = count($buttons);
+        if ($btnCount > 0) {
+            $buttonsSummary = "\n\n".$this->adminUi($user, 'bc_buttons_summary_hdr', ['count' => $btnCount]);
+            foreach ($buttons as $idx => $item) {
+                $emoji = $this->broadcastColorEmoji($item['style'] ?? null);
+                $buttonsSummary .= "\n".($idx + 1).". {$emoji} {$item['text']} → {$item['url']}";
+            }
+        }
+        $buttonsMenuBtn = $this->button($this->adminUi($user, 'btn_bc_buttons', ['count' => $btnCount]), 'broadcast_btn:menu');
 
         if ($kind === 'media' && $mediaKind !== null) {
             $preview = trim($captionText) !== ''
-                ? mb_strimwidth($captionText, 0, 2400, '…')
+                ? mb_strimwidth($captionText, 0, 2200, '…')
                 : $this->adminUi($user, 'bc_media_no_text');
             $this->send($user, $this->adminUi($user, 'bc_media_preview', [
                 'count' => $count,
                 'media' => $this->productMediaLabel($user, $mediaKind),
                 'preview' => $preview,
-            ]), [
+            ]).$buttonsSummary, [
                 [$this->button($this->adminUi($user, 'btn_bc_enqueue'), "broadcast_send:{$nonce}")],
                 [$this->button($this->adminUi($user, 'btn_prod_preview'), 'broadcast_media:preview'), $this->button($this->adminUi($user, 'btn_bc_edit_text'), 'broadcast_media:edit_text')],
-                [$this->button($this->adminUi($user, 'btn_bc_del_media'), 'broadcast_media:del'), $this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
+                [$buttonsMenuBtn, $this->button($this->adminUi($user, 'btn_bc_del_media'), 'broadcast_media:del')],
                 [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
             ]);
 
             return;
         }
 
-        $preview = mb_strimwidth($value, 0, 2400, '…');
-        $this->send($user, $this->adminUi($user, 'bc_preview', ['count' => $count, 'preview' => $preview]), [
+        $bodyText = $kind === 'post' ? $captionText : $value;
+        $preview = mb_strimwidth($bodyText, 0, 2200, '…');
+        $row3 = $btnCount > 0
+            ? [$buttonsMenuBtn, $this->button($this->adminUi($user, 'btn_prod_preview'), 'broadcast_media:preview')]
+            : [$buttonsMenuBtn];
+        $this->send($user, $this->adminUi($user, 'bc_preview', ['count' => $count, 'preview' => $preview]).$buttonsSummary, [
             [$this->button($this->adminUi($user, 'btn_bc_enqueue'), "broadcast_send:{$nonce}")],
             [$this->button($this->adminUi($user, 'btn_bc_edit_text'), 'broadcast_media:edit_text'), $this->button($this->adminUi($user, 'btn_bc_attach_media'), 'broadcast_media:add_from_confirm')],
-            [$this->button($this->adminUi($user, 'btn_bc_pick_form'), 'broadcast_form:list')],
+            $row3,
             [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')],
         ]);
     }
@@ -933,7 +1193,12 @@ trait CourseAutomation
             return;
         }
         $session = $this->adminSessionData($user);
-        if (($session['type'] ?? '') !== 'broadcast' || ! in_array($session['step'] ?? '', ['text', 'confirm'], true)) {
+        if (($session['type'] ?? '') !== 'broadcast' || ! in_array($session['step'] ?? '', ['choice', 'text', 'confirm'], true)) {
+            return;
+        }
+        if ($argument === 'choice') {
+            $this->promptBroadcastChoiceStep($user, $session);
+
             return;
         }
         if ($argument === 'text') {
@@ -989,14 +1254,18 @@ trait CourseAutomation
             $buttons[] = $nav;
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_bc_write_msg'), 'broadcast_form:text')];
-        $buttons[] = [$this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')];
-        $this->saveSession($user, [
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_form:choice'), $this->button($this->adminUi($user, 'btn_cancel'), 'broadcast:0')];
+        $nextSession = [
             'type' => 'broadcast',
             'scope' => $session['scope'],
             'filter' => $session['filter'] ?? '',
-            'step' => 'text',
+            'step' => 'choice',
             'kind' => 'message',
-        ]);
+        ];
+        if (! empty($session['label'])) {
+            $nextSession['label'] = $session['label'];
+        }
+        $this->saveSession($user, $nextSession);
         $this->send($user, $this->adminUi($user, 'bc_form_pick'), $buttons);
     }
 
@@ -1051,7 +1320,48 @@ trait CourseAutomation
 
                 return;
             }
-            $this->promptBroadcastTextStep($user, ['scope' => $session['scope'], 'filter' => $value]);
+            $this->promptBroadcastChoiceStep($user, ['scope' => $session['scope'], 'filter' => $value]);
+
+            return;
+        }
+        if ($session['step'] === 'choice') {
+            $this->send($user, $this->adminUi($user, 'bc_choose_format_invalid'));
+
+            return;
+        }
+        if ($session['step'] === 'btn_text') {
+            if ($text === '' || mb_strlen($text) > 64 || str_contains($text, "\n")) {
+                $this->send($user, $this->adminUi($user, 'bc_btn_text_invalid'), [
+                    [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_btn:menu')],
+                ]);
+
+                return;
+            }
+            $num = count($this->normalizeBroadcastButtons($session['buttons'] ?? [])) + 1;
+            $this->saveSession($user, [...$session, 'step' => 'btn_url', 'btn_draft' => ['text' => $text]]);
+            $this->send($user, $this->adminUi($user, 'bc_btn_url_prompt', ['num' => $num, 'text' => $text]), [
+                [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_btn:menu')],
+            ]);
+
+            return;
+        }
+        if ($session['step'] === 'btn_url') {
+            $url = trim($text);
+            if (! BotConfig::https($url) || mb_strlen($url) > 512) {
+                $this->send($user, $this->adminUi($user, 'bc_btn_url_invalid'), [
+                    [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_btn:menu')],
+                ]);
+
+                return;
+            }
+            $draft = [...($session['btn_draft'] ?? []), 'url' => $url];
+            $num = count($this->normalizeBroadcastButtons($session['buttons'] ?? [])) + 1;
+            $this->saveSession($user, [...$session, 'step' => 'btn_color', 'btn_draft' => $draft]);
+            $this->send($user, $this->adminUi($user, 'bc_btn_color_prompt', ['num' => $num, 'text' => (string) ($draft['text'] ?? '')]), [
+                [$this->button($this->adminUi($user, 'bc_color_primary'), 'broadcast_btn:color_primary', 'primary'), $this->button($this->adminUi($user, 'bc_color_success'), 'broadcast_btn:color_success', 'success')],
+                [$this->button($this->adminUi($user, 'bc_color_danger'), 'broadcast_btn:color_danger', 'danger'), $this->button($this->adminUi($user, 'bc_color_default'), 'broadcast_btn:color_default')],
+                [$this->button($this->adminUi($user, 'btn_back'), 'broadcast_btn:menu')],
+            ]);
 
             return;
         }
@@ -1070,8 +1380,7 @@ trait CourseAutomation
             }
             unset($session['pending_text']);
             if ($captionText !== '' && mb_strlen($captionText) <= 4096) {
-                $value = json_encode(['media_kind' => $mediaKind, 'file_id' => $fileId, 'text' => $captionText], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                $this->showBroadcastConfirmPreview($user, $session, 'media', $value, $mediaKind, $fileId, $captionText);
+                $this->showBroadcastConfirmFromSession($user, [...$session, 'media_kind' => $mediaKind, 'file_id' => $fileId], $captionText);
 
                 return;
             }
@@ -1093,8 +1402,7 @@ trait CourseAutomation
                 return;
             }
             if ($captionText !== '') {
-                $value = json_encode(['media_kind' => $mediaKind, 'file_id' => $fileId, 'text' => $captionText], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                $this->showBroadcastConfirmPreview($user, $session, 'media', $value, $mediaKind, $fileId, $captionText);
+                $this->showBroadcastConfirmFromSession($user, [...$session, 'media_kind' => $mediaKind, 'file_id' => $fileId], $captionText);
 
                 return;
             }
@@ -1107,15 +1415,7 @@ trait CourseAutomation
 
             return;
         }
-        $mediaKind = trim((string) ($session['media_kind'] ?? ''));
-        $fileId = trim((string) ($session['file_id'] ?? ''));
-        if ($mediaKind !== '' && $fileId !== '') {
-            $value = json_encode(['media_kind' => $mediaKind, 'file_id' => $fileId, 'text' => $text], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-            $this->showBroadcastConfirmPreview($user, $session, 'media', $value, $mediaKind, $fileId, $text);
-
-            return;
-        }
-        $this->showBroadcastConfirmPreview($user, $session, 'message', $text);
+        $this->showBroadcastConfirmFromSession($user, $session, $text);
     }
 
     private function broadcastAudience(string $scope, string $filter): array
@@ -1181,6 +1481,7 @@ trait CourseAutomation
         $kind = match ($session['kind'] ?? 'message') {
             'form' => 'form',
             'media' => 'media',
+            'post' => 'post',
             default => 'message',
         };
         $id = $this->transaction(function () use ($user, $session, $kind): int {
@@ -1343,27 +1644,12 @@ trait CourseAutomation
 
                 return;
             case 'media':
-                $payload = json_decode((string) $value, true) ?: [];
-                $mediaKind = (string) ($payload['media_kind'] ?? 'document');
-                $fileId = (string) ($payload['file_id'] ?? '');
-                $body = (string) ($payload['text'] ?? '');
-                if ($fileId === '') {
-                    return;
-                }
-                if ($body !== '' && str_starts_with($job['event_key'], 'broadcast:')) {
-                    $sub = $this->row('SELECT first_name, username FROM {{read:subscribers}} WHERE user_id = ?', [$user]);
-                    $body = strtr($body, [
-                        '{id}' => (string) $user,
-                        '{first_name}' => $sub['first_name'] ?? '',
-                        '{username}' => ! empty($sub['username']) ? '@'.$sub['username'] : '',
-                    ]);
-                }
-                if ($body !== '' && ($mediaKind === 'video_note' || mb_strlen($body) > 1000)) {
-                    $this->sendMaterial($user, $mediaKind, $fileId, '', [], protected: true);
-                    $this->send($user, $body, protected: true, boldHeading: false);
-                } else {
-                    $this->sendMaterial($user, $mediaKind, $fileId, $body, [], protected: true);
-                }
+            case 'post':
+                $this->deliverBroadcastPost(
+                    $user,
+                    json_decode((string) $value, true) ?: [],
+                    str_starts_with($job['event_key'], 'broadcast:'),
+                );
 
                 return;
             case 'link':
@@ -1391,5 +1677,40 @@ trait CourseAutomation
 
                 return;
         }
+    }
+
+    /** Deliver a broadcast containing optional media, personalized text, and up to 3 styled URL buttons. */
+    private function deliverBroadcastPost(int $user, array $payload, bool $personalize): void
+    {
+        $mediaKind = (string) ($payload['media_kind'] ?? '');
+        $fileId = (string) ($payload['file_id'] ?? '');
+        $body = (string) ($payload['text'] ?? '');
+        $keyboard = $this->buildBroadcastUrlKeyboard($this->normalizeBroadcastButtons($payload['buttons'] ?? []));
+
+        if ($body !== '' && $personalize) {
+            $sub = $this->row('SELECT first_name, username FROM {{read:subscribers}} WHERE user_id = ?', [$user]);
+            $body = strtr($body, [
+                '{id}' => (string) $user,
+                '{first_name}' => $sub['first_name'] ?? '',
+                '{username}' => ! empty($sub['username']) ? '@'.$sub['username'] : '',
+            ]);
+        }
+
+        if ($mediaKind !== '' && $fileId !== '') {
+            if ($body !== '' && ($mediaKind === 'video_note' || mb_strlen($body) > 1000)) {
+                $this->sendMaterial($user, $mediaKind, $fileId, '', [], protected: true);
+                $this->send($user, $body, $keyboard, protected: true, boldHeading: false);
+
+                return;
+            }
+            $this->sendMaterial($user, $mediaKind, $fileId, $body, $keyboard, protected: true);
+
+            return;
+        }
+
+        if ($body === '' && $keyboard === []) {
+            return;
+        }
+        $this->send($user, $body !== '' ? $body : '🔗', $keyboard, protected: true, boldHeading: false);
     }
 }

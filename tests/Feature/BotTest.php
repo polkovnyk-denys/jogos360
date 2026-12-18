@@ -184,6 +184,7 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(17, 'broadcast_scope:lang', 14));
         $push($this->message(17, 'ka', 15));
+        $push($this->telegramCallback(17, 'broadcast_form:text', 21));
         $push($this->message(17, 'გილოცავთ!', 16));
         $session = json_decode(DB::table('bot_admin_sessions')->where('user_id', 17)->value('data'), true, flags: JSON_THROW_ON_ERROR);
         $push($this->telegramCallback(17, 'broadcast_send:'.$session['nonce'], 17));
@@ -981,6 +982,7 @@ final class BotTest extends TestCase
             && ($request['protect_content'] ?? false) === true);
 
         $push($this->telegramCallback(17, 'broadcast_scope:all', 11));
+        $push($this->telegramCallback(17, 'broadcast_form:text', 14));
         $push($this->message(17, 'Привет, {first_name} ({username})!', 12));
         $nonce = json_decode(DB::table('bot_admin_sessions')->where('user_id', 17)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
         $push($this->telegramCallback(17, 'broadcast_send:'.$nonce, 13));
@@ -7241,7 +7243,8 @@ final class BotTest extends TestCase
 
         $pushProject($this->telegramCallback(820, "course:{$groupCourseId}", 15));
         $buyerCommunityMsg = $lastFor(820);
-        $this->assertSame('🚪 Подать заявку', $buyerCommunityMsg['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertSame('🚪 Присоединиться', $buyerCommunityMsg['reply_markup']['inline_keyboard'][0][0]['text'] ?? null);
+        $this->assertStringContainsString('присоединиться', $buyerCommunityMsg['text'] ?? '');
         $this->assertSame('https://t.me/+inv_100111222333', $buyerCommunityMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
 
         // Paid buyer join request delivered to @jogos360bot is auto-approved across stores; non-buyer is declined
@@ -7758,19 +7761,22 @@ final class BotTest extends TestCase
         $this->assertArrayHasKey('vip (2)', $map);
         $this->assertSame("p{$projectId}|broadcast:0", $map['❌ Отмена'] ?? null);
 
-        // Selecting "vip (2)" advances directly to text/form step and enqueues delivery only for active unmuted 'vip' users
+        // Selecting "vip (2)" opens the Message vs Form choice step
         $push($this->telegramCallback(597, $map['vip (2)'], 9));
-        $tagPrompt = $lastFor(597);
-        $this->assertStringContainsString("🏷 Тег: vip · получателей: 2\n\nОтправьте текст сообщения или нажмите «📋 Отправить форму».", $tagPrompt['text']);
-        $this->assertSame("p{$projectId}|broadcast_form:list", $buttonsMap($tagPrompt)['📋 Отправить форму'] ?? null);
+        $tagChoice = $lastFor(597);
+        $this->assertStringContainsString('🏷 Тег: vip · получателей: 2', $tagChoice['text']);
+        $this->assertSame("p{$projectId}|broadcast_form:text", $buttonsMap($tagChoice)['✉️ Сообщение'] ?? null);
+        $this->assertSame("p{$projectId}|broadcast_form:list", $buttonsMap($tagChoice)['📋 Форма'] ?? null);
 
-        // Clicking "📋 Отправить форму" when no ready forms exist shows an alert and keeps text input active
+        // Clicking "📋 Форма" when no ready forms exist shows an alert and keeps choice step active
         $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:list", 10));
         Http::assertSent(fn ($r) => str_ends_with($r->url(), '/answerCallbackQuery')
             && ($r->data()['callback_query_id'] ?? null) === 'query-10'
             && ($r->data()['show_alert'] ?? false) === true
             && str_contains((string) ($r->data()['text'] ?? ''), 'активных форм'));
 
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:text", 28));
+        $this->assertStringContainsString('✉️ Настройка сообщения', $lastFor(597)['text']);
         $push($this->message(597, 'Спецпредложение для VIP!', 11));
         $preview = $lastFor(597);
         $this->assertStringContainsString('Получателей сейчас — 2.', $preview['text']);
@@ -7819,8 +7825,9 @@ final class BotTest extends TestCase
         $this->assertSame("p{$projectId}|broadcast_form:text", $formPickerMap['✉️ Написать сообщение'] ?? null);
 
         $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:text", 23));
-        $this->assertStringContainsString('Отправьте текст сообщения или нажмите «📋 Отправить форму»', $lastFor(597)['text']);
+        $this->assertStringContainsString('✉️ Настройка сообщения', $lastFor(597)['text']);
 
+        $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:choice", 29));
         $push($this->telegramCallback(597, "p{$projectId}|broadcast_form:list", 24));
         $push($this->telegramCallback(597, $formPickerMap['📋 Опрос VIP (1)'], 25));
         $formPreview = $lastFor(597);
@@ -8166,10 +8173,12 @@ final class BotTest extends TestCase
         $map1 = $buttonsMap($lastFor(599));
         $this->assertSame("p{$projectId}|broadcast_course:c2", $map1['🎓 Отдельный мини-курс (1)'] ?? null);
 
-        // Select "Йога интенсив" -> send message -> enqueue -> bot:tick delivers only to 901 and 902
+        // Select "Йога интенсив" -> choose Message -> send message -> enqueue -> bot:tick delivers only to 901 and 902
         $push($this->telegramCallback(599, "p{$projectId}|broadcast_course:p8", 10));
         $prompt = $lastFor(599);
-        $this->assertStringContainsString("📦 Продукт: Йога интенсив · получателей: 2\n\nОтправьте текст сообщения или нажмите «📋 Отправить форму».", $prompt['text']);
+        $this->assertStringContainsString('📦 Продукт: Йога интенсив · получателей: 2', $prompt['text']);
+        $this->assertSame("p{$projectId}|broadcast_form:text", $buttonsMap($prompt)['✉️ Сообщение'] ?? null);
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_form:text", 21));
         $push($this->message(599, 'Напоминание для потока Йоги!', 11));
         $this->assertStringContainsString('Получателей сейчас — 2.', $lastFor(599)['text']);
         $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 599)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
@@ -8187,6 +8196,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(599, "p{$projectId}|broadcast_scope:course", 13));
         $push($this->telegramCallback(599, "p{$projectId}|broadcast_course:c2", 14));
         $this->assertStringContainsString('📦 Продукт: Отдельный мини-курс · получателей: 1', $lastFor(599)['text']);
+        $push($this->telegramCallback(599, "p{$projectId}|broadcast_form:text", 22));
         $push($this->message(599, 'Новость мини-курса!', 15));
         $nonce2 = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 599)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
         $push($this->telegramCallback(599, "p{$projectId}|broadcast_send:{$nonce2}", 16));
@@ -8250,9 +8260,10 @@ final class BotTest extends TestCase
         $this->assertArrayNotHasKey('🇪🇸 Español (1)', $map);
         $this->assertCount(2, $picker['reply_markup']['inline_keyboard'][0] ?? []);
 
-        // Selecting Russian opens text/form prompt with exact count and delivers via bot:tick strictly to 911 and 912
+        // Selecting Russian opens Message vs Form choice with exact count -> select Message -> delivers via bot:tick strictly to 911 and 912
         $push($this->telegramCallback(600, "p{$projectId}|broadcast_lang:ru", 9));
-        $this->assertStringContainsString("🌐 Язык: 🇷🇺 Русский · получателей: 2\n\nОтправьте текст сообщения или нажмите «📋 Отправить форму».", $lastFor(600)['text']);
+        $this->assertStringContainsString('🌐 Язык: 🇷🇺 Русский · получателей: 2', $lastFor(600)['text']);
+        $push($this->telegramCallback(600, "p{$projectId}|broadcast_form:text", 12));
         $push($this->message(600, 'Русскоязычный анонс!', 10));
         $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 600)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
         $push($this->telegramCallback(600, "p{$projectId}|broadcast_send:{$nonce}", 11));
@@ -8362,6 +8373,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Курс А · Тариф 8', $textPrompt);
         $this->assertStringContainsString('получателей: 3', $textPrompt);
 
+        $push($this->telegramCallback(601, "p{$projectId}|broadcast_form:text", 15));
         $push($this->message(601, 'Спецпредложение для выбранных тарифов!', 13));
         $this->assertStringContainsString('Получателей сейчас — 3.', $lastFor(601)['text']);
         $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 601)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
@@ -8429,6 +8441,7 @@ final class BotTest extends TestCase
 
         // 1) Attach media via "📎 Прикрепить медиа" -> send photo without caption -> add text -> preview -> send -> deliver via bot:tick
         $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 7));
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_form:text", 27));
         $prompt = $lastFor(602);
         $this->assertSame("p{$projectId}|broadcast_media:add", $buttonsMap($prompt)['📎 Прикрепить медиа'] ?? null);
 
@@ -8473,6 +8486,7 @@ final class BotTest extends TestCase
 
         // 2) Directly sending document WITH caption on step 'text' jumps straight to confirm preview & delivers
         $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 15));
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_form:text", 28));
         $push(['update_id' => 16, 'message' => [
             'message_id' => 16, 'chat' => ['id' => 602, 'type' => 'private'], 'date' => time(),
             'document' => ['file_id' => 'ctrl_bc_doc_id', 'file_name' => 'guide.pdf'],
@@ -8492,6 +8506,7 @@ final class BotTest extends TestCase
 
         // 3) Attaching media after typing text ('add_from_confirm'), editing text on both media & text cards, and deleting media
         $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 18));
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_form:text", 29));
         $push($this->message(602, 'Только текст пока', 19));
         $textConfirm = $lastFor(602);
         $this->assertSame("p{$projectId}|broadcast_media:edit_text", $buttonsMap($textConfirm)['✏️ Изменить текст'] ?? null);
@@ -8517,6 +8532,153 @@ final class BotTest extends TestCase
 
         $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:del", 26));
         $this->assertStringContainsString("Получателей сейчас — 1.\n\nНовый текст к фото", $lastFor(602)['text']);
+    }
+
+    public function test_broadcast_supports_up_to_three_colored_url_buttons_on_text_and_media_posts(): void
+    {
+        Http::swap(new Factory());
+        Http::fake([
+            'api.telegram.org/bot996:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 996, 'username' => 'btn_bc_bot', 'is_bot' => true]]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/btn_bc.jpg', 'file_size' => 16],
+            ]),
+            'api.telegram.org/file/bot123:example_key/photos/btn_bc.jpg' => Http::response('btn-bc-bytes', 200),
+            'api.telegram.org/bot996:*/sendPhoto' => Http::response([
+                'ok' => true, 'result' => ['message_id' => 93, 'photo' => [['file_id' => 'proj_btn_photo_id']]],
+            ]),
+            'api.telegram.org/bot996:*/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/proj_btn.jpg', 'file_size' => 16],
+            ]),
+            'api.telegram.org/file/bot996:*/photos/proj_btn.jpg' => Http::response('proj-btn-bytes', 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(603, '/start', 1));
+        $push($this->telegramCallback(603, 'set_language:ru', 2));
+        $push($this->telegramCallback(603, 'connect_project', 3));
+        $push($this->message(603, 'Buttons Broadcast Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Buttons Broadcast Studio')->value('id');
+        $push($this->telegramCallback(603, "p{$projectId}|connect_bot", 5));
+        $push($this->message(603, '996:btn_bc_bot_secret_token', 6));
+
+        DB::table('bot_subscribers')->insert([
+            'store_id' => $projectId, 'user_id' => 941, 'lang' => 'ru', 'started_at' => time(),
+        ]);
+
+        // 1) Text broadcast + add 3 colored URL buttons -> limit alert -> delete/cycle -> preview -> queue -> deliver
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_scope:all", 7));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_form:text", 40));
+        $push($this->message(603, 'Старт нового потока!', 8));
+        $this->assertSame("p{$projectId}|broadcast_btn:menu", $buttonsMap($lastFor(603))['🔗 Кнопки (0/3)'] ?? null);
+
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:menu", 9));
+        $this->assertStringContainsString('Кнопки ещё не добавлены.', $lastFor(603)['text']);
+
+        // Add button 1 (blue/primary) with URL validation check
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:add", 10));
+        $push($this->message(603, 'Купить курс', 11));
+        $push($this->message(603, 'http://not-https.example', 12));
+        $this->assertStringContainsString('https://', $lastFor(603)['text']);
+        $push($this->message(603, 'https://example.com/buy', 13));
+
+        $colorKeyboard = $lastFor(603)['reply_markup']['inline_keyboard'];
+        $this->assertSame('primary', $colorKeyboard[0][0]['style'] ?? null);
+        $this->assertSame('success', $colorKeyboard[0][1]['style'] ?? null);
+        $this->assertSame('danger', $colorKeyboard[1][0]['style'] ?? null);
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:color_primary", 14));
+
+        // Add button 2 (green/success) and button 3 (red/danger)
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:add", 15));
+        $push($this->message(603, 'Отзывы', 16));
+        $push($this->message(603, 'https://example.com/reviews', 17));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:color_success", 18));
+
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:add", 19));
+        $push($this->message(603, 'Скидка', 20));
+        $push($this->message(603, 'https://example.com/promo', 21));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:color_danger", 22));
+
+        $menu3 = $lastFor(603);
+        $this->assertStringContainsString('🔗 Кнопки-ссылки (3/3)', $menu3['text']);
+        $this->assertArrayNotHasKey('➕ Добавить кнопку', $buttonsMap($menu3));
+
+        // Exceeding 3 buttons shows limit alert
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:add", 23));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/answerCallbackQuery')
+            && ($r->data()['callback_query_id'] ?? null) === 'query-23'
+            && str_contains((string) ($r->data()['text'] ?? ''), 'не более 3 кнопок'));
+
+        // Cycle button #3 danger -> default, then back to confirm & preview
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:cycle_2", 24));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:back", 25));
+        $confirm = $lastFor(603);
+        $this->assertSame("p{$projectId}|broadcast_btn:menu", $buttonsMap($confirm)['🔗 Кнопки (3/3)'] ?? null);
+        $this->assertStringContainsString('1. 🔵 Купить курс → https://example.com/buy', $confirm['text']);
+        $this->assertStringContainsString('2. 🟢 Отзывы → https://example.com/reviews', $confirm['text']);
+        $this->assertStringContainsString('3. ⚪ Скидка → https://example.com/promo', $confirm['text']);
+
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_media:preview", 26));
+        $previewMsg = $lastFor(603);
+        $this->assertSame('Старт нового потока!', $previewMsg['text']);
+        $this->assertSame('https://example.com/buy', $previewMsg['reply_markup']['inline_keyboard'][0][0]['url'] ?? null);
+        $this->assertSame('primary', $previewMsg['reply_markup']['inline_keyboard'][0][0]['style'] ?? null);
+
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_media:back_confirm", 27));
+        $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 603)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_send:{$nonce}", 28));
+        $this->assertDatabaseHas('bot_automation_rules', ['store_id' => $projectId, 'event' => 'broadcast', 'kind' => 'post']);
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredText = Http::recorded(fn ($r) => str_contains($r->url(), '/bot996:') && str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === 941 && ($r->data()['text'] ?? '') === 'Старт нового потока!')->last()[0]->data();
+        $this->assertSame([
+            [['text' => 'Купить курс', 'url' => 'https://example.com/buy', 'style' => 'primary']],
+            [['text' => 'Отзывы', 'url' => 'https://example.com/reviews', 'style' => 'success']],
+            [['text' => 'Скидка', 'url' => 'https://example.com/promo']],
+        ], $deliveredText['reply_markup']['inline_keyboard'] ?? null);
+
+        // 2) Media post preserves colored buttons when editing text or attaching photo and delivers in sendPhoto
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_scope:all", 29));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_form:text", 41));
+        $push(['update_id' => 30, 'message' => [
+            'message_id' => 30, 'chat' => ['id' => 603, 'type' => 'private'], 'date' => time(),
+            'photo' => [['file_id' => 'ctrl_btn_photo_id', 'width' => 800, 'height' => 600]],
+            'caption' => 'Первая подпись',
+        ]]);
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:menu", 31));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:add", 32));
+        $push($this->message(603, 'Перейти на сайт', 33));
+        $push($this->message(603, 'https://example.com/site', 34));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:color_danger", 35));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_btn:back", 36));
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_media:edit_text", 37));
+        $push($this->message(603, 'Финальная подпись', 38));
+        $this->assertSame("p{$projectId}|broadcast_btn:menu", $buttonsMap($lastFor(603))['🔗 Кнопки (1/3)'] ?? null);
+
+        $nonce2 = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 603)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(603, "p{$projectId}|broadcast_send:{$nonce2}", 39));
+        $this->artisan('bot:tick')->assertSuccessful();
+        $deliveredPhoto = Http::recorded(fn ($r) => str_contains($r->url(), '/bot996:') && str_ends_with($r->url(), '/sendPhoto') && ($r->data()['chat_id'] ?? null) === 941)->last()[0]->data();
+        $this->assertSame('Финальная подпись', $deliveredPhoto['caption'] ?? null);
+        $this->assertSame([
+            [['text' => 'Перейти на сайт', 'url' => 'https://example.com/site', 'style' => 'danger']],
+        ], $deliveredPhoto['reply_markup']['inline_keyboard'] ?? null);
     }
 
     private function enableServiceNotifications(): void
