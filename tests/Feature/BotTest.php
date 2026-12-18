@@ -7899,6 +7899,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Как использовать:', $formsScreen['text']);
 
         $push($this->telegramCallback(598, "p{$projectId}|cb_form_new", 7));
+        $push($this->message(598, 'Анкета медиа', 8));
         $formId = (int) DB::table('bot_forms')->where('store_id', $projectId)->where('title', 'Анкета медиа')->value('id');
         $card = $lastFor(598);
         $this->assertStringContainsString('Медиа: Нет', $card['text']);
@@ -8373,6 +8374,133 @@ final class BotTest extends TestCase
             ->all();
         sort($deliveredChats);
         $this->assertSame([921, 922, 923], $deliveredChats);
+    }
+
+    public function test_broadcast_supports_media_upload_preview_and_personalized_delivery(): void
+    {
+        Http::swap(new Factory());
+        Http::fake([
+            'api.telegram.org/bot995:*/getMe' => Http::response(['ok' => true, 'result' => ['id' => 995, 'username' => 'media_bc_bot', 'is_bot' => true]]),
+            'api.telegram.org/*/getWebhookInfo' => Http::response(['ok' => true, 'result' => ['url' => '']]),
+            'api.telegram.org/bot123:example_key/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/ctrl_bc.jpg', 'file_size' => 16],
+            ]),
+            'api.telegram.org/file/bot123:example_key/photos/ctrl_bc.jpg' => Http::response('ctrl-bc-bytes', 200),
+            'api.telegram.org/bot995:*/sendPhoto' => Http::response([
+                'ok' => true, 'result' => ['message_id' => 91, 'photo' => [['file_id' => 'proj_bc_photo_id']]],
+            ]),
+            'api.telegram.org/bot995:*/sendDocument' => Http::response([
+                'ok' => true, 'result' => ['message_id' => 92, 'document' => ['file_id' => 'proj_bc_doc_id']],
+            ]),
+            'api.telegram.org/bot995:*/getFile' => Http::response([
+                'ok' => true, 'result' => ['file_path' => 'photos/proj_bc.jpg', 'file_size' => 16],
+            ]),
+            'api.telegram.org/file/bot995:*/photos/proj_bc.jpg' => Http::response('proj-bc-bytes', 200),
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1]]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId): array => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+        $buttonsMap = static function (array $msg): array {
+            $map = [];
+            foreach (($msg['reply_markup']['inline_keyboard'] ?? []) as $row) {
+                foreach ($row as $btn) {
+                    if (isset($btn['callback_data'])) {
+                        $map[$btn['text']] = $btn['callback_data'];
+                    }
+                }
+            }
+
+            return $map;
+        };
+
+        $push($this->message(602, '/start', 1));
+        $push($this->telegramCallback(602, 'set_language:ru', 2));
+        $push($this->telegramCallback(602, 'connect_project', 3));
+        $push($this->message(602, 'Media Broadcast Studio', 4));
+        $projectId = (int) DB::table('bot_projects')->where('name', 'Media Broadcast Studio')->value('id');
+        $push($this->telegramCallback(602, "p{$projectId}|connect_bot", 5));
+        $push($this->message(602, '995:media_bc_bot_secret_token', 6));
+
+        DB::table('bot_subscribers')->insert([
+            'store_id' => $projectId, 'user_id' => 931, 'lang' => 'ru', 'first_name' => 'Аня', 'username' => 'anya', 'started_at' => time(),
+        ]);
+
+        // 1) Attach media via "📎 Прикрепить медиа" -> send photo without caption -> add text -> preview -> send -> deliver via bot:tick
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 7));
+        $prompt = $lastFor(602);
+        $this->assertSame("p{$projectId}|broadcast_media:add", $buttonsMap($prompt)['📎 Прикрепить медиа'] ?? null);
+
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:add", 8));
+        $this->assertStringContainsString('Отправьте фото, видео, кружок, GIF', $lastFor(602)['text']);
+
+        // Rejects plain text while waiting for media
+        $push($this->message(602, 'обычный текст', 9));
+        $this->assertStringContainsString('Отправьте фото, видео, анимацию, аудио или документ.', $lastFor(602)['text']);
+
+        // Accepts photo without caption -> attaches and offers adding text or skipping
+        $push(['update_id' => 10, 'message' => [
+            'message_id' => 10, 'chat' => ['id' => 602, 'type' => 'private'], 'date' => time(),
+            'photo' => [['file_id' => 'ctrl_bc_photo_id', 'width' => 800, 'height' => 600]],
+        ]]);
+        $attachedScreen = $lastFor(602);
+        $this->assertStringContainsString('📎 Медиа: Фото', $attachedScreen['text']);
+        $this->assertSame("p{$projectId}|broadcast_media:skip_text", $buttonsMap($attachedScreen)['➡️ Отправить без текста'] ?? null);
+
+        $push($this->message(602, 'Привет, {first_name}!', 11));
+        $confirm = $lastFor(602);
+        $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Фото\n\nПривет, {first_name}!", $confirm['text']);
+        $this->assertSame("p{$projectId}|broadcast_media:preview", $buttonsMap($confirm)['🖥️ Предпросмотр'] ?? null);
+
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:preview", 12));
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/bot'.config('bot.bot_token').'/sendPhoto')
+            && str_contains($r->body(), 'Привет, {first_name}!'));
+
+        $nonce = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 602)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_send:{$nonce}", 13));
+        $this->assertDatabaseHas('bot_automation_rules', ['store_id' => $projectId, 'event' => 'broadcast', 'kind' => 'media']);
+
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast:0", 14));
+        $this->assertArrayHasKey('#1 · 📎 Привет, {first_name}!', $buttonsMap($lastFor(602)));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/bot995:')
+            && str_ends_with($r->url(), '/sendPhoto')
+            && ($r->data()['chat_id'] ?? null) === 931
+            && ($r->data()['photo'] ?? null) === 'proj_bc_photo_id'
+            && ($r->data()['caption'] ?? null) === 'Привет, Аня!');
+
+        // 2) Directly sending document WITH caption on step 'text' jumps straight to confirm preview & delivers
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 15));
+        $push(['update_id' => 16, 'message' => [
+            'message_id' => 16, 'chat' => ['id' => 602, 'type' => 'private'], 'date' => time(),
+            'document' => ['file_id' => 'ctrl_bc_doc_id', 'file_name' => 'guide.pdf'],
+            'caption' => 'Лови PDF-гайд!',
+        ]]);
+        $docConfirm = $lastFor(602);
+        $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Документ\n\nЛови PDF-гайд!", $docConfirm['text']);
+        $nonce2 = json_decode((string) DB::table('bot_admin_sessions')->where('store_id', $projectId)->where('user_id', 602)->value('data'), true, flags: JSON_THROW_ON_ERROR)['nonce'];
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_send:{$nonce2}", 17));
+
+        $this->artisan('bot:tick')->assertSuccessful();
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/bot995:')
+            && str_ends_with($r->url(), '/sendDocument')
+            && ($r->data()['chat_id'] ?? null) === 931
+            && ($r->data()['document'] ?? null) === 'proj_bc_doc_id'
+            && ($r->data()['caption'] ?? null) === 'Лови PDF-гайд!');
+
+        // 3) Attaching media after typing text ('add_from_confirm') and removing media ('del') preserves typed text cleanly
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_scope:all", 18));
+        $push($this->message(602, 'Только текст пока', 19));
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:add_from_confirm", 20));
+        $push(['update_id' => 21, 'message' => [
+            'message_id' => 21, 'chat' => ['id' => 602, 'type' => 'private'], 'date' => time(),
+            'photo' => [['file_id' => 'ctrl_bc_photo_2', 'width' => 800, 'height' => 600]],
+        ]]);
+        $this->assertStringContainsString("Получателей сейчас — 1.\nМедиа: Фото\n\nТолько текст пока", $lastFor(602)['text']);
+        $push($this->telegramCallback(602, "p{$projectId}|broadcast_media:del", 22));
+        $this->assertStringContainsString("Получателей сейчас — 1.\n\nТолько текст пока", $lastFor(602)['text']);
     }
 
     private function enableServiceNotifications(): void

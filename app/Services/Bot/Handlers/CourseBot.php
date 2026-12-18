@@ -333,7 +333,7 @@ final class CourseBot
                 'new_lesson', 'edit_lessons', 'edit_lesson',
                 'sales', 'refund_info', 'refund_confirm',
                 'settings', 'welcome_setting', 'automation', 'new_rule', 'rule_info', 'rule_on', 'rule_off', 'rule_del', 'rule_del_yes', 'rule_event', 'rule_step',
-                'broadcast', 'broadcast_scope', 'broadcast_lang', 'broadcast_tag', 'broadcast_course', 'broadcast_tariff', 'broadcast_form', 'broadcast_send', 'broadcast_info', 'broadcast_stop',
+                'broadcast', 'broadcast_scope', 'broadcast_lang', 'broadcast_tag', 'broadcast_course', 'broadcast_tariff', 'broadcast_media', 'broadcast_form', 'broadcast_send', 'broadcast_info', 'broadcast_stop',
                 'support_team', 'support_add', 'support_remove',
                 'ext_cfg', 'ps_list', 'ps_add', 'ps_cat', 'ps_create', 'ps_view', 'ps_rename', 'ps_stars_rate', 'ps_stars_rate_reset', 'ps_details', 'ps_token', 'ps_keys', 'ps_media_add', 'ps_media_del', 'ps_preview', 'ps_cur_new',
                 'ps_cur_del', 'ps_cur_del_pick', 'ps_cur_add', 'ps_cur_add_pick', 'ps_del', 'ps_del_yes',
@@ -621,6 +621,7 @@ final class CourseBot
             $session = json_decode($session['data'], true, flags: JSON_THROW_ON_ERROR);
             $content = null;
             if (($session['type'] === 'lesson' && $session['step'] === 'content')
+                || ($session['type'] === 'broadcast' && in_array($session['step'] ?? '', ['text', 'media'], true))
                 || in_array($session['type'], ['custom_msg', 'prod_media', 'prod_notify_msg', 'ps_media', 'form_media'], true)) {
                 $content = $this->lessonContent($message);
                 if ($content && $content[1] !== null) {
