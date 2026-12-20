@@ -32,9 +32,11 @@ trait SupportDesk
         $contact = $this->setting('support', $this->support);
         $buttons = [];
         $text = $this->ui($user, 'support_intro');
-        if ($this->supportRecipients()) {
+        $canWriteSupport = $this->supportRecipients() !== []
+            && ($this->allowProjects || ! $this->canHandleTickets($user));
+        if ($canWriteSupport) {
             $buttons[] = [$this->button($this->ui($user, 'support_write'), 'support_write:0')];
-        } elseif ($contact === '') {
+        } elseif (! $this->supportRecipients() && $contact === '') {
             $text = $this->ui($user, 'support_creator');
         }
         if ($this->row('SELECT 1 FROM {{read:support_tickets}} WHERE user_id = ? LIMIT 1', [$user])) {
@@ -184,6 +186,11 @@ trait SupportDesk
 
     private function composeSupport(int $user, int $id): void
     {
+        if ($id === 0 && ! $this->allowProjects && $this->canHandleTickets($user)) {
+            $this->support($user);
+
+            return;
+        }
         $ticket = $id ? $this->ticketFor($user, $id)
             : $this->row('SELECT * FROM {{read:support_tickets}} WHERE user_id = ? AND closed_at IS NULL', [$user]);
         if (($id && ! $ticket) || (! $ticket && ! $this->supportRecipients())) {
