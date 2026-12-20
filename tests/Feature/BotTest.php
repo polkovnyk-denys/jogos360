@@ -2092,7 +2092,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Открытых тикетов поддержки: 1', $adminMsg['text']);
         $this->assertSame(['announcements', 'admin_support_inbox'], array_column($adminMsg['reply_markup']['inline_keyboard'][0], 'callback_data'));
         $this->assertSame(['admin_add_author', 'admin_assign_author'], array_column($adminMsg['reply_markup']['inline_keyboard'][1], 'callback_data'));
-        $this->assertSame(['admin_main_bot', 'menu'], array_column($adminMsg['reply_markup']['inline_keyboard'][2], 'callback_data'));
+        $this->assertSame(['admin_main_bot'], array_column($adminMsg['reply_markup']['inline_keyboard'][2], 'callback_data'));
 
         $push($this->telegramCallback(17, 'announcements', 4));
         $this->assertSame('platform_admin', $lastFor(17)['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);

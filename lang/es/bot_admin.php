@@ -54,7 +54,7 @@ return [
     'acc_partner_balance' => 'Saldo de afiliado',
     'acc_btn_lang' => '🌐 Idioma',
     'acc_btn_tz' => '🌐 Zona horaria',
-    'acc_btn_email' => '✉️ Correo principal',
+    'acc_btn_email' => '✉️ Mi correo',
     'acc_btn_api' => '⚙️ API',
     'training_title' => '📚 Formación',
     'training_body' => "Para dominar la plataforma, consulta las guías sobre conexión de bots, configuración de cursos, automatizaciones y sistemas de pago.\nLos videotutoriales y la base de conocimiento llegarán en próximas actualizaciones.\n\nSi tienes dudas o problemas, escribe a soporte y con gusto te ayudaremos.",

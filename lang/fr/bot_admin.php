@@ -56,7 +56,7 @@ return [
     'acc_partner_balance' => 'Solde partenaire',
     'acc_btn_lang' => '🌐 Langue',
     'acc_btn_tz' => '🌐 Fuseau horaire',
-    'acc_btn_email' => '✉️ E-mail principal',
+    'acc_btn_email' => '✉️ Mon e-mail',
     'acc_btn_api' => '⚙️ API',
     'training_title' => '📚 Formation',
     'training_body' => "Pour découvrir les fonctionnalités de la plateforme, suivez les guides de connexion de bots, de configuration de cours, d'automatisation et de systèmes de paiement.\nDes guides vidéo et une base de connaissances seront ajoutés dans les prochaines mises à jour.\n\nSi vous rencontrez des difficultés ou avez des questions, écrivez au support : nous vous aiderons avec plaisir.",

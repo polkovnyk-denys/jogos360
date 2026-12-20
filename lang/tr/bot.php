@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Yanıtla',
     'close_ticket' => '🔒 Talebi kapat',
     'learner' => 'Öğrenci',
+    'support_you' => 'Siz',
     'attachment' => 'Ek',
     'back_inbox' => '← Taleplere dön',
     'back_ticket' => '← Talebe dön',

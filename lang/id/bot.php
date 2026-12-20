@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Balas',
     'close_ticket' => '🔒 Tutup tiket',
     'learner' => 'Peserta',
+    'support_you' => 'Anda',
     'attachment' => 'Lampiran',
     'back_inbox' => '← Kembali ke daftar tiket',
     'back_ticket' => '← Kembali ke tiket',

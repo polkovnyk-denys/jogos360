@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Responder',
     'close_ticket' => '🔒 Cerrar solicitud',
     'learner' => 'Estudiante',
+    'support_you' => 'Tú',
     'attachment' => 'Archivo adjunto',
     'back_inbox' => '← Volver a solicitudes',
     'back_ticket' => '← Volver a la solicitud',

@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Répondre',
     'close_ticket' => '🔒 Clôturer la demande',
     'learner' => 'Apprenant',
+    'support_you' => 'Vous',
     'attachment' => 'Pièce jointe',
     'back_inbox' => '← Retour aux demandes',
     'back_ticket' => '← Retour à la demande',

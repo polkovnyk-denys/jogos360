@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Відповісти',
     'close_ticket' => '🔒 Закрити звернення',
     'learner' => 'Учень',
+    'support_you' => 'Ви',
     'attachment' => 'Вкладення',
     'back_inbox' => '← До звернень',
     'back_ticket' => '← До звернення',

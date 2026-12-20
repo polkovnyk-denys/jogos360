@@ -54,7 +54,7 @@ return [
     'acc_partner_balance' => 'Saldo partnerskie',
     'acc_btn_lang' => '🌐 Język',
     'acc_btn_tz' => '🌐 Strefa czasowa',
-    'acc_btn_email' => '✉️ Główny e-mail',
+    'acc_btn_email' => '✉️ Mój e-mail',
     'acc_btn_api' => '⚙️ API',
     'training_title' => '📚 Szkolenia',
     'training_body' => "Aby poznać funkcje platformy, skorzystaj z instrukcji podłączania botów, konfiguracji kursów, automatyzacji i płatności.\nPoradniki wideo pojawią się w kolejnych aktualizacjach.\n\nW razie pytań napisz do wsparcia.",

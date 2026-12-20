@@ -54,7 +54,7 @@ return [
     'acc_partner_balance' => 'Saldo afiliasi',
     'acc_btn_lang' => '🌐 Bahasa',
     'acc_btn_tz' => '🌐 Zona waktu',
-    'acc_btn_email' => '✉️ Email utama',
+    'acc_btn_email' => '✉️ Email saya',
     'acc_btn_api' => '⚙️ API',
     'training_title' => '📚 Pelatihan',
     'training_body' => "Pelajari cara menghubungkan bot, mengatur kursus, otomasi, dan sistem pembayaran melalui panduan kami.\nVideo tutorial akan ditambahkan pada pembaruan mendatang.\n\nJika butuh bantuan, hubungi dukungan kami.",

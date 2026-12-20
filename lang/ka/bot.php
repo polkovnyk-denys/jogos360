@@ -53,6 +53,7 @@ return [
     'reply' => '💬 პასუხი',
     'close_ticket' => '🔒 მოთხოვნის დახურვა',
     'learner' => 'მსმენელი',
+    'support_you' => 'თქვენ',
     'attachment' => 'დანართი',
     'back_inbox' => '← მოთხოვნებთან დაბრუნება',
     'back_ticket' => '← მოთხოვნაზე დაბრუნება',

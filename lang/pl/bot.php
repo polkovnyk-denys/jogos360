@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Odpowiedz',
     'close_ticket' => '🔒 Zamknij zgłoszenie',
     'learner' => 'Kursant',
+    'support_you' => 'Ty',
     'attachment' => 'Załącznik',
     'back_inbox' => '← Wróć do zgłoszeń',
     'back_ticket' => '← Wróć do zgłoszenia',

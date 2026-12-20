@@ -54,7 +54,7 @@ return [
     'acc_partner_balance' => 'Affiliate balance',
     'acc_btn_lang' => '🌐 Language',
     'acc_btn_tz' => '🌐 Time zone',
-    'acc_btn_email' => '✉️ Primary email',
+    'acc_btn_email' => '✉️ My email',
     'acc_btn_api' => '⚙️ API',
     'training_title' => '📚 Training',
     'training_body' => "To learn all platform features, follow our guides on connecting bots, setting up courses, automations, and payment systems.\nVideo tutorials and the knowledge base will be added in upcoming updates.\n\nIf anything isn't working or you have questions, message support and we'll be glad to help.",

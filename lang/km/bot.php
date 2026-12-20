@@ -53,6 +53,7 @@ return [
     'reply' => '💬 ឆ្លើយតប',
     'close_ticket' => '🔒 បិទសំណើ',
     'learner' => 'អ្នកសិក្សា',
+    'support_you' => 'អ្នក',
     'attachment' => 'ឯកសារភ្ជាប់',
     'back_inbox' => '← ត្រឡប់ទៅសំណើ',
     'back_ticket' => '← ត្រឡប់ទៅសំណើនេះ',

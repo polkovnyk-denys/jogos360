@@ -56,7 +56,7 @@ return [
     'acc_partner_balance' => 'Ortaklık bakiyesi',
     'acc_btn_lang' => '🌐 Dil',
     'acc_btn_tz' => '🌐 Saat dilimi',
-    'acc_btn_email' => '✉️ Ana e-posta',
+    'acc_btn_email' => '✉️ E-postam',
     'acc_btn_api' => '⚙️ API',
     'training_title' => '📚 Eğitim',
     'training_body' => "Platformun işlevlerini ve imkanlarını öğrenmek için bot bağlama, kurs ayarlama, otomasyon hunileri ve ödeme sistemleri kılavuzlarını kullanın.\nVideo rehberler ve bilgi bankası yakındaki güncellemelerde eklenecektir.\n\nBir sorun yaşarsanız veya sorularınız varsa — desteğe yazın, mutlaka yardımcı oluruz.",

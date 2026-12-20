@@ -53,6 +53,7 @@ return [
     'reply' => '💬 Reply',
     'close_ticket' => '🔒 Close ticket',
     'learner' => 'Learner',
+    'support_you' => 'You',
     'attachment' => 'Attachment',
     'back_inbox' => '← Back to inbox',
     'back_ticket' => '← Back to ticket',

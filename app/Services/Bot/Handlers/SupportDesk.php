@@ -155,7 +155,9 @@ trait SupportDesk
             ];
         }
         foreach (array_slice($thread, 0, BotConfig::PAGE) as $message) {
-            $side = $message['side'] === 'agent' ? $this->ui($user, 'support') : $this->ui($user, 'learner');
+            $side = $message['side'] === 'agent'
+                ? $this->ui($user, 'support')
+                : $this->ui($user, $staff ? 'learner' : 'support_you');
             $label = $message['body'] !== '' ? preg_replace('/\s+/u', ' ', $message['body'])
                 : $this->ui($user, 'attachment');
             $icon = $staff ? match ($message['delivery']) {
