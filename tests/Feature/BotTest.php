@@ -8929,6 +8929,7 @@ final class BotTest extends TestCase
         config([
             'bot.ai_support_url' => 'https://ai.example.test/gemini_bot.php?api=1',
             'bot.ai_support_api_key' => 'test_ai_secret_key',
+            'bot.ai_support_debounce_seconds' => 0,
         ]);
         Http::fake([
             'https://ai.example.test/*' => Http::response([
@@ -8949,21 +8950,21 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(610, 'acc_start_lang:ru', 2));
         $push($this->message(610, '🤝 Поддержка', 3));
         $intro = $lastFor(610);
-        $this->assertStringContainsString('🤖 ИИ-поддержка Jogos', $intro['text']);
+        $this->assertStringContainsString('👋 Чем можем вам помочь?', $intro['text']);
 
         $push($this->message(610, 'Как подключить моего бота?', 4));
         $answer = $lastFor(610);
         $this->assertStringContainsString('@BotFather', $answer['text']);
         Http::assertSent(fn ($r) => $r->url() === 'https://ai.example.test/gemini_bot.php?api=1'
             && $r->header('X-API-Key')[0] === 'test_ai_secret_key'
-            && str_contains((string) ($r->data()['system'] ?? ''), '@jogos360bot')
-            && ($r->data()['prompt'] ?? '') === 'Как подключить моего бота?');
+            && str_contains((string) ($r->data()['system'] ?? ''), 'Jogos')
+            && str_contains((string) ($r->data()['prompt'] ?? ''), 'Как подключить моего бота?'));
 
-        $push($this->telegramCallback(610, 'acc_ai_reset', 5));
-        $this->assertStringContainsString('Контекст диалога очищен', $lastFor(610)['text']);
-
-        $push($this->telegramCallback(610, 'acc_support_human', 6));
-        $this->assertStringContainsString('Поддержка', $lastFor(610)['text']);
+        $ticketId = (int) DB::table('bot_ai_support_tickets')->where('user_id', 610)->value('id');
+        $push($this->telegramCallback(610, "sup_mgr:{$ticketId}", 5));
+        $this->assertStringContainsString('Ваше обращение передано специалисту.', $lastFor(610)['text']);
+        $this->assertSame('waiting_for_manager', DB::table('bot_ai_support_tickets')->where('id', $ticketId)->value('status'));
+        $this->assertStringContainsString("#SUP-".str_pad((string) $ticketId, 4, '0', STR_PAD_LEFT), $lastFor(17)['text']);
     }
 
     private function enableServiceNotifications(): void

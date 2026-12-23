@@ -19,4 +19,19 @@ return [
     'stars_usd_sell_rate_x1000' => env('STARS_USD_SELL_RATE_X1000', 1300),
     'ai_support_url' => env('AI_SUPPORT_URL', ''),
     'ai_support_api_key' => env('AI_SUPPORT_API_KEY', ''),
+    // Hybrid support (AI first line + human managers). See documentation/support.md.
+    'ai_support_enabled' => filter_var(env('AI_SUPPORT_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+    // The gateway exposes providers (auto|gemini|llama); the concrete Gemini model is fixed on the gateway side.
+    'ai_support_provider' => env('AI_SUPPORT_PROVIDER', 'auto'),
+    'ai_support_context_messages' => (int) env('AI_SUPPORT_CONTEXT_MESSAGES', 10),
+    'ai_support_context_max_chars' => (int) env('AI_SUPPORT_CONTEXT_MAX_CHARS', 12000),
+    'ai_support_manager_ids' => env('AI_SUPPORT_MANAGER_IDS', ''),
+    'ai_support_notify_chat_id' => env('AI_SUPPORT_NOTIFY_CHAT_ID', ''),
+    'ai_support_rate_limit' => (int) env('AI_SUPPORT_RATE_LIMIT', 8),
+    'ai_support_debounce_seconds' => (int) env('AI_SUPPORT_DEBOUNCE_SECONDS', 2),
+    'ai_support_kb_max_chars' => (int) env('AI_SUPPORT_KB_MAX_CHARS', 14000),
+    'ai_support_kb_path' => env('AI_SUPPORT_KB_PATH', ''),
+    'ai_support_retention_days' => (int) env('AI_SUPPORT_RETENTION_DAYS', 365),
+    'ai_support_summary_locale' => env('AI_SUPPORT_SUMMARY_LOCALE', 'ru'),
+    'ai_support_image_max_bytes' => (int) env('AI_SUPPORT_IMAGE_MAX_BYTES', 10 * 1024 * 1024),
 ];

@@ -210,8 +210,12 @@ final class TelegramApi
         return $target->result($method, $response);
     }
 
-    /** @return array{0: string, 1: string, 2: string} */
-    private function downloadMedia(string $id, ?string $fileName = null): array
+    /**
+     * Download a Telegram file (up to 20 MB) into memory.
+     *
+     * @return array{0: string, 1: string, 2: string} bytes, file name, detected mime type
+     */
+    public function downloadMedia(string $id, ?string $fileName = null): array
     {
         $file = ($this)('getFile', ['file_id' => $id]);
         $path = $file['file_path'] ?? '';

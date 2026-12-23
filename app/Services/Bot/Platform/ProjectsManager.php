@@ -18,6 +18,7 @@ final class ProjectsManager
 {
     use AnnouncesToAuthors;
     use AuthorAccount;
+    use HybridSupport;
     use ManagesProjects;
 
     public function __construct(
@@ -39,6 +40,7 @@ final class ProjectsManager
     public function tick(): void
     {
         $this->deliverAnnouncements();
+        $this->supTick();
         if (! $this->enabled()) {
             return;
         }
@@ -116,9 +118,11 @@ final class ProjectsManager
             || $data === 'connect_project'
             || preg_match('/^projects(?::([0-9]{1,6}))?$/D', $data) === 1
             || $this->isAccountCallbackData($data)
+            || str_starts_with($data, 'sup_ok:')
+            || str_starts_with($data, 'sup_mgr:')
             || ($command === '/start' && $args === '' && $this->hasChosenMainLanguage($user))
         );
-        if (! $platform && ! $author && ! $selfServiceSeller) {
+        if (! $platform && ! $author && ! $selfServiceSeller && ! $this->isSupportManager($user)) {
             return false;
         }
         if ($author) {
@@ -128,6 +132,7 @@ final class ProjectsManager
         }
 
         $sender = $message['from'] ?? $callback['from'] ?? [];
+        $this->supSender = ($sender['id'] ?? null) === $user ? $sender : [];
         if (($sender['id'] ?? null) === $user && isset($sender['first_name'])) {
             $this->query(
                 'INSERT INTO bot_subscribers (store_id, username, user_id) VALUES (0, ?, ?)
@@ -139,6 +144,10 @@ final class ProjectsManager
         $previousInputState = $this->authorInputState($user);
         if ($command !== '' || $callback !== null || $replyAction !== null) {
             $this->setAuthorInputState($user, null);
+        }
+
+        if ($this->supHandleManager($user, $update, $message, $callback, $data, $command, $replyAction)) {
+            return true;
         }
 
         if ($platform) {
@@ -247,6 +256,9 @@ final class ProjectsManager
 
             return true;
         }
+        if ($callback && $this->supHandleUserCallback($user, $update, $data, $callback)) {
+            return true;
+        }
         if ($callback && $this->handleAccountCallback($user, $data, $callback)) {
             return true;
         }
@@ -329,6 +341,9 @@ final class ProjectsManager
                 $this->attach($user, $message, isset($botMatch[1]) ? (int) $botMatch[1] : null);
 
                 return true;
+            }
+            if ($this->supRoutesUserMessage($user, $previousInputState)) {
+                return $this->supHandleUserMessage($user, $update, $message);
             }
             if (isset($message['text']) && $this->handleAuthorInputState($user, $text)) {
                 return true;

@@ -29,6 +29,9 @@
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="AI_SUPPORT_URL" value=""/>
+        <env name="AI_SUPPORT_API_KEY" value=""/>
+        <env name="AI_SUPPORT_DEBOUNCE_SECONDS" value="0"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
     </php>
 </phpunit>
