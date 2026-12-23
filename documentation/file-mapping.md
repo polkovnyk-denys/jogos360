@@ -5,7 +5,7 @@
 | Настройки бота и платежей | `config/bot.php`, `.env.example` |
 | Маршруты веб-входа и API | `routes/web.php`, `routes/api.php`, совместимый маршрут `/bot.php` в `bootstrap/app.php`, корневой `.htaccess` |
 | Веб-авторизация, Telegram webhook, веб-касса и API данных | `WebAuthController`, `app/Http/Controllers/Bot` |
-| Создание экземпляров основного и проектных ботов, меню продавцов | `app/Services/Bot/BotApplication.php`, `app/Services/Bot/Platform` (`AuthorAccount.php`, `ProjectsManager.php`) |
+| Создание экземпляров основного и проектных ботов, меню продавцов | `app/Services/Bot/BotApplication.php`, `app/Services/Bot/Platform` (`AuthorAccount.php`, `AiSupportService.php`, `ProjectsManager.php`) |
 | Курсы, уроки, локализация, Stars, доступ, кабинет ученика | `app/Services/Bot/Handlers` (`CourseBot.php`, `CourseAdministration.php`, `CustomerCourses.php`, `LearnerAccount.php`), `app/Services/Bot/BotLocale.php`, `lang/*/bot.php`, `lang/*/bot_admin.php` |
 | Продукты, тарифные планы, папки, ресурсы, уведомления и витрина | `app/Services/Bot/Handlers` (`ProductAdministration.php`, `ProductTariffs.php`, `ProductNotifications.php`, `ProductStorefront.php`) |
 | Запрос почты перед оплатой и выдачей доступа | `app/Services/Bot/Handlers` (`OrderEmail.php`, `BotMessages.php`, `ProductAdministration.php`, `ProductStorefront.php`, `TelegramStars.php`, `WebCheckout.php`), `app/Services/Bot/Payments/OrderEmailMode.php` |

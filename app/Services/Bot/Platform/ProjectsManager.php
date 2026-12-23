@@ -148,10 +148,14 @@ final class ProjectsManager
 
                 return true;
             }
-            if (in_array($data, ['admin_main_bot', 'admin_support_inbox'], true)) {
+            if (in_array($data, ['admin_main_bot', 'admin_support_inbox', 'admin_payment_systems'], true)) {
                 $this->forwardMainBotCallback(
                     $user,
-                    $data === 'admin_main_bot' ? 'admin:0' : 'support_inbox:0',
+                    match ($data) {
+                        'admin_main_bot' => 'admin:0',
+                        'admin_support_inbox' => 'support_inbox:0',
+                        default => 'ext_cfg',
+                    },
                     $callback,
                     $update,
                 );

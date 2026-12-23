@@ -998,4 +998,9 @@ return [
     'pa_purge_preview' => 'Exclure les membres sans accès ? Voici les ID des membres et des discussions. Sélection de :count entrées, 10 au maximum.',
     'pa_cleaned' => ':count sur :total traitées. Les membres ayant récupéré leur accès sont ignorés.',
     'pa_check' => 'Vérifier à nouveau',
+    'ai_support_intro' => "🤖 Support IA Jogos\n\nPosez toute question sur la connexion du bot, les produits, tarifs, paiements, canaux ou diffusions — je vous guide étape par étape.\n\nÉcrivez simplement votre question.",
+    'ai_support_reset' => "🗑 Contexte effacé.\n\nPosez une nouvelle question.",
+    'ai_support_error' => '⚠️ L’assistant IA est temporairement indisponible. Réessayez plus tard ou cliquez sur «👨‍💻 Contacter un opérateur».',
+    'btn_ai_reset' => '🗑 Nouveau chat',
+    'btn_ai_human' => '👨‍💻 Contacter un opérateur',
 ];

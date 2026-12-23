@@ -1583,7 +1583,8 @@ final class BotTest extends TestCase
             && ($request['reply_markup']['keyboard'][0][0]['text'] ?? null) === '🗂️ Мои проекты'
             && ($request['reply_markup']['keyboard'][0][1]['text'] ?? null) === '📚 Обучение'
             && ($request['reply_markup']['keyboard'][1][0]['text'] ?? null) === '👤 Мой аккаунт'
-            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🛡️ Админка');
+            && ($request['reply_markup']['keyboard'][1][1]['text'] ?? null) === '🤝 Поддержка'
+            && ($request['reply_markup']['keyboard'][2][0]['text'] ?? null) === '🛡️ Админка');
         $push($this->message(17, '/start', 12));
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMessage')
             && $request['chat_id'] === 17
@@ -2092,7 +2093,7 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('Открытых тикетов поддержки: 1', $adminMsg['text']);
         $this->assertSame(['announcements', 'admin_support_inbox'], array_column($adminMsg['reply_markup']['inline_keyboard'][0], 'callback_data'));
         $this->assertSame(['admin_add_author', 'admin_assign_author'], array_column($adminMsg['reply_markup']['inline_keyboard'][1], 'callback_data'));
-        $this->assertSame(['admin_main_bot'], array_column($adminMsg['reply_markup']['inline_keyboard'][2], 'callback_data'));
+        $this->assertSame(['admin_main_bot', 'admin_payment_systems'], array_column($adminMsg['reply_markup']['inline_keyboard'][2], 'callback_data'));
 
         $push($this->telegramCallback(17, 'announcements', 4));
         $this->assertSame('platform_admin', $lastFor(17)['reply_markup']['inline_keyboard'][1][0]['callback_data'] ?? null);
@@ -2117,6 +2118,9 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(17, 'admin_support_inbox', 12));
         $this->assertStringContainsString('#1 ·', $lastFor(17)['reply_markup']['inline_keyboard'][0][0]['text'] ?? '');
 
+        $push($this->telegramCallback(17, 'admin_payment_systems', 24));
+        $this->assertStringContainsString('Платёжные системы', $lastFor(17)['text']);
+
         $push($this->message(77, '/start', 13));
         $push($this->telegramCallback(77, 'acc_start_lang:ru', 14));
         $push($this->message(77, '🛡️ Админка', 15));
@@ -2126,6 +2130,7 @@ final class BotTest extends TestCase
         $push($this->telegramCallback(77, 'admin_assign_author', 19));
         $push($this->telegramCallback(77, 'admin_main_bot', 20));
         $push($this->telegramCallback(77, 'admin_support_inbox', 21));
+        $push($this->telegramCallback(77, 'admin_payment_systems', 25));
         $push($this->message(77, '/add_author 999', 22));
         $push($this->message(77, '/announce', 23));
 
@@ -8917,6 +8922,48 @@ final class BotTest extends TestCase
         } finally {
             @unlink($xlsxTmp);
         }
+    }
+
+    public function test_seller_ai_support_answers_with_project_guide_and_escalates_to_operator(): void
+    {
+        config([
+            'bot.ai_support_url' => 'https://ai.example.test/gemini_bot.php?api=1',
+            'bot.ai_support_api_key' => 'test_ai_secret_key',
+        ]);
+        Http::fake([
+            'https://ai.example.test/*' => Http::response([
+                'ok' => true,
+                'provider' => 'gemini',
+                'model' => 'gemini-3.5-flash-lite',
+                'fallback_used' => false,
+                'text' => 'Создайте бота в @BotFather и отправьте токен в @jogos360bot.',
+            ]),
+            'https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 1, 'id' => 900, 'username' => 'jogos360bot']]),
+        ]);
+
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => config('bot.webhook_secret')];
+        $push = fn (array $update) => $this->postJson('/api/bot/telegram', $update, $headers)->assertNoContent();
+        $lastFor = fn (int $chatId) => Http::recorded(fn ($r) => str_ends_with($r->url(), '/sendMessage') && ($r->data()['chat_id'] ?? null) === $chatId)->last()[0]->data();
+
+        $push($this->message(610, '/start', 1));
+        $push($this->telegramCallback(610, 'acc_start_lang:ru', 2));
+        $push($this->message(610, '🤝 Поддержка', 3));
+        $intro = $lastFor(610);
+        $this->assertStringContainsString('🤖 ИИ-поддержка Jogos', $intro['text']);
+
+        $push($this->message(610, 'Как подключить моего бота?', 4));
+        $answer = $lastFor(610);
+        $this->assertStringContainsString('@BotFather', $answer['text']);
+        Http::assertSent(fn ($r) => $r->url() === 'https://ai.example.test/gemini_bot.php?api=1'
+            && $r->header('X-API-Key')[0] === 'test_ai_secret_key'
+            && str_contains((string) ($r->data()['system'] ?? ''), '@jogos360bot')
+            && ($r->data()['prompt'] ?? '') === 'Как подключить моего бота?');
+
+        $push($this->telegramCallback(610, 'acc_ai_reset', 5));
+        $this->assertStringContainsString('Контекст диалога очищен', $lastFor(610)['text']);
+
+        $push($this->telegramCallback(610, 'acc_support_human', 6));
+        $this->assertStringContainsString('Поддержка', $lastFor(610)['text']);
     }
 
     private function enableServiceNotifications(): void

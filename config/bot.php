@@ -17,4 +17,6 @@ return [
     'tochka_client_secret' => env('TOCHKA_CLIENT_SECRET', ''),
     'currency_api_key' => env('CURRENCY_API_KEY', ''),
     'stars_usd_sell_rate_x1000' => env('STARS_USD_SELL_RATE_X1000', 1300),
+    'ai_support_url' => env('AI_SUPPORT_URL', ''),
+    'ai_support_api_key' => env('AI_SUPPORT_API_KEY', ''),
 ];

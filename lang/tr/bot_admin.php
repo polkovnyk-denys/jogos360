@@ -998,4 +998,9 @@ return [
     'pa_purge_preview' => 'Erişimi olmayanlar çıkarılsın mı? Kullanıcı ve sohbet kimlikleri aşağıda. Seçilen kayıt sayısı :count (en fazla 10).',
     'pa_cleaned' => ':total kayıttan :count tanesi işlendi. Erişimi yenilenenler atlandı.',
     'pa_check' => 'Tekrar kontrol et',
+    'ai_support_intro' => "🤖 Jogos Yapay Zeka Desteği\n\nBot bağlama, ürünler, tarifeler, ödeme sistemleri, kanallar veya toplu mesajlar hakkında her şeyi sorabilirsiniz — adım adım yardımcı olurum.\n\nSorunuzu sohbete yazın.",
+    'ai_support_reset' => "🗑 Sohbet geçmişi temizlendi.\n\nYeni sorunuzu yazın.",
+    'ai_support_error' => '⚠️ Yapay zeka asistanı geçici olarak kullanılamıyor. Daha sonra tekrar deneyin veya «👨‍💻 Operatöre yaz» düğmesine dokunun.',
+    'btn_ai_reset' => '🗑 Yeni sohbet',
+    'btn_ai_human' => '👨‍💻 Operatöre yaz',
 ];

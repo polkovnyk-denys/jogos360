@@ -989,4 +989,9 @@ return [
     'pa_purge_preview' => 'Keluarkan anggota tanpa akses? Berikut ID pengguna dan obrolan. Terpilih :count entri, maksimal 10.',
     'pa_cleaned' => 'Diproses :count dari :total. Anggota yang kembali memiliki akses dilewati.',
     'pa_check' => 'Periksa lagi',
+    'ai_support_intro' => "🤖 Dukungan AI Jogos\n\nTanyakan apa saja tentang menghubungkan bot, produk, tarif, pembayaran, kanal, atau siaran — saya akan membantu langkah demi langkah.\n\nKirim pertanyaan Anda di sini.",
+    'ai_support_reset' => "🗑 Konteks percakapan dibersihkan.\n\nKirim pertanyaan baru.",
+    'ai_support_error' => '⚠️ Asisten AI sedang tidak tersedia. Coba lagi nanti atau tekan «👨‍💻 Hubungi operator».',
+    'btn_ai_reset' => '🗑 Obrolan baru',
+    'btn_ai_human' => '👨‍💻 Hubungi operator',
 ];

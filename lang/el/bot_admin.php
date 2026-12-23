@@ -998,4 +998,9 @@ return [
     'pa_purge_preview' => 'Αφαίρεση μελών χωρίς πρόσβαση; Ακολουθούν ID χρηστών και συνομιλιών. Επιλέχθηκαν :count εγγραφές, έως 10.',
     'pa_cleaned' => 'Ολοκληρώθηκαν :count από :total. Παραλείφθηκαν μέλη με νέα πρόσβαση.',
     'pa_check' => 'Νέος έλεγχος',
+    'ai_support_intro' => "🤖 Jogos AI Support\n\nAsk any question about connecting your bot, configuring products, tariffs, payment systems, channels, or broadcasts — I'll guide you step by step.\n\nJust send your question here.",
+    'ai_support_reset' => "🗑 Conversation context cleared.\n\nSend a new question — I'm ready to help.",
+    'ai_support_error' => '⚠️ AI assistant is temporarily unavailable. Please try again shortly or tap “👨‍💻 Contact operator”.',
+    'btn_ai_reset' => '🗑 New chat',
+    'btn_ai_human' => '👨‍💻 Contact operator',
 ];

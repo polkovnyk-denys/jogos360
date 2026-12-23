@@ -8,6 +8,7 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use DateTimeZone;
+use Illuminate\Support\Facades\Cache;
 use PDO;
 
 trait AuthorAccount
@@ -38,13 +39,16 @@ trait AuthorAccount
 
     private function sellerKeyboard(int $user): array
     {
-        $fourth = $this->platformAdmin($user) ? 'kb_admin' : 'kb_support';
+        $rows = [
+            [['text' => $this->authorUi($user, 'kb_projects')], ['text' => $this->authorUi($user, 'kb_training')]],
+            [['text' => $this->authorUi($user, 'kb_account')], ['text' => $this->authorUi($user, 'kb_support')]],
+        ];
+        if ($this->platformAdmin($user)) {
+            $rows[] = [['text' => $this->authorUi($user, 'kb_admin')]];
+        }
 
         return [
-            'keyboard' => [
-                [['text' => $this->authorUi($user, 'kb_projects')], ['text' => $this->authorUi($user, 'kb_training')]],
-                [['text' => $this->authorUi($user, 'kb_account')], ['text' => $this->authorUi($user, $fourth)]],
-            ],
+            'keyboard' => $rows,
             'resize_keyboard' => true,
             'is_persistent' => true,
         ];
@@ -374,13 +378,16 @@ trait AuthorAccount
 
             return true;
         }
+        if ($state === 'ai_support') {
+            return $this->handleAiSupportMessage($user, $text);
+        }
 
         return false;
     }
 
     private function isAccountCallbackData(string $data): bool
     {
-        return in_array($data, ['acc_home', 'acc_lang', 'acc_tz', 'acc_tz_input', 'acc_email', 'acc_api', 'acc_api_gen', 'acc_api_revoke', 'acc_training', 'acc_support'], true)
+        return in_array($data, ['acc_home', 'acc_lang', 'acc_tz', 'acc_tz_input', 'acc_email', 'acc_api', 'acc_api_gen', 'acc_api_revoke', 'acc_training', 'acc_support', 'acc_ai_reset', 'acc_support_human'], true)
             || str_starts_with($data, 'acc_lang_set:') || str_starts_with($data, 'acc_start_lang:') || str_starts_with($data, 'acc_tz_set:');
     }
 
@@ -422,6 +429,10 @@ trait AuthorAccount
                 $this->showTraining($user);
             } elseif ($data === 'acc_support') {
                 $this->openSellerSupport($user, $callback);
+            } elseif ($data === 'acc_ai_reset') {
+                $this->resetAiSupport($user);
+            } elseif ($data === 'acc_support_human') {
+                $this->openHumanSellerSupport($user, $callback);
             }
 
             return true;
@@ -431,6 +442,64 @@ trait AuthorAccount
     }
 
     private function openSellerSupport(int $user, ?array $callback = null, ?array $originalUpdate = null): void
+    {
+        if (! AiSupportService::isConfigured()) {
+            $this->openHumanSellerSupport($user, $callback, $originalUpdate);
+
+            return;
+        }
+        $this->query('DELETE FROM bot_announcement_drafts WHERE author_id = ?', [$user]);
+        $this->select($user, null);
+        $this->setAuthorInputState($user, 'ai_support');
+        $this->send($user, $this->authorUi($user, 'ai_support_intro'), $this->aiSupportButtons($user));
+    }
+
+    private function resetAiSupport(int $user): void
+    {
+        Cache::forget("bot:ai_support:{$user}");
+        $this->setAuthorInputState($user, 'ai_support');
+        $this->send($user, $this->authorUi($user, 'ai_support_reset'), $this->aiSupportButtons($user));
+    }
+
+    private function handleAiSupportMessage(int $user, string $text): bool
+    {
+        $question = trim($text);
+        if ($question === '') {
+            return true;
+        }
+        $cacheKey = "bot:ai_support:{$user}";
+        $history = Cache::get($cacheKey, []);
+        if (! is_array($history)) {
+            $history = [];
+        }
+        $result = AiSupportService::ask($question, $this->authorLocale($user), $history);
+        $buttons = $this->aiSupportButtons($user);
+        if (! ($result['ok'] ?? false)) {
+            $this->send($user, $this->authorUi($user, 'ai_support_error'), $buttons);
+
+            return true;
+        }
+        $answer = (string) $result['text'];
+        $history[] = ['role' => 'user', 'content' => $question];
+        $history[] = ['role' => 'assistant', 'content' => $answer];
+        Cache::put($cacheKey, array_slice($history, -12), 3600);
+        $this->send($user, $answer, $buttons);
+
+        return true;
+    }
+
+    private function aiSupportButtons(int $user): array
+    {
+        return [
+            [
+                ['text' => $this->authorUi($user, 'btn_ai_reset'), 'callback_data' => 'acc_ai_reset'],
+                ['text' => $this->authorUi($user, 'btn_ai_human'), 'callback_data' => 'acc_support_human'],
+            ],
+            [['text' => $this->authorUi($user, 'kb_projects'), 'callback_data' => 'projects:0']],
+        ];
+    }
+
+    private function openHumanSellerSupport(int $user, ?array $callback = null, ?array $originalUpdate = null): void
     {
         $update = $originalUpdate ?? [
             'update_id' => $callback ? -abs((int) crc32((string) $callback['id'])) : random_int(1000000, 999999999),

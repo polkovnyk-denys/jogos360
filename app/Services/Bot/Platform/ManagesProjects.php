@@ -690,6 +690,7 @@ trait ManagesProjects
             ],
             [
                 ['text' => $this->authorUi($admin, 'btn_main_bot_studio'), 'callback_data' => 'admin_main_bot'],
+                ['text' => $this->authorUi($admin, 'btn_payment_systems'), 'callback_data' => 'admin_payment_systems'],
             ],
         ];
 

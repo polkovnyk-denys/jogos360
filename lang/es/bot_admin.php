@@ -989,4 +989,9 @@ return [
     'pa_purge_preview' => '¿Expulsar a los miembros sin acceso? Estos son los ID de usuario y de chat. Selección de :count registros, hasta 10 por vez.',
     'pa_cleaned' => 'Procesados :count de :total. Se omitió a quienes recuperaron el acceso.',
     'pa_check' => 'Volver a comprobar',
+    'ai_support_intro' => "🤖 Soporte IA de Jogos\n\nHaz cualquier pregunta sobre conectar tu bot, productos, tarifas, pagos, canales o difusiones — te guiaré paso a paso.\n\nEscribe tu pregunta aquí.",
+    'ai_support_reset' => "🗑 Contexto de conversación borrado.\n\nEnvía una nueva pregunta.",
+    'ai_support_error' => '⚠️ El asistente IA no está disponible temporalmente. Inténtalo más tarde o pulsa «👨‍💻 Escribir al operador».',
+    'btn_ai_reset' => '🗑 Nuevo chat',
+    'btn_ai_human' => '👨‍💻 Escribir al operador',
 ];

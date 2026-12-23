@@ -989,4 +989,9 @@ return [
     'pa_purge_preview' => 'Remove members without access? User and chat IDs are listed below. Selected :count entries, up to 10 at a time.',
     'pa_cleaned' => 'Processed :count of :total. Members with restored access were skipped.',
     'pa_check' => 'Check again',
+    'ai_support_intro' => "🤖 Jogos AI Support\n\nAsk any question about connecting your bot, configuring products, tariffs, payment systems, channels, or broadcasts — I'll guide you step by step.\n\nJust send your question here.",
+    'ai_support_reset' => "🗑 Conversation context cleared.\n\nSend a new question — I'm ready to help.",
+    'ai_support_error' => '⚠️ AI assistant is temporarily unavailable. Please try again shortly or tap “👨‍💻 Contact operator”.',
+    'btn_ai_reset' => '🗑 New chat',
+    'btn_ai_human' => '👨‍💻 Contact operator',
 ];

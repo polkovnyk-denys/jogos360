@@ -989,4 +989,9 @@ return [
     'pa_purge_preview' => 'ដកសមាជិកដែលគ្មានសិទ្ធិ? ខាងក្រោមគឺ ID អ្នកប្រើនិងក្រុម។ បានជ្រើស :count ធាតុ អតិបរមា 10។',
     'pa_cleaned' => 'បានដំណើរការ :count ក្នុងចំណោម :total។ បានរំលងសមាជិកដែលទទួលបានសិទ្ធិវិញ។',
     'pa_check' => 'ពិនិត្យម្ដងទៀត',
+    'ai_support_intro' => "🤖 Jogos AI Support\n\nAsk any question about connecting your bot, configuring products, tariffs, payment systems, channels, or broadcasts — I'll guide you step by step.\n\nJust send your question here.",
+    'ai_support_reset' => "🗑 Conversation context cleared.\n\nSend a new question — I'm ready to help.",
+    'ai_support_error' => '⚠️ AI assistant is temporarily unavailable. Please try again shortly or tap “👨‍💻 Contact operator”.',
+    'btn_ai_reset' => '🗑 New chat',
+    'btn_ai_human' => '👨‍💻 Contact operator',
 ];

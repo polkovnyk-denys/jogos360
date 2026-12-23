@@ -989,4 +989,9 @@ return [
     'pa_purge_preview' => 'Usunąć osoby bez dostępu? Poniżej ID osób i czatów. Wybrano :count wpisów, maksymalnie 10.',
     'pa_cleaned' => 'Przetworzono :count z :total. Pominięto osoby z przywróconym dostępem.',
     'pa_check' => 'Sprawdź ponownie',
+    'ai_support_intro' => "🤖 Wsparcie AI Jogos\n\nZadaj dowolne pytanie o podłączenie bota, produkty, plany, płatności, kanały lub wysyłki — pomogę krok po kroku.\n\nPo prostu napisz pytanie na czacie.",
+    'ai_support_reset' => "🗑 Kontekst rozmowy wyczyszczony.\n\nNapisz nowe pytanie.",
+    'ai_support_error' => '⚠️ Asystent AI jest chwilowo niedostępny. Spróbuj ponownie później lub kliknij «👨‍💻 Napisz do operatora».',
+    'btn_ai_reset' => '🗑 Nowa rozmowa',
+    'btn_ai_human' => '👨‍💻 Napisz do operatora',
 ];
