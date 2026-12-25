@@ -40,8 +40,7 @@ trait AuthorAccount
     {
         $rows = [
             [['text' => $this->authorUi($user, 'kb_projects')], ['text' => $this->authorUi($user, 'kb_training')]],
-            [['text' => $this->authorUi($user, 'kb_account')], ['text' => $this->authorUi($user, 'kb_balance')]],
-            [['text' => $this->authorUi($user, 'kb_support')]],
+            [['text' => $this->authorUi($user, 'kb_account')], ['text' => $this->authorUi($user, 'kb_support')]],
         ];
         if ($this->platformAdmin($user)) {
             $rows[] = [['text' => $this->authorUi($user, 'kb_admin')]];

@@ -164,8 +164,7 @@ trait PlatformWalletUi
         $buttons = [
             [['text' => $this->authorUi($user, 'btn_wal_add_funds'), 'callback_data' => 'wal_add']],
             [['text' => $this->authorUi($user, 'btn_wal_history'), 'callback_data' => 'wal_tx:1']],
-            [['text' => $this->authorUi($user, 'btn_wal_manage_sub'), 'callback_data' => 'acc_subscription']],
-            [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_home']],
+            [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_subscription']],
         ];
         $this->send($user, $text, $buttons);
     }
