@@ -92,7 +92,7 @@ trait PlatformBilling
         $this->setAuthorInputState($user, null);
         $summary = RevenueLimitService::usageSummary($user);
         $plan = $summary['plan'];
-        $planName = (string) ($plan['name'] ?? 'Launch');
+        $planName = (string) ($plan['name'] ?? 'Free');
         $volume = RevenueLimitService::formatUsd((int) $summary['revenue_cents']);
         $resetDate = (new DateTimeImmutable('@'.(int) $summary['reset_at']))->setTimezone(new DateTimeZone('UTC'))->format('F j');
 

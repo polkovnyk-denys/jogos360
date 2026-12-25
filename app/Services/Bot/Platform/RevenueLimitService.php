@@ -25,7 +25,7 @@ final class RevenueLimitService
 {
     public const DEFAULT_RESERVATION_TTL = 3600;
 
-    public const DEFAULT_PLAN_SLUG = 'launch';
+    public const DEFAULT_PLAN_SLUG = 'free';
 
     /** Calculate calendar month end matching activation day (e.g. Jan 15 -> Feb 15). */
     public static function addOneBillingMonth(int $timestamp): int

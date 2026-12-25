@@ -79,12 +79,12 @@ final class RevenueLimitsTest extends TestCase
     {
         $plans = RevenueLimitService::plans();
         $this->assertCount(4, $plans);
-        $this->assertSame(['Launch', 'Creator', 'Scale', 'Unlimited'], array_column($plans, 'name'));
+        $this->assertSame(['Free', 'Creator', 'Scale', 'Unlimited'], array_column($plans, 'name'));
         $this->assertSame([900, 1900, 2900, 4900], array_map('intval', array_column($plans, 'monthly_price_cents')));
         $this->assertSame([5000, 20000, 60000, 0], array_map(fn ($v) => (int) ($v ?? 0), array_column($plans, 'monthly_revenue_limit_cents')));
 
         $kb = SupportKnowledgeBase::compose('тарифы и лимиты');
-        $this->assertStringContainsString('Launch', $kb);
+        $this->assertStringContainsString('Free', $kb);
         $this->assertStringContainsString('$9', $kb);
         $this->assertStringContainsString('$50', $kb);
         $this->assertStringContainsString('Unlimited', $kb);
@@ -193,15 +193,15 @@ final class RevenueLimitsTest extends TestCase
         $this->assertTrue($summary['can_accept_payments']);
         $this->assertNull($summary['period']['notified_70_at']);
 
-        // Schedule downgrade back to Launch -> current Creator limit stays active until Feb 15
-        $launch = RevenueLimitService::planBySlug('launch');
-        RevenueLimitService::scheduleDowngrade($this->owner, (int) $launch['id'], $this->owner, 'Downgrade', $jan15);
+        // Schedule downgrade back to Free -> current Creator limit stays active until Feb 15
+        $free = RevenueLimitService::planBySlug('free');
+        RevenueLimitService::scheduleDowngrade($this->owner, (int) $free['id'], $this->owner, 'Downgrade', $jan15);
         $this->assertSame(20000, RevenueLimitService::usageSummary($this->owner, $jan15)['limit_cents']);
 
-        // Rollover to Feb 15 -> period resets to $0, scheduled downgrade to Launch applies!
+        // Rollover to Feb 15 -> period resets to $0, scheduled downgrade to Free applies!
         $feb15 = (new DateTimeImmutable('2026-02-15 12:00:00', new DateTimeZone('UTC')))->getTimestamp();
         $rolled = RevenueLimitService::usageSummary($this->owner, $feb15);
-        $this->assertSame('Launch', $rolled['plan']['name']);
+        $this->assertSame('Free', $rolled['plan']['name']);
         $this->assertSame(0, $rolled['revenue_cents']);
         $this->assertSame(5000, $rolled['limit_cents']);
         // Previous period history preserved
@@ -262,7 +262,7 @@ final class RevenueLimitsTest extends TestCase
         ], $headers)->assertNoContent();
 
         $text = implode("\n", $this->sentMessagesTo($this->owner));
-        $this->assertStringContainsString('Launch', $text);
+        $this->assertStringContainsString('Ваш тариф: Free', $text);
         $this->assertStringContainsString('$25.00 / $50.00', $text);
         $this->assertStringContainsString('50.0%', $text);
     }
