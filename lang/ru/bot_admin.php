@@ -1067,7 +1067,7 @@ return [
 
     // Jogos Balance (internal wallet)
     'kb_balance' => "💳 Баланс",
-    'wal_home' => "💳 Jogos Balance\n\nДоступный баланс: :balance\n\nТекущий тариф: :plan\nСтоимость подписки: :price/мес\nСледующий платёж: :next\nАвтопродление: :auto",
+    'wal_home' => "💳 Баланс\n\nДоступный баланс: :balance\n\nТекущий тариф: :plan\nСтоимость подписки: :price/мес\nСледующий платёж: :next\nАвтопродление: :auto",
     'wal_enabled' => "Включено",
     'wal_disabled' => "Отключено",
     'wal_debt_warning' => "⚠️ Задолженность по балансу: :debt. Платные функции приостановлены до погашения.",
@@ -1079,7 +1079,7 @@ return [
     'btn_wal_autorenew_on' => "🔁 Включить автопродление",
     'btn_wal_autorenew_off' => "⏸ Отключить автопродление",
     'btn_wal_confirm_upgrade' => "✅ Подтвердить переход",
-    'wal_add_title' => "➕ Пополнение Jogos Balance\n\nВыберите сумму (минимум :min):",
+    'wal_add_title' => "➕ Пополнение баланса\n\nВыберите сумму (минимум :min):",
     'wal_custom_prompt' => "Введите сумму пополнения в USD (от :min до :max):",
     'wal_custom_invalid' => "Неверная сумма. Введите число от :min до :max.",
     'wal_choose_provider' => "Выберите способ оплаты для :amount:",
@@ -1095,4 +1095,8 @@ return [
     'wal_history_empty' => "Операций пока нет.",
     'wal_upgrade_preview' => "⬆️ Подтверждение повышения тарифа\n\nТекущий тариф: :from\nНовый тариф: :to\nДоплата (пропорционально): :cost\nТекущий баланс: :balance\nБаланс после оплаты: :after\nСледующее списание: :next",
     'wal_upgrade_insufficient' => "⚠️ Недостаточно средств для повышения тарифа. Пополните баланс.",
+    'rev_plan_current_badge' => " (текущий)",
+    'rev_plan_price_label' => "Стоимость",
+    'rev_plan_limit_label' => "Лимит оборота",
+    'rev_per_month' => "/мес",
 ];

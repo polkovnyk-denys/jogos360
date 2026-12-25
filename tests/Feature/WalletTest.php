@@ -250,7 +250,8 @@ final class WalletTest extends TestCase
         ], $headers)->assertNoContent();
 
         $text = implode("\n", $this->sentTo($this->owner));
-        $this->assertStringContainsString('Jogos Balance', $text);
+        $this->assertStringContainsString('Balance', $text);
+        $this->assertStringNotContainsString('Jogos Balance', $text);
         $this->assertStringContainsString('$42.00', $text);
     }
 }

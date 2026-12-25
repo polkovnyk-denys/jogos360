@@ -1058,7 +1058,7 @@ return [
 
     // Jogos Balance (internal wallet)
     'kb_balance' => "💳 Balance",
-    'wal_home' => "💳 Jogos Balance\n\nAvailable balance: :balance\n\nCurrent plan: :plan\nMonthly subscription: :price\nNext payment: :next\nAuto-renewal: :auto",
+    'wal_home' => "💳 Balance\n\nAvailable balance: :balance\n\nCurrent plan: :plan\nMonthly subscription: :price\nNext payment: :next\nAuto-renewal: :auto",
     'wal_enabled' => "Enabled",
     'wal_disabled' => "Disabled",
     'wal_debt_warning' => "⚠️ Outstanding balance debt: :debt. Paid features are paused until it is covered.",
@@ -1070,7 +1070,7 @@ return [
     'btn_wal_autorenew_on' => "🔁 Enable auto-renewal",
     'btn_wal_autorenew_off' => "⏸ Disable auto-renewal",
     'btn_wal_confirm_upgrade' => "✅ Confirm upgrade",
-    'wal_add_title' => "➕ Add funds to Jogos Balance\n\nSelect an amount (minimum :min):",
+    'wal_add_title' => "➕ Add funds to Balance\n\nSelect an amount (minimum :min):",
     'wal_custom_prompt' => "Enter top-up amount in USD (min :min, max :max):",
     'wal_custom_invalid' => "Invalid amount. Enter a value between :min and :max.",
     'wal_choose_provider' => "Select a payment method for :amount:",
@@ -1086,4 +1086,8 @@ return [
     'wal_history_empty' => "No transactions yet.",
     'wal_upgrade_preview' => "⬆️ Upgrade confirmation\n\nCurrent plan: :from\nNew plan: :to\nUpgrade cost (prorated): :cost\nCurrent balance: :balance\nBalance after payment: :after\nNext billing date: :next",
     'wal_upgrade_insufficient' => "⚠️ Insufficient balance to upgrade. Please top up your balance first.",
+    'rev_plan_current_badge' => " (current)",
+    'rev_plan_price_label' => "Price",
+    'rev_plan_limit_label' => "Monthly limit",
+    'rev_per_month' => "/mo",
 ];

@@ -161,7 +161,21 @@ trait PlatformBilling
             [['text' => $this->authorUi($user, (int) $sub['auto_renew'] === 1 ? 'btn_wal_autorenew_off' : 'btn_wal_autorenew_on'), 'callback_data' => 'wal_autorenew_toggle']],
             [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_home']],
         ];
-        $this->send($user, $text, $buttons);
+        $entities = \App\Services\Bot\Telegram\TelegramApi::boldHeadingEntities($text);
+        $balanceHeading = $this->authorUi($user, 'kb_balance');
+        $pos = strpos($text, $balanceHeading);
+        if ($pos !== false) {
+            $utf16Offset = intdiv(strlen(mb_convert_encoding(substr($text, 0, $pos), 'UTF-16LE', 'UTF-8')), 2);
+            $utf16Length = intdiv(strlen(mb_convert_encoding($balanceHeading, 'UTF-16LE', 'UTF-8')), 2);
+            $entities[] = ['type' => 'bold', 'offset' => $utf16Offset, 'length' => $utf16Length];
+        }
+        ($this->controller)('sendMessage', [
+            'chat_id' => $user,
+            'text' => $text,
+            'link_preview_options' => ['is_disabled' => true],
+            'reply_markup' => ['inline_keyboard' => $buttons],
+            'entities' => $entities,
+        ]);
     }
 
     private function showPlanSelector(int $user): void
@@ -170,26 +184,49 @@ trait PlatformBilling
         $currentPlan = $summary['plan'];
         $currentPrice = (int) ($currentPlan['monthly_price_cents'] ?? 0);
         $currentId = (int) ($currentPlan['id'] ?? 0);
+        $perMonth = $this->authorUi($user, 'rev_per_month');
+        $priceLabel = $this->authorUi($user, 'rev_plan_price_label');
+        $limitLabel = $this->authorUi($user, 'rev_plan_limit_label');
+        $currentBadge = $this->authorUi($user, 'rev_plan_current_badge');
 
-        $lines = [$this->authorUi($user, 'rev_plans_title')];
+        $blocks = [$this->authorUi($user, 'rev_plans_title')];
         $buttons = [];
+        $boldPlanHeaders = [];
         foreach (RevenueLimitService::plans(true) as $plan) {
             $pid = (int) $plan['id'];
-            $price = RevenueLimitService::formatUsdShort((int) $plan['monthly_price_cents']);
+            $price = RevenueLimitService::formatUsdShort((int) $plan['monthly_price_cents']).$perMonth;
             $limitText = (int) $plan['is_unlimited'] === 1 || $plan['monthly_revenue_limit_cents'] === null
                 ? $this->authorUi($user, 'rev_unlimited_label')
-                : RevenueLimitService::formatUsdShort((int) $plan['monthly_revenue_limit_cents']).'/mo';
-            $marker = $pid === $currentId ? '● ' : '';
-            $lines[] = "{$marker}{$plan['name']} — {$price}/mo · {$limitText}";
-            if ($pid === $currentId) {
+                : RevenueLimitService::formatUsdShort((int) $plan['monthly_revenue_limit_cents']).$perMonth;
+            $isCurrent = $pid === $currentId;
+            $header = ($isCurrent ? '● ' : '').$plan['name'].($isCurrent ? $currentBadge : '');
+            $boldPlanHeaders[] = $header;
+            $blocks[] = "{$header}\n{$priceLabel}: {$price}\n{$limitLabel}: {$limitText}";
+            if ($isCurrent) {
                 continue;
             }
             $isUpgrade = (int) $plan['monthly_price_cents'] >= $currentPrice;
-            $label = ($isUpgrade ? '⬆️ ' : '⬇️ ')."{$plan['name']} ({$price}/mo)";
+            $label = ($isUpgrade ? '⬆️ ' : '⬇️ ')."{$plan['name']} ({$price})";
             $buttons[] = [['text' => $label, 'callback_data' => ($isUpgrade ? 'wal_up_preview:' : 'rev_plan_down:').$pid]];
         }
         $buttons[] = [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_subscription']];
-        $this->send($user, implode("\n\n", [$lines[0], implode("\n", array_slice($lines, 1))]), $buttons);
+        $text = implode("\n\n", $blocks);
+        $entities = \App\Services\Bot\Telegram\TelegramApi::boldHeadingEntities($text);
+        foreach ($boldPlanHeaders as $header) {
+            $pos = strpos($text, $header);
+            if ($pos !== false) {
+                $utf16Offset = intdiv(strlen(mb_convert_encoding(substr($text, 0, $pos), 'UTF-16LE', 'UTF-8')), 2);
+                $utf16Length = intdiv(strlen(mb_convert_encoding($header, 'UTF-16LE', 'UTF-8')), 2);
+                $entities[] = ['type' => 'bold', 'offset' => $utf16Offset, 'length' => $utf16Length];
+            }
+        }
+        ($this->controller)('sendMessage', [
+            'chat_id' => $user,
+            'text' => $text,
+            'link_preview_options' => ['is_disabled' => true],
+            'reply_markup' => ['inline_keyboard' => $buttons],
+            'entities' => $entities,
+        ]);
     }
 
     // ───────────────────────── Platform Admin Billing ─────────────────────────

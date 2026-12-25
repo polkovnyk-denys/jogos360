@@ -1053,7 +1053,7 @@ return [
     'rev_sub_limited' => "Your plan: :plan\n\nMonthly sales volume\n:volume / :limit\n\n:bar\n\nRemaining volume: :remaining\nNext reset: :reset",
     'rev_sub_unlimited' => "Your plan: :plan\n\nMonthly sales volume\n:volume\n\nUnlimited sales volume",
     'rev_pending_downgrade_note' => "Scheduled change: :plan from :date.",
-    'rev_plans_title' => "💳 Platform plans (USD / month)",
+    'rev_plans_title' => "💳 Πακέτα πλατφόρμας (USD / μήνα)",
     'rev_upgraded_confirm' => "✅ Your plan has been upgraded to :plan (:price/mo). Accumulated sales volume for the current period is preserved.",
     'rev_downgrade_scheduled' => "ℹ️ Downgrade to :plan is scheduled for :date. Your current plan and limit remain active until then.",
     'rev_notify_70' => "📊 You have used 70% of your monthly sales limit.\n\nCurrent volume: :current of :limit.\n\nYou can increase your limit by upgrading to the next plan.",
@@ -1066,8 +1066,8 @@ return [
     'rev_admin_limit_prompt' => "Send the new monthly USD limit for user :user (e.g. 350 or 350.00).",
 
     // Jogos Balance (internal wallet)
-    'kb_balance' => "💳 Balance",
-    'wal_home' => "💳 Jogos Balance\n\nAvailable balance: :balance\n\nCurrent plan: :plan\nMonthly subscription: :price\nNext payment: :next\nAuto-renewal: :auto",
+    'kb_balance' => "💳 Υπόλοιπο",
+    'wal_home' => "💳 Υπόλοιπο\n\nAvailable balance: :balance\n\nCurrent plan: :plan\nMonthly subscription: :price\nNext payment: :next\nAuto-renewal: :auto",
     'wal_enabled' => "Enabled",
     'wal_disabled' => "Disabled",
     'wal_debt_warning' => "⚠️ Outstanding balance debt: :debt. Paid features are paused until it is covered.",
@@ -1079,7 +1079,7 @@ return [
     'btn_wal_autorenew_on' => "🔁 Enable auto-renewal",
     'btn_wal_autorenew_off' => "⏸ Disable auto-renewal",
     'btn_wal_confirm_upgrade' => "✅ Confirm upgrade",
-    'wal_add_title' => "➕ Add funds to Jogos Balance\n\nSelect an amount (minimum :min):",
+    'wal_add_title' => "➕ Προσθήκη χρημάτων στο υπόλοιπο\n\nSelect an amount (minimum :min):",
     'wal_custom_prompt' => "Enter top-up amount in USD (min :min, max :max):",
     'wal_custom_invalid' => "Invalid amount. Enter a value between :min and :max.",
     'wal_choose_provider' => "Select a payment method for :amount:",
@@ -1095,4 +1095,8 @@ return [
     'wal_history_empty' => "No transactions yet.",
     'wal_upgrade_preview' => "⬆️ Upgrade confirmation\n\nCurrent plan: :from\nNew plan: :to\nUpgrade cost (prorated): :cost\nCurrent balance: :balance\nBalance after payment: :after\nNext billing date: :next",
     'wal_upgrade_insufficient' => "⚠️ Insufficient balance to upgrade. Please top up your balance first.",
+    'rev_plan_current_badge' => " (τρέχον)",
+    'rev_plan_price_label' => "Τιμή",
+    'rev_plan_limit_label' => "Μηνιαίο όριο",
+    'rev_per_month' => "/μήνα",
 ];

@@ -1044,7 +1044,7 @@ return [
     'rev_sub_limited' => "Ваш тариф: :plan\n\nМісячний оборот продажів\n:volume / :limit\n\n:bar\n\nЗалишилось: :remaining\nОновлення ліміту: :reset",
     'rev_sub_unlimited' => "Ваш тариф: :plan\n\nМісячний оборот продажів\n:volume\n\nБезлімітний оборот продажів",
     'rev_pending_downgrade_note' => "Scheduled change: :plan from :date.",
-    'rev_plans_title' => "💳 Platform plans (USD / month)",
+    'rev_plans_title' => "💳 Тарифи платформи (USD / місяць)",
     'rev_upgraded_confirm' => "✅ Your plan has been upgraded to :plan (:price/mo). Accumulated sales volume for the current period is preserved.",
     'rev_downgrade_scheduled' => "ℹ️ Downgrade to :plan is scheduled for :date. Your current plan and limit remain active until then.",
     'rev_notify_70' => "📊 Ви використали 70% місячного ліміту продажів.\n\nПоточний оборот: :current з :limit.\n\nЗа потреби ви можете збільшити ліміт, перейшовши на наступний тариф.",
@@ -1058,7 +1058,7 @@ return [
 
     // Jogos Balance (internal wallet)
     'kb_balance' => "💳 Баланс",
-    'wal_home' => "💳 Jogos Balance\n\nДоступний баланс: :balance\n\nПоточний тариф: :plan\nВартість підписки: :price/міс\nНаступний платіж: :next\nАвтопродовження: :auto",
+    'wal_home' => "💳 Баланс\n\nДоступний баланс: :balance\n\nПоточний тариф: :plan\nВартість підписки: :price/міс\nНаступний платіж: :next\nАвтопродовження: :auto",
     'wal_enabled' => "Увімкнено",
     'wal_disabled' => "Вимкнено",
     'wal_debt_warning' => "⚠️ Outstanding balance debt: :debt. Paid features are paused until it is covered.",
@@ -1070,7 +1070,7 @@ return [
     'btn_wal_autorenew_on' => "🔁 Увімкнути автопродовження",
     'btn_wal_autorenew_off' => "⏸ Вимкнути автопродовження",
     'btn_wal_confirm_upgrade' => "✅ Підтвердити перехід",
-    'wal_add_title' => "➕ Add funds to Jogos Balance\n\nSelect an amount (minimum :min):",
+    'wal_add_title' => "➕ Поповнення балансу\n\nSelect an amount (minimum :min):",
     'wal_custom_prompt' => "Enter top-up amount in USD (min :min, max :max):",
     'wal_custom_invalid' => "Invalid amount. Enter a value between :min and :max.",
     'wal_choose_provider' => "Select a payment method for :amount:",
@@ -1086,4 +1086,8 @@ return [
     'wal_history_empty' => "No transactions yet.",
     'wal_upgrade_preview' => "⬆️ Upgrade confirmation\n\nCurrent plan: :from\nNew plan: :to\nUpgrade cost (prorated): :cost\nCurrent balance: :balance\nBalance after payment: :after\nNext billing date: :next",
     'wal_upgrade_insufficient' => "⚠️ Insufficient balance to upgrade. Please top up your balance first.",
+    'rev_plan_current_badge' => " (поточний)",
+    'rev_plan_price_label' => "Вартість",
+    'rev_plan_limit_label' => "Ліміт обороту",
+    'rev_per_month' => "/міс",
 ];
