@@ -131,42 +131,7 @@ trait PlatformWalletUi
 
     private function showWalletHome(int $user): void
     {
-        $this->select($user, null);
-        $this->setAuthorInputState($user, null);
-        $wallet = WalletService::ensureWallet($user);
-        $balance = (int) $wallet['balance_minor'];
-        $debt = (int) $wallet['debt_minor'];
-        $sub = RevenueLimitService::ensureSubscription($user);
-        $plan = RevenueLimitService::planById((int) $sub['plan_id']);
-        $planName = (string) ($plan['name'] ?? 'Free');
-        $price = (int) ($plan['monthly_price_cents'] ?? 0);
-        $nextDate = (new DateTimeImmutable('@'.(int) $sub['period_end']))->setTimezone(new DateTimeZone('UTC'))->format('F j, Y');
-        $autoText = (int) $sub['auto_renew'] === 1
-            ? $this->authorUi($user, 'wal_enabled')
-            : $this->authorUi($user, 'wal_disabled');
-
-        $text = $this->authorUi($user, 'wal_home', [
-            'balance' => RevenueLimitService::formatUsd($balance),
-            'plan' => $planName,
-            'price' => RevenueLimitService::formatUsd($price),
-            'next' => $nextDate,
-            'auto' => $autoText,
-        ]);
-
-        if ($debt > 0) {
-            $text .= "\n\n".$this->authorUi($user, 'wal_debt_warning', ['debt' => RevenueLimitService::formatUsd($debt)]);
-        } elseif ($balance < $price && (int) $sub['auto_renew'] === 1) {
-            $text .= "\n\n".$this->authorUi($user, 'wal_shortfall_warning', [
-                'required' => RevenueLimitService::formatUsd($price - $balance),
-            ]);
-        }
-
-        $buttons = [
-            [['text' => $this->authorUi($user, 'btn_wal_add_funds'), 'callback_data' => 'wal_add']],
-            [['text' => $this->authorUi($user, 'btn_wal_history'), 'callback_data' => 'wal_tx:1']],
-            [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_subscription']],
-        ];
-        $this->send($user, $text, $buttons);
+        $this->showSubscription($user);
     }
 
     private function showWalletAddFunds(int $user): void

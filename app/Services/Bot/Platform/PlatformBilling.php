@@ -125,10 +125,40 @@ trait PlatformBilling
             ]);
         }
 
+        // Inline Jogos Balance block to avoid an extra navigation level.
+        $wallet = WalletService::ensureWallet($user);
+        $balance = (int) $wallet['balance_minor'];
+        $debt = (int) $wallet['debt_minor'];
+        $sub = $summary['subscription'];
+        $price = (int) ($plan['monthly_price_cents'] ?? 0);
+        $nextDate = (new DateTimeImmutable('@'.(int) $sub['period_end']))->setTimezone(new DateTimeZone('UTC'))->format('F j, Y');
+        $autoText = (int) $sub['auto_renew'] === 1
+            ? $this->authorUi($user, 'wal_enabled')
+            : $this->authorUi($user, 'wal_disabled');
+
+        $text .= "\n\n".$this->authorUi($user, 'wal_home', [
+            'balance' => RevenueLimitService::formatUsd($balance),
+            'plan' => $planName,
+            'price' => RevenueLimitService::formatUsd($price),
+            'next' => $nextDate,
+            'auto' => $autoText,
+        ]);
+
+        if ($debt > 0) {
+            $text .= "\n\n".$this->authorUi($user, 'wal_debt_warning', ['debt' => RevenueLimitService::formatUsd($debt)]);
+        } elseif ($balance < $price && (int) $sub['auto_renew'] === 1) {
+            $text .= "\n\n".$this->authorUi($user, 'wal_shortfall_warning', [
+                'required' => RevenueLimitService::formatUsd($price - $balance),
+            ]);
+        }
+
         $buttons = [
             [['text' => $this->authorUi($user, 'btn_rev_upgrade'), 'callback_data' => 'rev_upgrade']],
-            [['text' => $this->authorUi($user, (int) $summary['subscription']['auto_renew'] === 1 ? 'btn_wal_autorenew_off' : 'btn_wal_autorenew_on'), 'callback_data' => 'wal_autorenew_toggle']],
-            [['text' => $this->authorUi($user, 'kb_balance'), 'callback_data' => 'wal_home']],
+            [
+                ['text' => $this->authorUi($user, 'btn_wal_add_funds'), 'callback_data' => 'wal_add'],
+                ['text' => $this->authorUi($user, 'btn_wal_history'), 'callback_data' => 'wal_tx:1'],
+            ],
+            [['text' => $this->authorUi($user, (int) $sub['auto_renew'] === 1 ? 'btn_wal_autorenew_off' : 'btn_wal_autorenew_on'), 'callback_data' => 'wal_autorenew_toggle']],
             [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_home']],
         ];
         $this->send($user, $text, $buttons);
