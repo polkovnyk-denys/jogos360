@@ -21,6 +21,7 @@ final class ProjectsManager
     use HybridSupport;
     use ManagesProjects;
     use PlatformBilling;
+    use PlatformWalletUi;
 
     public function __construct(
         private readonly StoreDatabase $database,
@@ -43,6 +44,7 @@ final class ProjectsManager
         $this->deliverAnnouncements();
         $this->supTick();
         RevenueLimitService::releaseExpiredReservations();
+        WalletService::processDueRenewals();
         if (! $this->enabled()) {
             return;
         }
@@ -121,6 +123,7 @@ final class ProjectsManager
             || preg_match('/^projects(?::([0-9]{1,6}))?$/D', $data) === 1
             || $this->isAccountCallbackData($data)
             || $this->isBillingCallback($data)
+            || $this->isWalletCallback($data)
             || str_starts_with($data, 'sup_ok:')
             || str_starts_with($data, 'sup_mgr:')
             || ($command === '/start' && $args === '' && $this->hasChosenMainLanguage($user))
@@ -183,7 +186,10 @@ final class ProjectsManager
             if ($callback && $this->handleAdminBillingCallback($user, $data, $callback)) {
                 return true;
             }
-            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && $this->handleAdminBillingInput($user, (string) $previousInputState, $text)) {
+            if ($callback && $this->handleAdminWalletCallback($user, $data, $callback)) {
+                return true;
+            }
+            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && ($this->handleAdminBillingInput($user, (string) $previousInputState, $text) || $this->handleAdminWalletInput($user, (string) $previousInputState, $text))) {
                 return true;
             }
             if (in_array($command, ['/add_author', '/assign_author'], true)) {
@@ -259,6 +265,8 @@ final class ProjectsManager
                 $this->showTraining($user);
             } elseif ($replyAction === 'account') {
                 $this->showAccount($user);
+            } elseif ($replyAction === 'balance') {
+                $this->showWalletHome($user);
             } else {
                 $this->openSellerSupport($user, originalUpdate: $update);
             }
@@ -269,6 +277,9 @@ final class ProjectsManager
             return true;
         }
         if ($callback && $this->handleBillingCallback($user, $data, $callback)) {
+            return true;
+        }
+        if ($callback && $this->handleWalletCallback($user, $data, $callback)) {
             return true;
         }
         if ($callback && $this->handleAccountCallback($user, $data, $callback)) {
@@ -356,6 +367,9 @@ final class ProjectsManager
             }
             if ($this->supRoutesUserMessage($user, $previousInputState)) {
                 return $this->supHandleUserMessage($user, $update, $message);
+            }
+            if (isset($message['text']) && $this->handleWalletInput($user, (string) $previousInputState, $text)) {
+                return true;
             }
             if (isset($message['text']) && $this->handleAuthorInputState($user, $text)) {
                 return true;

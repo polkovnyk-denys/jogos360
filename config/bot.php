@@ -35,4 +35,9 @@ return [
     'ai_support_summary_locale' => env('AI_SUPPORT_SUMMARY_LOCALE', 'ru'),
     'ai_support_image_max_bytes' => (int) env('AI_SUPPORT_IMAGE_MAX_BYTES', 10 * 1024 * 1024),
     'default_plan_slug' => env('DEFAULT_PLAN_SLUG', 'free'),
+    // Platform internal wallet (Jogos Balance) settings
+    'wallet_topup_min_cents' => (int) env('WALLET_TOPUP_MIN_CENTS', 500),
+    'wallet_topup_max_cents' => (int) env('WALLET_TOPUP_MAX_CENTS', 500000),
+    'wallet_grace_days' => (int) env('WALLET_GRACE_DAYS', 3),
+    'wallet_preset_amounts' => [10, 20, 30, 50, 100, 200],
 ];

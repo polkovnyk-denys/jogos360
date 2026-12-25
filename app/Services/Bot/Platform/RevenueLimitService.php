@@ -144,7 +144,10 @@ final class RevenueLimitService
             }
         }
 
-        return self::rolloverPeriodIfNeeded($sub, $now);
+        $sub = self::rolloverPeriodIfNeeded($sub, $now);
+        WalletService::ensureWallet($userId, $now);
+
+        return $sub;
     }
 
     /** Advance billing period when expired, applying any scheduled downgrade and preserving history. */
@@ -385,7 +388,7 @@ final class RevenueLimitService
             }
 
             $sub = self::ensureSubscription($ownerId, $now);
-            if ($sub['status'] !== 'active') {
+            if (! in_array($sub['status'], ['active', 'past_due'], true) || WalletService::getDebt($ownerId) > 0) {
                 return ['allowed' => false, 'reason' => 'inactive_subscription', 'owner_id' => $ownerId, 'usd_cents' => null, 'tx_id' => null];
             }
 
@@ -469,7 +472,7 @@ final class RevenueLimitService
         }
         $now ??= time();
         $sub = self::ensureSubscription($ownerId, $now);
-        if ($sub['status'] !== 'active') {
+        if (! in_array($sub['status'], ['active', 'past_due'], true) || WalletService::getDebt($ownerId) > 0) {
             return ['allowed' => false, 'reason' => 'inactive_subscription'];
         }
         self::releaseExpiredReservations($now);

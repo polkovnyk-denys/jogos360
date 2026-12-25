@@ -127,6 +127,8 @@ trait PlatformBilling
 
         $buttons = [
             [['text' => $this->authorUi($user, 'btn_rev_upgrade'), 'callback_data' => 'rev_upgrade']],
+            [['text' => $this->authorUi($user, (int) $summary['subscription']['auto_renew'] === 1 ? 'btn_wal_autorenew_off' : 'btn_wal_autorenew_on'), 'callback_data' => 'wal_autorenew_toggle']],
+            [['text' => $this->authorUi($user, 'kb_balance'), 'callback_data' => 'wal_home']],
             [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_home']],
         ];
         $this->send($user, $text, $buttons);
@@ -154,7 +156,7 @@ trait PlatformBilling
             }
             $isUpgrade = (int) $plan['monthly_price_cents'] >= $currentPrice;
             $label = ($isUpgrade ? '⬆️ ' : '⬇️ ')."{$plan['name']} ({$price}/mo)";
-            $buttons[] = [['text' => $label, 'callback_data' => ($isUpgrade ? 'rev_plan_up:' : 'rev_plan_down:').$pid]];
+            $buttons[] = [['text' => $label, 'callback_data' => ($isUpgrade ? 'wal_up_preview:' : 'rev_plan_down:').$pid]];
         }
         $buttons[] = [['text' => $this->authorUi($user, 'btn_back'), 'callback_data' => 'acc_subscription']];
         $this->send($user, implode("\n\n", [$lines[0], implode("\n", array_slice($lines, 1))]), $buttons);
@@ -386,14 +388,23 @@ trait PlatformBilling
             $when = (new DateTimeImmutable('@'.(int) $row['created_at']))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i');
             $historyLines[] = "— {$when}: {$row['action']}";
         }
+        $wallet = WalletService::ensureWallet($targetUser);
+        $sub = $summary['subscription'];
+        $totalTopUps = (int) $this->query("SELECT COALESCE(SUM(amount_minor), 0) FROM bot_platform_wallet_transactions WHERE user_id = ? AND type = 'top_up' AND status IN ('completed', 'reversed')", [$targetUser])->fetchColumn();
+        $totalDebits = (int) $this->query("SELECT COALESCE(SUM(amount_minor), 0) FROM bot_platform_wallet_transactions WHERE user_id = ? AND type IN ('subscription_payment', 'subscription_upgrade', 'service_payment', 'admin_debit', 'payment_reversal') AND status IN ('completed', 'reversed')", [$targetUser])->fetchColumn();
         $text = implode("\n", [
             "👤 User ID: {$targetUser}",
-            'Plan: '.($plan['name'] ?? '—'),
+            'Balance: '.RevenueLimitService::formatUsd((int) $wallet['balance_minor']).((int) $wallet['debt_minor'] > 0 ? ' (Debt: '.RevenueLimitService::formatUsd((int) $wallet['debt_minor']).')' : ''),
+            'Total top-ups: '.RevenueLimitService::formatUsd($totalTopUps),
+            'Total debits: '.RevenueLimitService::formatUsd($totalDebits),
+            'Plan: '.($plan['name'] ?? '—')." ({$sub['status']})",
+            'Auto-renew: '.((int) $sub['auto_renew'] === 1 ? 'Enabled' : 'Disabled'),
             'Lifetime revenue: '.RevenueLimitService::formatUsd((int) $summary['lifetime_cents']),
             'Period revenue: '.RevenueLimitService::formatUsd((int) $summary['revenue_cents'])." / {$limitStr}",
             "Usage: {$usageStr}",
             "Next reset: {$resetDate}",
             'Can accept payments: '.($summary['can_accept_payments'] ? 'Yes' : 'No'),
+            ($sub['last_failure_reason'] ?? '') !== '' ? 'Last failure: '.$sub['last_failure_reason'] : '',
             '',
             'Plan history:',
             $historyLines !== [] ? implode("\n", $historyLines) : '—',
@@ -404,6 +415,15 @@ trait PlatformBilling
             $planButtons[] = ['text' => (string) $p['name'], 'callback_data' => "admin_user_plan:{$targetUser}:{$p['id']}"];
         }
         $buttons = array_chunk($planButtons, 2);
+        $buttons[] = [
+            ['text' => '➕ Credit', 'callback_data' => "admin_wal_credit:{$targetUser}"],
+            ['text' => '➖ Debit', 'callback_data' => "admin_wal_debit:{$targetUser}"],
+            ['text' => '🎁 Bonus', 'callback_data' => "admin_wal_bonus:{$targetUser}"],
+        ];
+        $buttons[] = [
+            ['text' => '📋 Wallet TX', 'callback_data' => "admin_wal_tx:{$targetUser}"],
+            ['text' => '⏳ Grace days', 'callback_data' => "admin_wal_grace:{$targetUser}"],
+        ];
         $buttons[] = [
             ['text' => 'Custom limit', 'callback_data' => "admin_user_limit:{$targetUser}"],
             ['text' => 'Unlimited', 'callback_data' => "admin_user_unlim:{$targetUser}"],

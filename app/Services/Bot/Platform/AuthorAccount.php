@@ -40,7 +40,8 @@ trait AuthorAccount
     {
         $rows = [
             [['text' => $this->authorUi($user, 'kb_projects')], ['text' => $this->authorUi($user, 'kb_training')]],
-            [['text' => $this->authorUi($user, 'kb_account')], ['text' => $this->authorUi($user, 'kb_support')]],
+            [['text' => $this->authorUi($user, 'kb_account')], ['text' => $this->authorUi($user, 'kb_balance')]],
+            [['text' => $this->authorUi($user, 'kb_support')]],
         ];
         if ($this->platformAdmin($user)) {
             $rows[] = [['text' => $this->authorUi($user, 'kb_admin')]];
@@ -69,6 +70,7 @@ trait AuthorAccount
             'kb_projects' => 'projects',
             'kb_training' => 'training',
             'kb_account' => 'account',
+            'kb_balance' => 'balance',
             'kb_support' => 'support',
             'kb_admin' => 'admin_panel',
         ];
@@ -89,6 +91,7 @@ trait AuthorAccount
         if (! $profile) {
             $this->query('INSERT OR IGNORE INTO bot_platform_authors (user_id, seen_at) VALUES (?, ?)', [$user, time()]);
             $profile = $this->query('SELECT * FROM bot_platform_authors WHERE user_id = ?', [$user])->fetch();
+            WalletService::ensureWallet($user);
         }
 
         return $profile ?: [

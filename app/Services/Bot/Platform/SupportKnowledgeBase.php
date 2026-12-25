@@ -62,6 +62,7 @@ final class SupportKnowledgeBase
             if ($livePlans !== '') {
                 $parts[] = $livePlans;
             }
+            $parts[] = WalletService::knowledgeBaseSection();
         } catch (\Throwable) {
             // Keep static KB working even when DB tables are unavailable.
         }
