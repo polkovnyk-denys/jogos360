@@ -1357,7 +1357,7 @@ trait ProductTariffs
                     'action' => "manual_order:{$o['id']}",
                 ];
             }
-            foreach (['crypto_orders' => 'crypto_order', 'coinpayments_orders' => 'coinpayments_order', 'stripe_orders' => 'stripe_order', 'wayforpay_orders' => 'wayforpay_order', 'paypal_orders' => 'paypal_order', 'freedompay_kz_orders' => 'freedompay_kz_order', 'freedompay_kg_orders' => 'freedompay_kg_order', 'freedompay_uz_orders' => 'freedompay_uz_order', 'yoomoney_orders' => 'yoomoney_order', 'robokassa_kz_orders' => 'robokassa_kz_order'] as $table => $action) {
+            foreach (['crypto_orders' => 'crypto_order', 'coinpayments_orders' => 'coinpayments_order', 'cryptomus_orders' => 'cryptomus_order', 'stripe_orders' => 'stripe_order', 'wayforpay_orders' => 'wayforpay_order', 'paypal_orders' => 'paypal_order', 'freedompay_kz_orders' => 'freedompay_kz_order', 'freedompay_kg_orders' => 'freedompay_kg_order', 'freedompay_uz_orders' => 'freedompay_uz_order', 'yoomoney_orders' => 'yoomoney_order', 'robokassa_kz_orders' => 'robokassa_kz_order'] as $table => $action) {
                 foreach ($this->query("SELECT * FROM {{read:{$table}}} WHERE tariff_id = ?", [$tariffId])->fetchAll() as $o) {
                     $state = $this->externalState($user, (string) $o['state']);
                     $items[] = [

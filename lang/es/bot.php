@@ -310,4 +310,12 @@ return [
     'no_visible_tariffs' => 'ℹ️ Actualmente no hay planes tarifarios disponibles para tu cuenta en este producto.',
 
     'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
+
+    // Cryptomus
+    'cryptomus_buyer_invoice' => "💳 Order payment\n\n📦 Product: :product (:tariff)\n💰 Amount: :amount\n💎 Payment method: :payment\n\nOpen the secure payment page to complete your purchase. Access will be granted automatically once confirmed.",
+    'cryptomus_btn_pay' => "💳 Pay :amount",
+    'cryptomus_btn_check' => "🔄 Check payment",
+    'cryptomus_payment_pending' => "⏳ Payment is still awaiting blockchain confirmation. Please try again in a minute.",
+    'cryptomus_order_expired' => "⚠️ This invoice has expired. Please create a new order.",
+    'cryptomus_invoice_failed' => "⚠️ Could not create a Cryptomus invoice right now. Please try again or choose another payment method.",
 ];

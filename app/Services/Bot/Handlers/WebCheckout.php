@@ -11,6 +11,7 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CoinPaymentsGateway;
+use App\Services\Bot\Payments\Gateways\CryptomusGateway;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
@@ -170,6 +171,77 @@ trait WebCheckout
                 $status = $exception->getCode();
 
                 return response('', $status >= 400 && $status < 600 ? $status : 400);
+            }
+        }
+
+        return response('OK', 200);
+    }
+
+    public function handleCryptomusWebhook(Request $request): Response
+    {
+        $raw = $request->getContent();
+        $ids = CryptomusGateway::extractWebhookIdentifiers($raw);
+        $order = null;
+        if ($ids['uuid'] !== '') {
+            $order = $this->row('SELECT * FROM {{read:cryptomus_orders}} WHERE gateway_id = ? LIMIT 1', [$ids['uuid']]);
+        }
+        if (! $order && $ids['order_id'] !== '') {
+            $order = $this->row('SELECT * FROM {{read:cryptomus_orders}} WHERE reference = ? LIMIT 1', [$ids['order_id']]);
+        }
+        if (! $order) {
+            return response('OK', 200);
+        }
+        $system = ! empty($order['payment_system_id']) ? $this->paymentSystemById((int) $order['payment_system_id']) : null;
+        $keys = $system && $system['provider'] === 'cryptomus' ? $this->unsealCryptomusCredentials($system) : null;
+        if ($keys === null) {
+            return response('', 403);
+        }
+        if (! CryptomusGateway::verifyWebhookSignature($raw, $keys['secret'])) {
+            \Illuminate\Support\Facades\Log::warning('Cryptomus webhook rejected: invalid signature', [
+                'store_id' => $this->database->storeId ?? 0,
+                'order_id' => (int) $order['id'],
+            ]);
+
+            return response('', 403);
+        }
+        $data = json_decode($raw, true);
+        if (! is_array($data)) {
+            return response('', 400);
+        }
+        $signal = CryptomusGateway::normalizePayload($data, $order);
+        if (is_array($signal)) {
+            if (($signal['kind'] ?? '') === 'partial') {
+                $this->query(
+                    "UPDATE bot_cryptomus_orders SET provider_status = ?, paid_amount = COALESCE(?, paid_amount), paid_currency = COALESCE(?, paid_currency), network = COALESCE(?, network), tx_hash = COALESCE(?, tx_hash)
+                     WHERE {{store}} = store_id AND id = ? AND state = 'pending'",
+                    [
+                        $signal['provider_status'] ?? 'wrong_amount',
+                        $signal['paid_amount'] ?? null,
+                        $signal['paid_currency'] ?? null,
+                        $signal['network'] ?? null,
+                        $signal['tx_hash'] ?? null,
+                        (int) $order['id'],
+                    ],
+                );
+            } else {
+                $result = $this->applyVerifiedCryptomusSignal($signal);
+                if (($result['status'] ?? '') === 'paid') {
+                    if (! empty($signal['provider_status']) || ! empty($signal['network']) || ! empty($signal['tx_hash']) || ! empty($signal['paid_amount'])) {
+                        $this->query(
+                            'UPDATE bot_cryptomus_orders SET provider_status = COALESCE(?, provider_status), paid_amount = COALESCE(?, paid_amount), paid_currency = COALESCE(?, paid_currency), network = COALESCE(?, network), tx_hash = COALESCE(?, tx_hash)
+                             WHERE {{store}} = store_id AND id = ?',
+                            [
+                                $signal['provider_status'] ?? null,
+                                $signal['paid_amount'] ?? null,
+                                $signal['paid_currency'] ?? null,
+                                $signal['network'] ?? null,
+                                $signal['tx_hash'] ?? null,
+                                (int) $order['id'],
+                            ],
+                        );
+                    }
+                    $this->notifyBuyerPaymentReceived((int) $result['order']['user_id']);
+                }
             }
         }
 

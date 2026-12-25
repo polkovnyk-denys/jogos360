@@ -1060,9 +1060,9 @@ return [
     'rev_notify_90' => "⚠️ You are approaching your monthly sales limit.\n\nCurrent volume: :current of :limit.\n\nUpgrade your plan to avoid pausing new sales.",
     'rev_notify_100' => "🚀 You have reached your monthly sales limit!\n\nYour business is growing.\n\nTo continue accepting new payments, upgrade to the next plan.\n\nExisting buyers keep full access to purchased products.",
     'rev_payment_blocked_owner' => "⚠️ A new payment (:amount) could not be accepted because your monthly sales limit has been reached (:current / :limit).\n\nUpgrade your plan to continue accepting new sales.",
-    'rev_admin_plans_title' => "💳 Platform plans management",
+    'rev_admin_plans_title' => "💳 Gestion des offres",
     'rev_admin_user_prompt' => "Send the seller's Telegram user ID to view revenue usage and manage limits.",
-    'rev_admin_plan_edit_prompt' => "Send the new value for field: :field",
+    'rev_admin_plan_edit_prompt' => "Envoyez la nouvelle valeur pour le champ : :field",
     'rev_admin_limit_prompt' => "Send the new monthly USD limit for user :user (e.g. 350 or 350.00).",
 
     // Jogos Balance (internal wallet)
@@ -1099,4 +1099,24 @@ return [
     'rev_plan_price_label' => "Prix",
     'rev_plan_limit_label' => "Limite mensuelle",
     'rev_per_month' => "/mois",
+    'rev_plan_card_limit' => "Limite",
+    'rev_plan_card_active' => "Actif",
+    'rev_plan_card_sort' => "Ordre",
+    'rev_yes' => "Oui",
+    'rev_no' => "Non",
+    'rev_field_name' => "Nom",
+    'rev_field_price' => "Prix",
+    'rev_field_limit' => "Limite",
+    'rev_field_sort' => "Tri",
+    'btn_rev_set_unlimited' => "Illimité",
+    'btn_rev_set_limited' => "Définir une limite",
+    'btn_rev_disable' => "Désactiver",
+    'btn_rev_enable' => "Activer",
+
+    // Cryptomus
+    'pay_cryptomus_bold_terms' => "Merchant ID|Payment API Key|Business|Merchant|API",
+    'pay_cryptomus_step_keys' => "🆕 Adding payment system: Cryptomus\n\nCryptomus lets you accept cryptocurrency payments for your courses, subscriptions, and digital products.\n\n1. Open https://cryptomus.com/ and sign in or register.\n2. Go to Business and create a Merchant for your project.\n3. Complete merchant verification if required.\n4. Open your merchant settings and copy your Merchant ID (UUID format).\n5. Open API and create or copy your Payment API Key (do NOT use Payout API Key or User API Key).\n6. Send them here in one message as:\nMerchant ID:Payment API Key\n\nWebhook URL (configured automatically by Jogos):\n:webhook\n\nYour API key will be encrypted and your message will be deleted.",
+    'pay_cryptomus_step_keys_edit' => "🔑 Updating Cryptomus credentials\n\nSend the new Merchant ID and Payment API Key in one message as:\nMerchant ID:Payment API Key\n\nNew keys are verified via a read-only API call before replacing the existing ones.",
+    'pay_cryptomus_keys_invalid' => "⚠️ Invalid format. Send Merchant ID (UUID) and Payment API Key separated by a colon:\nxxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    'pay_cryptomus_validate_failed' => "⚠️ Could not verify Cryptomus credentials: :error\n\nMake sure you copied the Merchant ID and Payment API Key (not Payout/User API Key).",
 ];

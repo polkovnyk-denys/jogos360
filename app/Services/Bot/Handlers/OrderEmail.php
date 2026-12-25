@@ -126,6 +126,7 @@ trait OrderEmail
             'manual' => $this->beginManualTariffCheckout($user, $argument, $skip),
             'crypto' => $this->beginCryptoTariffCheckout($user, $argument, $skip),
             'coinpayments' => $this->beginCoinPaymentsTariffCheckout($user, $argument, $skip),
+            'cryptomus' => $this->beginCryptomusTariffCheckout($user, $argument, $skip),
             'stripe' => $this->beginStripeTariffCheckout($user, $argument, $skip),
             'wayforpay' => $this->beginWayForPayTariffCheckout($user, $argument, $skip),
             'paypal' => $this->beginPayPalTariffCheckout($user, $argument, $skip),

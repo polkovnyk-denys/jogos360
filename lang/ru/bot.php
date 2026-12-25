@@ -310,4 +310,12 @@ return [
     'no_visible_tariffs' => 'ℹ️ Для вашего аккаунта сейчас нет доступных тарифных планов по этому продукту.',
 
     'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
+
+    // Cryptomus
+    'cryptomus_buyer_invoice' => "💳 Оплата заказа\n\n📦 Продукт: :product (:tariff)\n💰 Стоимость: :amount\n💎 Способ оплаты: :payment\n\nПерейдите на защищённую платёжную страницу для завершения покупки. После подтверждения доступ откроется автоматически.",
+    'cryptomus_btn_pay' => "💳 Перейти к оплате (:amount)",
+    'cryptomus_btn_check' => "🔄 Проверить оплату",
+    'cryptomus_payment_pending' => "⏳ Платёж ожидает подтверждения сети. Попробуйте проверить через минуту.",
+    'cryptomus_order_expired' => "⚠️ Срок оплаты истёк. Создайте новый заказ.",
+    'cryptomus_invoice_failed' => "⚠️ Не удалось создать счёт Cryptomus. Попробуйте позже или выберите другой способ оплаты.",
 ];

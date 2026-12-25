@@ -15,14 +15,14 @@ final class PaymentGateways
         'wayforpay' => 'WayForPay', 'cloudpayments' => 'CloudPayments', 'paykeeper' => 'PayKeeper',
         'freedompay_kz' => 'FreedomPay KZ', 'freedompay_uz' => 'FreedomPay UZ', 'freedompay_kg' => 'FreedomPay KG',
         'cryptocom' => 'Crypto.com Pay', 'bepaid' => 'BePaid', 'modulbank' => 'Модульбанк',
-        'p24' => 'Przelewy24', 'paytr' => 'PayTR', 'iyzico' => 'iyzico', 'coinpayments' => 'CoinPayments', 'webpay' => 'WebPay',
+        'p24' => 'Przelewy24', 'paytr' => 'PayTR', 'iyzico' => 'iyzico', 'coinpayments' => 'CoinPayments', 'cryptomus' => 'Cryptomus', 'webpay' => 'WebPay',
         'prodamus' => 'Prodamus RU', 'tochka' => 'Точка', 'manual' => 'Полуавтоматический платёж',
         'lemon' => 'Lemon Squeezy', 'polar' => 'Polar', 'dodo' => 'Dodo Payments', 'paddle' => 'Paddle',
         'revenuecat' => 'RevenueCat Billing', 'superwall' => 'Superwall · Stripe',
         'test' => 'Без оплаты (для тестов)',
     ];
 
-    public const CRYPTO = ['crypto', 'cryptocom', 'coinpayments'];
+    public const CRYPTO = ['crypto', 'cryptocom', 'coinpayments', 'cryptomus'];
 
     public const CURRENCIES = [
         'yoomoney' => 'RUB', 'yookassa' => 'RUB', 'robokassa_ru' => 'RUB', 'robokassa_kz' => 'KZT',
@@ -52,6 +52,7 @@ final class PaymentGateways
         'paytr' => ['Merchant ID', 'Merchant Key', 'Merchant Salt'],
         'iyzico' => ['API Key', 'Secret Key'],
         'coinpayments' => ['Integration Client ID', 'Integration Client Secret', 'Currency ID доллара США (USD)'],
+        'cryptomus' => ['Merchant ID', 'Payment API Key'],
         'webpay' => ['Store ID', 'Secret Key формы WEBPAY'],
         'prodamus' => ['Адрес страницы https://ВАША_ФОРМА.payform.ru/', 'Секретный ключ страницы'],
         'tochka' => ['Код клиента customerCode', 'Идентификатор торговой точки merchantId'],
@@ -99,6 +100,7 @@ final class PaymentGateways
         'iyzico' => Gateways\IyzicoGateway::class,
         'cryptocom' => Gateways\CryptoComGateway::class,
         'coinpayments' => Gateways\CoinPaymentsGateway::class,
+        'cryptomus' => Gateways\CryptomusGateway::class,
         'webpay' => Gateways\WebPayGateway::class,
         'prodamus' => Gateways\ProdamusGateway::class,
         'tochka' => Gateways\TochkaGateway::class,

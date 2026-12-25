@@ -1051,9 +1051,9 @@ return [
     'rev_notify_90' => "⚠️ Ви наближаєтесь до ліміту продажів.\n\nПоточний оборот: :current з :limit.\n\nПідвищте тариф, щоб уникнути призупинення нових продажів.",
     'rev_notify_100' => "🚀 Ви досягли місячного ліміту продажів!\n\nВаш бізнес зростає.\n\nЩоб продовжити приймати нові платежі, перейдіть на наступний тариф.\n\nДоступ існуючих покупців до придбаних продуктів зберігається.",
     'rev_payment_blocked_owner' => "⚠️ A new payment (:amount) could not be accepted because your monthly sales limit has been reached (:current / :limit).\n\nUpgrade your plan to continue accepting new sales.",
-    'rev_admin_plans_title' => "💳 Platform plans management",
+    'rev_admin_plans_title' => "💳 Керування тарифами платформи",
     'rev_admin_user_prompt' => "Send the seller's Telegram user ID to view revenue usage and manage limits.",
-    'rev_admin_plan_edit_prompt' => "Send the new value for field: :field",
+    'rev_admin_plan_edit_prompt' => "Надішліть нове значення для поля: :field",
     'rev_admin_limit_prompt' => "Send the new monthly USD limit for user :user (e.g. 350 or 350.00).",
 
     // Jogos Balance (internal wallet)
@@ -1090,4 +1090,24 @@ return [
     'rev_plan_price_label' => "Вартість",
     'rev_plan_limit_label' => "Ліміт обороту",
     'rev_per_month' => "/міс",
+    'rev_plan_card_limit' => "Ліміт",
+    'rev_plan_card_active' => "Активний",
+    'rev_plan_card_sort' => "Порядок сортування",
+    'rev_yes' => "Так",
+    'rev_no' => "Ні",
+    'rev_field_name' => "Назва",
+    'rev_field_price' => "Ціна",
+    'rev_field_limit' => "Ліміт",
+    'rev_field_sort' => "Порядок",
+    'btn_rev_set_unlimited' => "Зробити безлімітним",
+    'btn_rev_set_limited' => "Встановити ліміт",
+    'btn_rev_disable' => "Вимкнути",
+    'btn_rev_enable' => "Увімкнути",
+
+    // Cryptomus
+    'pay_cryptomus_bold_terms' => "Merchant ID|Payment API Key|Business|Merchant|API",
+    'pay_cryptomus_step_keys' => "🆕 Додавання платіжної системи: Cryptomus\n\nCryptomus дозволяє приймати оплату за ваші курси, підписки та цифрові продукти у криптовалюті.\n\n1. Перейдіть на https://cryptomus.com/ та увійдіть або зареєструйтеся.\n2. Перейдіть до розділу Business (Бізнес) і створіть новий Merchant (мерчант).\n3. За потреби пройдіть перевірку мерчанта.\n4. Відкрийте налаштування мерчанта та скопіюйте Merchant ID (UUID).\n5. Перейдіть до розділу API та створіть або скопіюйте Payment API Key (НЕ Payout API Key і НЕ User API Key).\n6. Надішліть сюди одним повідомленням:\nMerchant ID:Payment API Key\n\nWebhook налаштовується автоматично з боку Jogos:\n:webhook\n\nAPI-ключ зберігається в зашифрованому вигляді, а повідомлення буде видалено.",
+    'pay_cryptomus_step_keys_edit' => "🔑 Оновлення ключів Cryptomus\n\nНадішліть нові Merchant ID та Payment API Key одним повідомленням:\nMerchant ID:Payment API Key\n\nПеред заміною ключі перевіряються безпечним запитом до API.",
+    'pay_cryptomus_keys_invalid' => "⚠️ Невірний формат. Надішліть Merchant ID (UUID) та Payment API Key через двокрапку:\nxxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    'pay_cryptomus_validate_failed' => "⚠️ Не вдалося перевірити ключі Cryptomus: :error\n\nПереконайтеся, що вказано саме Merchant ID та Payment API Key (а не Payout/User API Key).",
 ];

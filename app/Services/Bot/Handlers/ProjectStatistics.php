@@ -16,6 +16,7 @@ trait ProjectStatistics
 {
     private const STATS_PROVIDER_TABLES = [
         'coinpayments_orders' => 'CoinPayments',
+        'cryptomus_orders' => 'Cryptomus',
         'stripe_orders' => 'Stripe',
         'wayforpay_orders' => 'WayForPay',
         'paypal_orders' => 'PayPal',

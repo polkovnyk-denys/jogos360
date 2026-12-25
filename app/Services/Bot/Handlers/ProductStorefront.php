@@ -9,6 +9,7 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CoinPaymentsGateway;
+use App\Services\Bot\Payments\Gateways\CryptomusGateway;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayGateway;
 use App\Services\Bot\Payments\Gateways\PayPalGateway;
@@ -494,6 +495,8 @@ trait ProductStorefront
                     $buttons[] = [$this->button($system['title'], "buy_crypto:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'coinpayments') {
                     $buttons[] = [$this->button($system['title'], "buy_coinpayments:{$tariffId}.{$system['id']}{$suffix}")];
+                } elseif ($system['provider'] === 'cryptomus') {
+                    $buttons[] = [$this->button('💎 '.$system['title'], "buy_cryptomus:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'stripe') {
                     $buttons[] = [$this->button($system['title'], "buy_stripe:{$tariffId}.{$system['id']}{$suffix}")];
                 } elseif ($system['provider'] === 'wayforpay') {
@@ -519,7 +522,7 @@ trait ProductStorefront
                 if ($this->hasActivePaymentSystem('crypto') && in_array($tariff['currency'], self::CRYPTO_CURRENCIES, true)) {
                     unset($available['crypto']);
                 }
-                foreach (['coinpayments', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'] as $hostedProvider) {
+                foreach (['coinpayments', 'cryptomus', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'] as $hostedProvider) {
                     if ($this->hasProviderSystemForCurrency($hostedProvider, $tariff['currency'], $payable > 0 ? $payable : 100)) {
                         unset($available[$hostedProvider]);
                     }
@@ -1407,6 +1410,37 @@ trait ProductStorefront
         );
     }
 
+    /** Create a Cryptomus payment for the selected tariff and show pay/verify buttons to the buyer. */
+    private function beginCryptomusTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
+    {
+        $botUser = $this->botUsername();
+        $returnUrl = $botUser !== '' ? "https://t.me/{$botUser}" : (BotConfig::webhookUrl() ?: (string) config('app.url', 'https://t.me'));
+
+        $this->beginHostedProviderCheckout(
+            $user,
+            $argument,
+            'cryptomus',
+            'cryptomus_orders',
+            'cm_',
+            fn (array $system): ?array => $this->unsealCryptomusCredentials($system),
+            fn (array $system, string $currency, int $amount): ?array => $this->cryptomusChargeForTariff($system, $currency, $amount),
+            fn (array $keys, array $order): array => CryptomusGateway::createInvoice(
+                $keys,
+                $order,
+                $this->paymentHttpRequest(),
+                $this->cryptomusWebhookUrl(),
+                $returnUrl,
+                $returnUrl,
+            ),
+            'cryptomus_check',
+            'cryptomus_buyer_invoice',
+            'cryptomus_btn_pay',
+            'cryptomus_btn_check',
+            'cryptomus_invoice_failed',
+            $skipEmail,
+        );
+    }
+
     /** Create a FreedomPay KZ payment for the selected tariff and show pay/verify buttons to the buyer. */
     private function beginFreedomPayKzTariffCheckout(int $user, string $argument, bool $skipEmail = false): void
     {
@@ -1641,6 +1675,27 @@ trait ProductStorefront
         );
     }
 
+    private function checkCryptomusOrder(int $user, int $orderId): void
+    {
+        $order = $this->row('SELECT * FROM {{read:cryptomus_orders}} WHERE id = ? AND user_id = ?', [$orderId, $user]);
+        if (! $order) {
+            return;
+        }
+        $this->checkProviderOrder(
+            $user,
+            $orderId,
+            'cryptomus_orders',
+            function (array $system) use ($order): ?array {
+                $keys = $this->unsealCryptomusCredentials($system);
+
+                return $keys !== null ? CryptomusGateway::invoiceStatus($keys, $order, $this->paymentHttpRequest()) : null;
+            },
+            fn (array $signal): array => $this->applyVerifiedCryptomusSignal($signal),
+            'cryptomus_payment_pending',
+            'cryptomus_order_expired',
+        );
+    }
+
     private function checkStripeOrder(int $user, int $orderId): void
     {
         $this->checkProviderOrder(
@@ -1803,6 +1858,11 @@ trait ProductStorefront
         return $this->applyVerifiedProviderSignal('coinpayments_orders', 'coinpayments_order', 'coinpayments_purchase', 'coinpayments', 'coinpayments_bot', $signal);
     }
 
+    private function applyVerifiedCryptomusSignal(array $signal): array
+    {
+        return $this->applyVerifiedProviderSignal('cryptomus_orders', 'cryptomus_order', 'cryptomus_purchase', 'cryptomus', 'cryptomus_bot', $signal);
+    }
+
     private function applyVerifiedStripeSignal(array $signal): array
     {
         return $this->applyVerifiedProviderSignal('stripe_orders', 'stripe_order', 'stripe_purchase', 'stripe', 'stripe_bot', $signal);
@@ -1854,7 +1914,7 @@ trait ProductStorefront
     ): array {
         $kind = (string) ($signal['kind'] ?? '');
         $ref = (string) ($signal['ref'] ?? '');
-        $supportsFullLifecycle = in_array($table, ['coinpayments_orders', 'stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders', 'freedompay_kg_orders', 'freedompay_uz_orders', 'yoomoney_orders', 'robokassa_kz_orders'], true);
+        $supportsFullLifecycle = in_array($table, ['coinpayments_orders', 'cryptomus_orders', 'stripe_orders', 'wayforpay_orders', 'paypal_orders', 'freedompay_kz_orders', 'freedompay_kg_orders', 'freedompay_uz_orders', 'yoomoney_orders', 'robokassa_kz_orders'], true);
         $allowedKinds = $supportsFullLifecycle ? ['paid', 'expired', 'refunded'] : ['paid', 'expired'];
         if ($ref === '' || ! in_array($kind, $allowedKinds, true)) {
             return ['status' => 'ignored'];

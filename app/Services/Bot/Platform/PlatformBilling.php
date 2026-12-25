@@ -282,7 +282,8 @@ trait PlatformBilling
         }
         if (preg_match('/^admin_plan_edit:([1-9][0-9]{0,17}):(name|price|limit|sort)$/D', $data, $m)) {
             $this->setAuthorInputState($admin, "admin_plan_edit:{$m[1]}:{$m[2]}");
-            $this->send($admin, $this->authorUi($admin, 'rev_admin_plan_edit_prompt', ['field' => $m[2]]), [
+            $fieldLabel = $this->authorUi($admin, 'rev_field_'.$m[2]);
+            $this->send($admin, $this->authorUi($admin, 'rev_admin_plan_edit_prompt', ['field' => $fieldLabel]), [
                 [['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => "admin_plan:{$m[1]}"]],
             ]);
 
@@ -393,9 +394,9 @@ trait PlatformBilling
             $status = (int) $plan['is_active'] === 1 ? '✅' : '🚫';
             $price = RevenueLimitService::formatUsdShort((int) $plan['monthly_price_cents']);
             $limit = (int) $plan['is_unlimited'] === 1 || $plan['monthly_revenue_limit_cents'] === null
-                ? 'Unlimited'
+                ? $this->authorUi($admin, 'rev_unlimited_label')
                 : RevenueLimitService::formatUsdShort((int) $plan['monthly_revenue_limit_cents']);
-            $lines[] = "{$status} {$plan['name']} — {$price}/mo · {$limit} (#{$plan['sort_order']})";
+            $lines[] = "{$status} {$plan['name']} — {$price}".$this->authorUi($admin, 'rev_per_month')." · {$limit} (#{$plan['sort_order']})";
             $buttons[] = [['text' => "{$status} {$plan['name']}", 'callback_data' => "admin_plan:{$plan['id']}"]];
         }
         $buttons[] = [['text' => $this->authorUi($admin, 'btn_rev_admin_user'), 'callback_data' => 'admin_billing_user']];
@@ -412,27 +413,27 @@ trait PlatformBilling
             return;
         }
         $limit = (int) $plan['is_unlimited'] === 1 || $plan['monthly_revenue_limit_cents'] === null
-            ? 'Unlimited'
+            ? $this->authorUi($admin, 'rev_unlimited_label')
             : RevenueLimitService::formatUsd((int) $plan['monthly_revenue_limit_cents']);
         $text = implode("\n", [
             "💳 {$plan['name']} ({$plan['slug']})",
-            'Price: '.RevenueLimitService::formatUsd((int) $plan['monthly_price_cents']).'/mo',
-            "Limit: {$limit}",
-            'Active: '.((int) $plan['is_active'] === 1 ? 'Yes' : 'No'),
-            "Sort order: {$plan['sort_order']}",
+            $this->authorUi($admin, 'rev_plan_price_label').': '.RevenueLimitService::formatUsd((int) $plan['monthly_price_cents']).$this->authorUi($admin, 'rev_per_month'),
+            $this->authorUi($admin, 'rev_plan_card_limit').": {$limit}",
+            $this->authorUi($admin, 'rev_plan_card_active').': '.$this->authorUi($admin, (int) $plan['is_active'] === 1 ? 'rev_yes' : 'rev_no'),
+            $this->authorUi($admin, 'rev_plan_card_sort').": {$plan['sort_order']}",
         ]);
         $buttons = [
             [
-                ['text' => '✏️ Name', 'callback_data' => "admin_plan_edit:{$planId}:name"],
-                ['text' => '💵 Price', 'callback_data' => "admin_plan_edit:{$planId}:price"],
+                ['text' => '✏️ '.$this->authorUi($admin, 'rev_field_name'), 'callback_data' => "admin_plan_edit:{$planId}:name"],
+                ['text' => '💵 '.$this->authorUi($admin, 'rev_field_price'), 'callback_data' => "admin_plan_edit:{$planId}:price"],
             ],
             [
-                ['text' => '📊 Limit', 'callback_data' => "admin_plan_edit:{$planId}:limit"],
-                ['text' => '🔢 Sort', 'callback_data' => "admin_plan_edit:{$planId}:sort"],
+                ['text' => '📊 '.$this->authorUi($admin, 'rev_field_limit'), 'callback_data' => "admin_plan_edit:{$planId}:limit"],
+                ['text' => '🔢 '.$this->authorUi($admin, 'rev_field_sort'), 'callback_data' => "admin_plan_edit:{$planId}:sort"],
             ],
             [
-                ['text' => (int) $plan['is_unlimited'] === 1 ? 'Set limited' : 'Set Unlimited', 'callback_data' => "admin_plan_unlim:{$planId}"],
-                ['text' => (int) $plan['is_active'] === 1 ? 'Disable' : 'Enable', 'callback_data' => "admin_plan_toggle:{$planId}"],
+                ['text' => $this->authorUi($admin, (int) $plan['is_unlimited'] === 1 ? 'btn_rev_set_limited' : 'btn_rev_set_unlimited'), 'callback_data' => "admin_plan_unlim:{$planId}"],
+                ['text' => $this->authorUi($admin, (int) $plan['is_active'] === 1 ? 'btn_rev_disable' : 'btn_rev_enable'), 'callback_data' => "admin_plan_toggle:{$planId}"],
             ],
             [['text' => $this->authorUi($admin, 'btn_back'), 'callback_data' => 'admin_plans']],
         ];

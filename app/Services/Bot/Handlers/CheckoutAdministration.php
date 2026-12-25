@@ -11,6 +11,7 @@ use App\Services\Bot\Notifications\ServiceNotifications;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Payments\Gateways\CoinPaymentsGateway;
 use App\Services\Bot\Payments\Gateways\CryptoBotGateway;
+use App\Services\Bot\Payments\Gateways\CryptomusGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayKgGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayKzGateway;
 use App\Services\Bot\Payments\Gateways\FreedomPayUzGateway;
@@ -50,6 +51,8 @@ trait CheckoutAdministration
     ];
 
     private const COINPAYMENTS_CURRENCIES = CoinPaymentsGateway::CURRENCIES;
+
+    private const CRYPTOMUS_CURRENCIES = CryptomusGateway::CURRENCIES;
 
     private const STRIPE_CURRENCIES = StripeGateway::CURRENCIES;
 
@@ -91,6 +94,12 @@ trait CheckoutAdministration
             'default_title' => 'CoinPayments',
             'default_currency' => 'USD',
             'currencies' => self::COINPAYMENTS_CURRENCIES,
+        ],
+        'cryptomus' => [
+            'name' => 'Cryptomus',
+            'default_title' => 'Cryptomus',
+            'default_currency' => 'USD',
+            'currencies' => self::CRYPTOMUS_CURRENCIES,
         ],
         'stripe' => [
             'name' => 'Stripe',
@@ -311,7 +320,7 @@ trait CheckoutAdministration
     {
         $this->saveSession($user, null);
         $providers = match ($category) {
-            'crypto' => ['crypto', 'coinpayments'],
+            'crypto' => ['crypto', 'coinpayments', 'cryptomus'],
             'services' => ['stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'],
             default => [],
         };
@@ -348,6 +357,11 @@ trait CheckoutAdministration
         }
         if ($provider === 'coinpayments') {
             $this->beginCoinPaymentsCreate($user);
+
+            return;
+        }
+        if ($provider === 'cryptomus') {
+            $this->beginCryptomusCreate($user);
 
             return;
         }
@@ -481,7 +495,7 @@ trait CheckoutAdministration
 
             return;
         }
-        if (in_array($system['provider'], ['crypto', 'coinpayments', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
+        if (in_array($system['provider'], ['crypto', 'coinpayments', 'cryptomus', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             $webhookSegment = $system['provider'] === 'crypto' ? 'cryptobot' : $system['provider'];
             $text = $header.$this->adminUi($user, 'pay_ps_crypto_card', [
                 'type' => $typeName,
@@ -944,7 +958,7 @@ trait CheckoutAdministration
             return;
         }
         $active = $this->paymentSystemCurrencies($system);
-        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'coinpayments', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
+        if (count($active) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'coinpayments', 'cryptomus', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             if ($active !== []) {
                 $this->removePaymentSystemCurrency($system, $active[0]);
             }
@@ -987,7 +1001,7 @@ trait CheckoutAdministration
         }
         $supported = self::PAYMENT_SYSTEM_TYPES[$system['provider']]['currencies'] ?? [];
         $missing = array_values(array_diff($supported, $this->paymentSystemCurrencies($system)));
-        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'coinpayments', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
+        if (count($missing) <= 1 && ! in_array($system['provider'], ['manual', 'crypto', 'coinpayments', 'cryptomus', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             if ($missing !== []) {
                 $this->appendPaymentSystemCurrency($system, $missing[0]);
             }
@@ -1121,6 +1135,16 @@ trait CheckoutAdministration
     }
 
     /** @return ?array{currency: string, amount: int, converted: bool} */
+    private function cryptomusChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
+    {
+        if ($this->unsealCryptomusCredentials($system) === null) {
+            return null;
+        }
+
+        return $this->resolveConvertedChargeForSystem($system, $tariffCurrency, $tariffAmount);
+    }
+
+    /** @return ?array{currency: string, amount: int, converted: bool} */
     private function stripeChargeForTariff(array $system, string $tariffCurrency, int $tariffAmount): ?array
     {
         if ($this->unsealStripeCredentials($system) === null) {
@@ -1221,6 +1245,7 @@ trait CheckoutAdministration
             'manual' => $this->manualPaymentChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'crypto' => $this->unsealPaymentSystemToken($system) !== null && in_array($currency, self::CRYPTO_CURRENCIES, true),
             'coinpayments' => $this->coinpaymentsChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
+            'cryptomus' => $this->cryptomusChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'stripe' => $this->stripeChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'wayforpay' => $this->wayforpayChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
             'paypal' => $this->paypalChargeForTariff($system, $currency, max(1, $referenceAmount)) !== null,
@@ -1441,6 +1466,21 @@ trait CheckoutAdministration
     }
 
     /** @param array{apiKey: string, secret: string} $credentials */
+    private function sealCryptomusCredentials(array $credentials): string
+    {
+        return $this->sealJsonCredentials([
+            'apiKey' => $credentials['apiKey'],
+            'secret' => $credentials['secret'],
+        ]);
+    }
+
+    /** @return ?array{apiKey: string, secret: string} */
+    private function unsealCryptomusCredentials(array $system): ?array
+    {
+        return $this->unsealJsonCredentials($system, ['apiKey', 'secret']);
+    }
+
+    /** @param array{apiKey: string, secret: string} $credentials */
     private function sealStripeCredentials(array $credentials): string
     {
         return $this->sealJsonCredentials([
@@ -1586,6 +1626,11 @@ trait CheckoutAdministration
     private function coinpaymentsWebhookUrl(): string
     {
         return $this->providerWebhookUrl('coinpayments');
+    }
+
+    private function cryptomusWebhookUrl(): string
+    {
+        return $this->providerWebhookUrl('cryptomus');
     }
 
     private function stripeWebhookUrl(): string
@@ -1927,10 +1972,80 @@ trait CheckoutAdministration
         $this->persistEncryptedPaymentSystem($user, $session, 'coinpayments', $sealed, $clientId, $secret);
     }
 
+    private function beginCryptomusCreate(int $user): void
+    {
+        if (! $this->requireProjectKey($user, 'ps_cat:crypto')) {
+            return;
+        }
+        $this->saveSession($user, ['type' => 'ps_cryptomus_keys', 'mode' => 'create']);
+        $this->sendCryptomusInstructionPrompt($user, 0, 'ps_cat:crypto');
+    }
+
+    private function sendCryptomusInstructionPrompt(int $user, int $id, string $cancelAction): void
+    {
+        $this->sendProviderGuide(
+            $user,
+            $id > 0 ? 'pay_cryptomus_step_keys_edit' : 'pay_cryptomus_step_keys',
+            'pay_cryptomus_bold_terms',
+            $this->cryptomusWebhookUrl(),
+            'Cryptomus',
+            'https://cryptomus.com/',
+            $cancelAction,
+            'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        );
+    }
+
+    private function saveCryptomusCredentials(int $user, array $session, array $message, string $text): void
+    {
+        $this->deleteAdminCredentialMessage($user, $message, $text);
+        if ($this->cryptoProjectKey() === null) {
+            $this->saveSession($user, null);
+            $this->send($user, $this->adminUi($user, 'pay_need_project_key'));
+
+            return;
+        }
+        $raw = trim($text);
+        $parts = explode(':', $raw, 2);
+        $merchantId = isset($parts[0]) ? trim($parts[0]) : '';
+        $apiKey = isset($parts[1]) ? trim($parts[1]) : '';
+        $cancelAction = ($session['mode'] ?? 'create') === 'edit' && ! empty($session['id'])
+            ? 'ps_view:'.(int) $session['id']
+            : 'ps_cat:crypto';
+
+        if (count($parts) !== 2
+            || str_contains($raw, "\n")
+            || ! CryptomusGateway::isValidMerchantId($merchantId)
+            || ! preg_match('/^[^\s:]{16,255}$/D', $apiKey)) {
+            $this->send($user, $this->adminUi($user, 'pay_cryptomus_keys_invalid'), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+
+        // Validate credentials via read-only POST /v1/payment/services before saving/activating.
+        $check = CryptomusGateway::validateCredentials(
+            ['apiKey' => $merchantId, 'secret' => $apiKey],
+            $this->paymentHttpRequest(),
+        );
+        if (! $check['ok']) {
+            $this->send($user, $this->adminUi($user, 'pay_cryptomus_validate_failed', [
+                'error' => (string) ($check['error'] ?? 'Invalid credentials'),
+            ]), [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), $cancelAction)],
+            ]);
+
+            return;
+        }
+
+        $sealed = $this->sealCryptomusCredentials(['apiKey' => $merchantId, 'secret' => $apiKey]);
+        $this->persistEncryptedPaymentSystem($user, $session, 'cryptomus', $sealed, $merchantId, $apiKey);
+    }
+
     private function beginProviderKeysEdit(int $user, int $id): void
     {
         $system = $this->paymentSystemById($id);
-        if (! $system || ! in_array($system['provider'], ['coinpayments', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
+        if (! $system || ! in_array($system['provider'], ['coinpayments', 'cryptomus', 'stripe', 'wayforpay', 'paypal', 'freedompay_kz', 'freedompay_kg', 'freedompay_uz', 'yoomoney', 'robokassa_kz'], true)) {
             $this->checkoutSettings($user);
 
             return;
@@ -1941,6 +2056,12 @@ trait CheckoutAdministration
         if ($system['provider'] === 'coinpayments') {
             $this->saveSession($user, ['type' => 'ps_coinpayments_keys', 'mode' => 'edit', 'id' => $id]);
             $this->sendCoinPaymentsInstructionPrompt($user, $id, "ps_view:{$id}");
+
+            return;
+        }
+        if ($system['provider'] === 'cryptomus') {
+            $this->saveSession($user, ['type' => 'ps_cryptomus_keys', 'mode' => 'edit', 'id' => $id]);
+            $this->sendCryptomusInstructionPrompt($user, $id, "ps_view:{$id}");
 
             return;
         }
@@ -2672,6 +2793,11 @@ trait CheckoutAdministration
     private function coinpaymentsOrderCard(int $user, int $orderId): void
     {
         $this->providerOrderCard($user, 'coinpayments_orders', $orderId);
+    }
+
+    private function cryptomusOrderCard(int $user, int $orderId): void
+    {
+        $this->providerOrderCard($user, 'cryptomus_orders', $orderId);
     }
 
     private function stripeOrderCard(int $user, int $orderId): void
