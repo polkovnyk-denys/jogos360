@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ Tagihan ini telah kedaluwarsa. Buat pembayaran baru di halaman paket.',
     'tariff_visibility_unavailable' => "🔒 Paket tarif ini sedang tidak tersedia.\n\nPaket ini disembunyikan untuk akun Anda oleh pengaturan visibilitas. Lihat paket lain yang tersedia atau hubungi dukungan.",
     'no_visible_tariffs' => 'ℹ️ Saat ini belum ada paket tarif yang tersedia untuk akun Anda pada produk ini.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

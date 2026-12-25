@@ -167,6 +167,7 @@ trait AuthorAccount
         $this->send($user, $text, [
             [['text' => $this->authorUi($user, 'acc_btn_lang'), 'callback_data' => 'acc_lang'], ['text' => $this->authorUi($user, 'acc_btn_tz'), 'callback_data' => 'acc_tz']],
             [['text' => $this->authorUi($user, 'acc_btn_email'), 'callback_data' => 'acc_email'], ['text' => $this->authorUi($user, 'acc_btn_api'), 'callback_data' => 'acc_api']],
+            [['text' => $this->authorUi($user, 'btn_rev_my_sub'), 'callback_data' => 'acc_subscription']],
             [['text' => $this->authorUi($user, 'kb_projects'), 'callback_data' => 'projects']],
         ]);
     }

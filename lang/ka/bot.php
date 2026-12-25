@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ ინვოისის ვადა ამოიწურა. შექმენით ახალი გადახდა ტარიფის გვერდზე.',
     'tariff_visibility_unavailable' => "🔒 ეს სატარიფო გეგმა ამჟამად მიუწვდომელია.\n\nის დამალულია თქვენი ანგარიშისთვის ხილვადობის პარამეტრებით. იხილეთ სხვა ხელმისაწვდომი ტარიფები ან მიმართეთ მხარდაჭერას.",
     'no_visible_tariffs' => 'ℹ️ ამ პროდუქტზე თქვენი ანგარიშისთვის ამჟამად ხელმისაწვდომი ტარიფები არ არის.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

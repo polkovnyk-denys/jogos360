@@ -498,6 +498,18 @@ final class CheckoutService
         }
         $offer['cents'] = $price;
         $reference = bin2hex(random_bytes(16));
+        if (! in_array($provider, ['test', 'promo'], true) && $price > 0) {
+            $limitCheck = \App\Services\Bot\Platform\RevenueLimitService::checkAndReserve(
+                $this->database->storeId ?? 0,
+                'external_orders',
+                $reference,
+                $price,
+                $currency,
+            );
+            if (! $limitCheck['allowed']) {
+                throw CheckoutError::buyer('purchases_unavailable', 503);
+            }
+        }
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $this->database->transaction(function () use ($reference, $code, $course, $offer, $provider, $currency, $credentials, $product, $email, $locale, $promo, $isGift): void {
             $giftId = null;
@@ -540,6 +552,9 @@ final class CheckoutService
             $embed = $result['embed'] ?? false;
         }
         if ($gatewayId === '' || ! is_string($payUrl) || ! BotConfig::https($payUrl)) {
+            if (! in_array($provider, ['test', 'promo'], true)) {
+                \App\Services\Bot\Platform\RevenueLimitService::releaseReservation($this->database->storeId ?? 0, 'external_orders', $reference);
+            }
             throw new CheckoutError('Платёжный сервис не вернул веб-страницу счёта.', 502);
         }
 
@@ -627,6 +642,18 @@ final class CheckoutService
             'product' => $extProduct,
         ];
         $reference = bin2hex(random_bytes(16));
+        if (! in_array($provider, ['test', 'promo'], true) && $price > 0) {
+            $limitCheck = \App\Services\Bot\Platform\RevenueLimitService::checkAndReserve(
+                $this->database->storeId ?? 0,
+                'external_orders',
+                $reference,
+                $price,
+                $currency,
+            );
+            if (! $limitCheck['allowed']) {
+                throw CheckoutError::buyer('purchases_unavailable', 503);
+            }
+        }
         $code = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $this->database->transaction(function () use (
             $reference, $code, $courseId, $productId, $tariffId, $offer, $days, $price, $provider,
@@ -671,6 +698,9 @@ final class CheckoutService
             $embed = $result['embed'] ?? false;
         }
         if ($gatewayId === '' || ! is_string($payUrl) || ! BotConfig::https($payUrl)) {
+            if (! in_array($provider, ['test', 'promo'], true)) {
+                \App\Services\Bot\Platform\RevenueLimitService::releaseReservation($this->database->storeId ?? 0, 'external_orders', $reference);
+            }
             throw new CheckoutError('Платёжный сервис не вернул веб-страницу счёта.', 502);
         }
         $this->query('UPDATE bot_external_orders SET gateway_id = ? WHERE {{store}} = store_id AND reference = ?', [$gatewayId, $reference]);
@@ -955,9 +985,12 @@ final class CheckoutService
             }
             $this->recordPayment($provider, $signal['ref'], $signal['gateway'], $signal['payment'], $signal['cents']);
         } elseif (($signal['kind'] ?? '') === 'expired') {
-            $this->query("UPDATE bot_external_orders SET state = 'expired' WHERE store_id = {{store}}
+            $expiredRows = $this->query("UPDATE bot_external_orders SET state = 'expired' WHERE store_id = {{store}}
                 AND reference = ? AND provider = ? AND gateway_id = ? AND state = 'pending'",
-                [$signal['ref'], $provider, $signal['gateway']]);
+                [$signal['ref'], $provider, $signal['gateway']])->rowCount();
+            if ($expiredRows > 0) {
+                \App\Services\Bot\Platform\RevenueLimitService::releaseReservation($this->database->storeId ?? 0, 'external_orders', (string) $signal['ref']);
+            }
             $this->query("UPDATE bot_donations SET state = 'expired' WHERE store_id = {{store}}
                 AND reference = ? AND provider = ? AND gateway_id = ? AND state = 'pending'",
                 [$signal['ref'], $provider, $signal['gateway']]);
@@ -970,6 +1003,7 @@ final class CheckoutService
             if ($order && ! in_array($order['state'], ['refunded', 'revoked'], true)) {
                 $this->query("UPDATE bot_external_orders SET state = 'refunded', gateway_payment = ? WHERE store_id = {{store}} AND id = ?",
                     [$signal['payment'], $order['id']]);
+                \App\Services\Bot\Platform\RevenueLimitService::recordRefund($this->database->storeId ?? 0, 'external_orders', (string) $order['reference']);
                 if ($order['gift_id'] !== null) {
                     $this->query("UPDATE bot_gifts SET state = 'revoked' WHERE {{store}} = store_id AND id = ?", [$order['gift_id']]);
                 }
@@ -1001,7 +1035,17 @@ final class CheckoutService
             [time(), $payment, $reference, $provider, $gatewayId, $cents],
         )->rowCount();
         if ($updated) {
-            $this->finalizePaidOrder($this->gatewayOrder($provider, $gatewayId));
+            $paidOrder = $this->gatewayOrder($provider, $gatewayId);
+            if ($paidOrder && ! in_array($provider, ['test', 'promo'], true)) {
+                \App\Services\Bot\Platform\RevenueLimitService::recordPaid(
+                    $this->database->storeId ?? 0,
+                    'external_orders',
+                    $reference,
+                    (int) $cents,
+                    (string) ($paidOrder['currency'] ?? 'USD'),
+                );
+            }
+            $this->finalizePaidOrder($paidOrder);
 
             return;
         }

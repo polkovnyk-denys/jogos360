@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ Cette facture a expiré. Créez un nouveau paiement sur la page du tarif.',
     'tariff_visibility_unavailable' => "🔒 Cette offre tarifaire est actuellement indisponible.\n\nElle est masquée pour votre compte selon les paramètres de visibilité. Consultez les autres offres disponibles ou contactez le support.",
     'no_visible_tariffs' => 'ℹ️ Aucune offre tarifaire n’est actuellement disponible pour votre compte sur ce produit.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

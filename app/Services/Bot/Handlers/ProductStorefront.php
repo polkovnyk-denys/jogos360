@@ -651,6 +651,15 @@ trait ProductStorefront
 
         $firstCourse = $this->tariffEffectiveCourseIds((int) $product['id'], (int) $tariff['id'])[0] ?? 0;
         $payload = bin2hex(random_bytes(16));
+        $storeId = $this->database->storeId ?? 0;
+        $check = \App\Services\Bot\Platform\RevenueLimitService::checkAndReserve($storeId, 'stars_payment', $payload, $amount, 'XTR');
+        if (! $check['allowed']) {
+            $this->send($user, $this->ui($user, 'purchases_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
+            ]);
+
+            return;
+        }
         $this->query(
             'INSERT INTO bot_orders (store_id, payload, user_id, course_id, product_id, tariff_id, stars, quote_currency, quote_amount, days, issued_at, promo_id, promo_code)
              VALUES ({{store}}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1129,6 +1138,21 @@ trait ProductStorefront
             return;
         }
         $reference = 'crp_'.bin2hex(random_bytes(8));
+        $storeId = $this->database->storeId ?? 0;
+        $check = \App\Services\Bot\Platform\RevenueLimitService::checkAndReserve(
+            $storeId,
+            'crypto_orders',
+            $reference,
+            $amount,
+            (string) $tariff['currency'],
+        );
+        if (! $check['allowed']) {
+            $this->send($user, $this->ui($user, 'purchases_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
+            ]);
+
+            return;
+        }
         $botUser = $this->botUsername();
         $gateway = CryptoBotGateway::create(
             'crypto',
@@ -1147,6 +1171,7 @@ trait ProductStorefront
         $gatewayId = (string) ($gateway['id'] ?? '');
         $payUrl = (string) (($gateway['bot_url'] ?? '') !== '' ? $gateway['bot_url'] : ($gateway['url'] ?? ''));
         if ($gatewayId === '' || $payUrl === '') {
+            \App\Services\Bot\Platform\RevenueLimitService::releaseReservation($storeId, 'crypto_orders', $reference);
             $this->send($user, $this->ui($user, 'crypto_invoice_failed'), [
                 [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
             ]);
@@ -1207,6 +1232,21 @@ trait ProductStorefront
             return;
         }
         $reference = $refPrefix.bin2hex(random_bytes(8));
+        $storeId = $this->database->storeId ?? 0;
+        $check = \App\Services\Bot\Platform\RevenueLimitService::checkAndReserve(
+            $storeId,
+            $table,
+            $reference,
+            (int) $charge['amount'],
+            (string) $charge['currency'],
+        );
+        if (! $check['allowed']) {
+            $this->send($user, $this->ui($user, 'purchases_unavailable'), [
+                [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
+            ]);
+
+            return;
+        }
         $gateway = $createInvoice($keys, [
             'cents' => $charge['amount'],
             'currency' => $charge['currency'],
@@ -1216,6 +1256,7 @@ trait ProductStorefront
         $gatewayId = (string) ($gateway['id'] ?? '');
         $payUrl = (string) ($gateway['url'] ?? '');
         if ($gatewayId === '' || $payUrl === '') {
+            \App\Services\Bot\Platform\RevenueLimitService::releaseReservation($storeId, $table, $reference);
             $this->send($user, $this->ui($user, $failedKey), [
                 [$this->button($this->ui($user, 'back'), "tariff:{$tariffId}{$suffix}")],
             ]);
@@ -1834,6 +1875,7 @@ trait ProductStorefront
                         "UPDATE bot_{$table} SET state = 'expired' WHERE {{store}} = store_id AND id = ? AND state = 'pending'",
                         [$orderId],
                     );
+                    \App\Services\Bot\Platform\RevenueLimitService::releaseReservation($this->database->storeId ?? 0, $table, $ref);
                 }
 
                 return ['status' => 'expired', 'order' => $order];
@@ -1873,6 +1915,7 @@ trait ProductStorefront
                 foreach ($courseIds as $cId) {
                     $this->enqueue('refund', "{$providerName}_refund:{$orderId}:c{$cId}", $buyerId, $cId, $now);
                 }
+                \App\Services\Bot\Platform\RevenueLimitService::recordRefund($this->database->storeId ?? 0, $table, $ref, $now);
 
                 return ['status' => 'refunded', 'order' => $order];
             }
@@ -1904,6 +1947,14 @@ trait ProductStorefront
             if ($supportsFullLifecycle && ! empty($signal['payment'])) {
                 $order['gateway_payment'] = (string) $signal['payment'];
             }
+            \App\Services\Bot\Platform\RevenueLimitService::recordPaid(
+                $this->database->storeId ?? 0,
+                $table,
+                $ref,
+                (int) $order['amount'],
+                (string) $order['currency'],
+                $now,
+            );
 
             if (! empty($order['promo_id'])) {
                 $this->query(

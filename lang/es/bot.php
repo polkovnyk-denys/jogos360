@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ La factura ha caducado. Crea un nuevo pago en la página de la tarifa.',
     'tariff_visibility_unavailable' => "🔒 Este plan tarifario no está disponible actualmente.\n\nEstá oculto para tu cuenta según la configuración de visibilidad. Consulta otros planes disponibles o contacta con soporte.",
     'no_visible_tariffs' => 'ℹ️ Actualmente no hay planes tarifarios disponibles para tu cuenta en este producto.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ Faturanın süresi doldu. Tarife sayfasından yeni bir ödeme oluşturun.',
     'tariff_visibility_unavailable' => "🔒 Bu tarife planı şu anda kullanılamıyor.\n\nGörünürlük ayarları nedeniyle hesabınız için gizlenmiştir. Diğer uygun planlara göz atın veya desteğe yazın.",
     'no_visible_tariffs' => 'ℹ️ Bu ürün için şu anda hesabınıza uygun bir tarife planı bulunmuyor.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

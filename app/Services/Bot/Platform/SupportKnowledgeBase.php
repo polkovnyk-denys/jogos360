@@ -57,6 +57,15 @@ final class SupportKnowledgeBase
             $length += $size;
         }
 
+        try {
+            $livePlans = RevenueLimitService::knowledgeBaseSection();
+            if ($livePlans !== '') {
+                $parts[] = $livePlans;
+            }
+        } catch (\Throwable) {
+            // Keep static KB working even when DB tables are unavailable.
+        }
+
         return implode("\n\n", $parts);
     }
 

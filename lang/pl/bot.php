@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ Ważność rachunku wygasła. Utwórz nową płatność na stronie planu.',
     'tariff_visibility_unavailable' => "🔒 Ten plan taryfowy jest obecnie niedostępny.\n\nJest ukryty dla Twojego konta przez ustawienia widoczności. Sprawdź inne dostępne plany lub napisz do wsparcia.",
     'no_visible_tariffs' => 'ℹ️ Dla Twojego konta nie ma obecnie dostępnych planów taryfowych dla tego produktu.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

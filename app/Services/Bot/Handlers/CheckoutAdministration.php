@@ -2490,6 +2490,14 @@ trait CheckoutAdministration
             );
             $order['state'] = $newState;
             if ($approve) {
+                \App\Services\Bot\Platform\RevenueLimitService::recordPaid(
+                    $this->database->storeId ?? 0,
+                    'manual_orders',
+                    (string) $orderId,
+                    (int) $order['amount'],
+                    (string) $order['currency'],
+                    $now,
+                );
                 if (! empty($order['promo_id'])) {
                     $this->query(
                         'UPDATE bot_promo_codes SET uses = uses + 1 WHERE {{store}} = store_id AND id = ?',

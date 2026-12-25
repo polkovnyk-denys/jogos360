@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ វិក្កយបត្រនេះបានផុតកំណត់ហើយ។ សូមបង្កើតការទូទាត់ថ្មីនៅលើទំព័រគម្រោង។',
     'tariff_visibility_unavailable' => "🔒 គម្រោងតម្លៃនេះមិនអាចប្រើបានទេនៅពេលនេះ។\n\nវាត្រូវបានលាក់សម្រាប់គណនីរបស់អ្នកដោយការកំណត់ភាពមើលឃើញ។ សូមមើលគម្រោងផ្សេងទៀត ឬទាក់ទងផ្នែកជំនួយ។",
     'no_visible_tariffs' => 'ℹ️ បច្ចុប្បន្នមិនមានគម្រោងតម្លៃដែលអាចប្រើបានសម្រាប់គណនីរបស់អ្នកលើផលិតផលនេះទេ។',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

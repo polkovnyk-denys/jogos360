@@ -34,4 +34,5 @@ return [
     'ai_support_retention_days' => (int) env('AI_SUPPORT_RETENTION_DAYS', 365),
     'ai_support_summary_locale' => env('AI_SUPPORT_SUMMARY_LOCALE', 'ru'),
     'ai_support_image_max_bytes' => (int) env('AI_SUPPORT_IMAGE_MAX_BYTES', 10 * 1024 * 1024),
+    'default_plan_slug' => env('DEFAULT_PLAN_SLUG', 'launch'),
 ];

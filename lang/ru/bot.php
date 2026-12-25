@@ -308,4 +308,6 @@ return [
     'coinpayments_order_expired' => '⏳ Срок действия счёта истёк. Создайте новый платёж на странице тарифа.',
     'tariff_visibility_unavailable' => "🔒 Этот тарифный план сейчас недоступен.\n\nОн скрыт настройками видимости для вашего аккаунта. Посмотрите другие доступные тарифы или напишите в поддержку.",
     'no_visible_tariffs' => 'ℹ️ Для вашего аккаунта сейчас нет доступных тарифных планов по этому продукту.',
+
+    'purchases_unavailable' => "Purchases are temporarily unavailable.\nPlease try again later.",
 ];

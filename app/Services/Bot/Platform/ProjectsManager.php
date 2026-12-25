@@ -20,6 +20,7 @@ final class ProjectsManager
     use AuthorAccount;
     use HybridSupport;
     use ManagesProjects;
+    use PlatformBilling;
 
     public function __construct(
         private readonly StoreDatabase $database,
@@ -41,6 +42,7 @@ final class ProjectsManager
     {
         $this->deliverAnnouncements();
         $this->supTick();
+        RevenueLimitService::releaseExpiredReservations();
         if (! $this->enabled()) {
             return;
         }
@@ -118,6 +120,7 @@ final class ProjectsManager
             || $data === 'connect_project'
             || preg_match('/^projects(?::([0-9]{1,6}))?$/D', $data) === 1
             || $this->isAccountCallbackData($data)
+            || $this->isBillingCallback($data)
             || str_starts_with($data, 'sup_ok:')
             || str_starts_with($data, 'sup_mgr:')
             || ($command === '/start' && $args === '' && $this->hasChosenMainLanguage($user))
@@ -175,6 +178,12 @@ final class ProjectsManager
                 $this->answer($callback);
                 $this->beginPlatformAuthorInput($user, $data === 'admin_assign_author');
 
+                return true;
+            }
+            if ($callback && $this->handleAdminBillingCallback($user, $data, $callback)) {
+                return true;
+            }
+            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && $this->handleAdminBillingInput($user, (string) $previousInputState, $text)) {
                 return true;
             }
             if (in_array($command, ['/add_author', '/assign_author'], true)) {
@@ -257,6 +266,9 @@ final class ProjectsManager
             return true;
         }
         if ($callback && $this->supHandleUserCallback($user, $update, $data, $callback)) {
+            return true;
+        }
+        if ($callback && $this->handleBillingCallback($user, $data, $callback)) {
             return true;
         }
         if ($callback && $this->handleAccountCallback($user, $data, $callback)) {

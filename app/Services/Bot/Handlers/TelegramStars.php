@@ -274,6 +274,16 @@ trait TelegramStars
             if ($pending) {
                 return false;
             }
+            $limitCheck = \App\Services\Bot\Platform\RevenueLimitService::checkAndReserve(
+                $this->database->storeId ?? 0,
+                'stars_payment',
+                $payload,
+                (int) $order['stars'],
+                'XTR',
+            );
+            if (! $limitCheck['allowed']) {
+                return false;
+            }
             $this->query('UPDATE bot_orders SET checkout_id = ?, checkout_at = ? WHERE {{store}} = store_id AND payload = ?', [$queryId, $now, $payload]);
 
             return true;
@@ -335,11 +345,22 @@ trait TelegramStars
             }
             if ($refund) {
                 $this->revokePayment($payment, $timestamp);
+                \App\Services\Bot\Platform\RevenueLimitService::recordRefund((int) $order['store_id'], 'stars_payment', $payload, $timestamp);
 
                 return false;
             }
             if ($payment['refunded_at'] !== null) {
                 return false;
+            }
+            if ($inserted) {
+                \App\Services\Bot\Platform\RevenueLimitService::recordPaid(
+                    (int) $order['store_id'],
+                    'stars_payment',
+                    $payload,
+                    (int) $order['stars'],
+                    'XTR',
+                    $timestamp,
+                );
             }
 
             if ($inserted && $order['promo_id'] !== null) {
