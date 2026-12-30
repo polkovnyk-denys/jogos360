@@ -208,7 +208,7 @@ trait ProductAdministration
                 $this->button($this->adminUi($user, 'btn_prod_resources'), "prod_resources:{$id}.0"),
             ],
             [
-                $this->button($this->adminUi($user, 'btn_prod_notifications'), "prod_notify:{$id}.0"),
+                $this->button($this->planLockedLabel($this->adminUi($user, 'btn_prod_notifications'), 'push_notifications'), "prod_notify:{$id}.0"),
                 $this->button($this->adminUi($user, 'btn_prod_status', ['status' => $status]), "prod_toggle:{$id}"),
             ],
             [

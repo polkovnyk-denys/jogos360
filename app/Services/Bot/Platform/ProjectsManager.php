@@ -21,6 +21,7 @@ final class ProjectsManager
     use HybridSupport;
     use ManagesProjects;
     use PlatformBilling;
+    use PlatformPromoCodes;
     use PlatformWalletUi;
 
     public function __construct(
@@ -123,6 +124,7 @@ final class ProjectsManager
             || preg_match('/^projects(?::([0-9]{1,6}))?$/D', $data) === 1
             || $this->isAccountCallbackData($data)
             || $this->isBillingCallback($data)
+            || $this->isSellerPromoCallback($data)
             || $this->isWalletCallback($data)
             || str_starts_with($data, 'sup_ok:')
             || str_starts_with($data, 'sup_mgr:')
@@ -186,10 +188,13 @@ final class ProjectsManager
             if ($callback && $this->handleAdminBillingCallback($user, $data, $callback)) {
                 return true;
             }
+            if ($callback && $this->handleAdminPromoCallback($user, $data, $callback)) {
+                return true;
+            }
             if ($callback && $this->handleAdminWalletCallback($user, $data, $callback)) {
                 return true;
             }
-            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && ($this->handleAdminBillingInput($user, (string) $previousInputState, $text) || $this->handleAdminWalletInput($user, (string) $previousInputState, $text))) {
+            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && ($this->handleAdminBillingInput($user, (string) $previousInputState, $text) || $this->handleAdminPromoInput($user, (string) $previousInputState, $text) || $this->handleAdminWalletInput($user, (string) $previousInputState, $text))) {
                 return true;
             }
             if (in_array($command, ['/add_author', '/assign_author'], true)) {
@@ -277,6 +282,9 @@ final class ProjectsManager
             return true;
         }
         if ($callback && $this->handleBillingCallback($user, $data, $callback)) {
+            return true;
+        }
+        if ($callback && $this->handleSellerPromoCallback($user, $data, $callback)) {
             return true;
         }
         if ($callback && $this->handleWalletCallback($user, $data, $callback)) {
@@ -367,6 +375,9 @@ final class ProjectsManager
             }
             if ($this->supRoutesUserMessage($user, $previousInputState)) {
                 return $this->supHandleUserMessage($user, $update, $message);
+            }
+            if (isset($message['text']) && $this->handleSellerPromoInput($user, (string) $previousInputState, $text)) {
+                return true;
             }
             if (isset($message['text']) && $this->handleWalletInput($user, (string) $previousInputState, $text)) {
                 return true;

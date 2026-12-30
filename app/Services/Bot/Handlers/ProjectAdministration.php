@@ -27,10 +27,16 @@ trait ProjectAdministration
             $this->saveSession($user, null);
             $op = $session['op'];
             if (in_array($op, ['transfer', 'permit', 'remove'], true)) {
+                if (in_array($op, ['permit', 'remove'], true) && ! $this->requirePlanFeature($user, 'permissions', 'pa')) {
+                    return;
+                }
                 if ($owner) {
                     $this->changeProjectAccess($user, $op, $session['target']);
                 }
             } elseif ($op === 'purge') {
+                if (! $this->requirePlanFeature($user, 'delete_visitors', 'pa')) {
+                    return;
+                }
                 if (! $manager) {
                     $this->cleanVisitors($user, $session['members']);
                 }
@@ -51,6 +57,11 @@ trait ProjectAdministration
                     continue;
                 }
                 $label = $this->adminUi($user, 'pa_'.$section);
+                if ($section === 'rights') {
+                    $label = $this->planLockedLabel($label, 'permissions');
+                } elseif ($section === 'purge') {
+                    $label = $this->planLockedLabel($label, 'delete_visitors');
+                }
                 $body .= "\n— ".$label.' — '.$this->adminUi($user, 'pa_info_'.$section);
                 $buttons[] = $this->button($label, 'pa:'.$section);
             }
@@ -59,21 +70,33 @@ trait ProjectAdministration
             return;
         }
         if ($owner && in_array($action, ['transfer', 'permit'], true)) {
+            if ($action === 'permit' && ! $this->requirePlanFeature($user, 'permissions', 'pa')) {
+                return;
+            }
             $this->administrationPrompt($user, $action === 'transfer' ? 'transfer' : 'rights', $action, $this->adminUi($user, 'pa_prompt_'.$action));
 
             return;
         }
         if ($owner && $action === 'rights') {
+            if (! $this->requirePlanFeature($user, 'permissions', 'pa')) {
+                return;
+            }
             $this->projectPermissions($user, (int) $value);
 
             return;
         }
         if ($owner && $action === 'remove' && ctype_digit($value)) {
+            if (! $this->requirePlanFeature($user, 'permissions', 'pa')) {
+                return;
+            }
             $this->administrationConfirm($user, 'rights', 'remove', $this->adminUi($user, 'pa_remove', ['id' => $value]), ['target' => (int) $value]);
 
             return;
         }
         if (! $manager && in_array($action, ['auto', 'import', 'template', 'purge'], true)) {
+            if ($action === 'purge' && ! $this->requirePlanFeature($user, 'delete_visitors', 'pa')) {
+                return;
+            }
             match ($action) {
                 'auto' => $this->autoDeleteMenu($user, $value),
                 'import' => $this->administrationScreen($user, 'import', $this->adminUi($user, 'pa_import_body', [

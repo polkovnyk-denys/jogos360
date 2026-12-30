@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Bot;
 
+use App\Services\Bot\Platform\RevenueLimitService;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
@@ -47,9 +48,10 @@ final class AdminUsersDirectory
             'projects' => (int) DB::table('bot_projects')->count(),
             'webUsers' => (int) DB::table('users')->count(),
         ];
+        $plans = RevenueLimitService::plans(false);
 
         $authors = ($typeFilter === 'all' || $typeFilter === 'authors')
-            ? $this->loadAuthors($search, $projects, $tz)
+            ? $this->loadAuthors($search, $projects, $plans, $tz)
             : [];
 
         $subscriberResult = ($typeFilter === 'all' || $typeFilter === 'subscribers')
@@ -68,6 +70,7 @@ final class AdminUsersDirectory
             'storeFilter' => $storeIdFilter,
             'stores' => $projects,
             'totals' => $totals,
+            'plans' => $plans,
             'authors' => $authors,
             'subscribers' => $subscriberResult['rows'],
             'subscribersMatchingTotal' => $subscriberResult['total'],
@@ -77,11 +80,20 @@ final class AdminUsersDirectory
 
     /**
      * @param  array<int, string>  $projects
+     * @param  list<array<string, mixed>>  $plans
      * @return list<array<string, mixed>>
      */
-    private function loadAuthors(string $search, array $projects, DateTimeZone $tz): array
+    private function loadAuthors(string $search, array $projects, array $plans, DateTimeZone $tz): array
     {
         $adminIds = $this->parseAdminIds();
+        $planMap = [];
+        foreach ($plans as $plan) {
+            $planMap[(int) $plan['id']] = $plan;
+        }
+        $subscriptions = [];
+        foreach (DB::table('bot_platform_subscriptions')->get(['user_id', 'plan_id', 'pending_plan_id', 'period_end', 'price_cents']) as $sub) {
+            $subscriptions[(int) $sub->user_id] = $sub;
+        }
         $ownerships = [];
         foreach (DB::table('bot_project_owners')->orderBy('project_id')->get(['project_id', 'user_id']) as $owner) {
             $pid = (int) $owner->project_id;
@@ -132,6 +144,14 @@ final class AdminUsersDirectory
             $lang = trim((string) (($row->author_lang ?: $row->sub_lang) ?? ''));
             $timezone = trim((string) ($row->author_timezone ?? ''));
             $seenAt = $row->seen_at !== null ? (int) $row->seen_at : null;
+            $sub = $subscriptions[$userId] ?? null;
+            $plan = $sub ? ($planMap[(int) $sub->plan_id] ?? null) : null;
+            $planSlug = (string) ($plan['slug'] ?? 'free');
+            $planName = (string) ($plan['name'] ?? 'Free');
+            $hasScheduledDowngrade = $sub !== null && $sub->pending_plan_id !== null;
+            $periodEndFormatted = ($sub !== null && $hasScheduledDowngrade && $sub->period_end !== null)
+                ? QueueMonitor::formatTimestamp((int) $sub->period_end, $tz)
+                : null;
 
             $list[] = [
                 'userId' => $userId,
@@ -142,6 +162,10 @@ final class AdminUsersDirectory
                 'lang' => $lang !== '' ? strtoupper($lang) : '—',
                 'timezone' => $timezone !== '' ? $timezone : 'UTC',
                 'projects' => $ownedProjects,
+                'planSlug' => $planSlug,
+                'planName' => $planName,
+                'periodEndFormatted' => $periodEndFormatted,
+                'isGifted' => $sub !== null && (int) $sub->price_cents === 0 && $planSlug !== 'free',
                 'active' => $seenAt !== null,
                 'seenFormatted' => $seenAt !== null ? QueueMonitor::formatTimestamp($seenAt, $tz) : 'Ожидает /start',
             ];

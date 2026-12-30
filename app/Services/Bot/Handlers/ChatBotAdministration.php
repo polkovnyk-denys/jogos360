@@ -63,11 +63,11 @@ trait ChatBotAdministration
         $this->send($user, $this->adminUi($user, 'cb_menu_text'), [
             [$this->button($this->adminUi($user, 'cb_bots'), 'cb_bots'), $this->button($this->adminUi($user, 'cb_lang'), 'cb_lang')],
             [$this->button($this->adminUi($user, 'cb_tz'), 'cb_tz'), $this->button($this->adminUi($user, 'cb_msgs'), 'cb_msgs:menu')],
-            [$this->button($this->adminUi($user, 'cb_utm'), 'cb_utm:0'), $this->button($this->adminUi($user, 'cb_forms'), 'cb_forms:0')],
-            [$this->button($this->adminUi($user, 'cb_broadcast'), 'broadcast:0'), $this->button($this->adminUi($user, 'cb_ref'), 'cb_ref')],
+            [$this->button($this->adminUi($user, 'cb_utm'), 'cb_utm:0'), $this->button($this->planLockedLabel($this->adminUi($user, 'cb_forms'), 'user_auth'), 'cb_forms:0')],
+            [$this->button($this->planLockedLabel($this->adminUi($user, 'cb_broadcast'), 'broadcast'), 'broadcast:0'), $this->button($this->adminUi($user, 'cb_ref'), 'cb_ref')],
             [$this->button($this->adminUi($user, 'cb_protect'), 'cb_protect'), $this->button($this->adminUi($user, 'cb_sub'), 'cb_sub')],
             [$this->button($this->adminUi($user, 'cb_gift'), 'cb_gift'), $this->button($this->adminUi($user, 'cb_donate'), 'cb_donate')],
-            [$this->button($this->adminUi($user, 'cb_promo'), 'cb_promo:0'), $this->button($this->adminUi($user, 'cb_display'), 'cb_display')],
+            [$this->button($this->planLockedLabel($this->adminUi($user, 'cb_promo'), 'promo_codes'), 'cb_promo:0'), $this->button($this->adminUi($user, 'cb_display'), 'cb_display')],
             [$this->button($this->adminUi($user, 'btn_back'), 'admin:0')],
         ]);
     }

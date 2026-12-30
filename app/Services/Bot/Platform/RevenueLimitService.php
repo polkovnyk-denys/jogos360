@@ -975,6 +975,154 @@ final class RevenueLimitService
         );
     }
 
+    /**
+     * Gift a platform subscription plan to a seller for a given number of days (null/0 = permanent).
+     * When a finite duration is set on a paid plan, pending_plan_id is set to Free so rollover
+     * automatically downgrades after period_end.
+     *
+     * @return array{subscription: array<string, mixed>, plan: array<string, mixed>, duration_days: ?int, period_end: int}
+     */
+    public static function grantGiftedPlan(
+        int $userId,
+        int $planId,
+        ?int $durationDays,
+        ?int $actorUserId = null,
+        string $action = 'gift',
+        ?string $note = null,
+        ?int $now = null,
+    ): array {
+        $now ??= time();
+        $db = StoreDatabase::platform();
+        $sub = self::ensureSubscription($userId, $now);
+        $oldPlanId = (int) $sub['plan_id'];
+        $oldPlan = self::planById($oldPlanId);
+        $newPlan = self::planById($planId);
+        if ($newPlan === null) {
+            throw new \InvalidArgumentException('Platform plan not found.');
+        }
+
+        $freePlan = self::planBySlug(self::DEFAULT_PLAN_SLUG);
+        $isFinite = $durationDays !== null && $durationDays > 0;
+        $periodEnd = $isFinite
+            ? $now + ($durationDays * 86400)
+            : self::addOneBillingMonth($now);
+        $pendingPlanId = ($isFinite && $freePlan !== null && (int) $freePlan['id'] !== $planId)
+            ? (int) $freePlan['id']
+            : null;
+
+        $db->query(
+            'UPDATE bot_platform_subscriptions
+             SET plan_id = ?, pending_plan_id = ?, status = ?, price_cents = 0,
+                 custom_revenue_limit_cents = NULL, custom_is_unlimited = NULL,
+                 period_start = ?, period_end = ?, auto_renew = 0, updated_at = ?
+             WHERE id = ?',
+            [$planId, $pendingPlanId, 'active', $now, $periodEnd, $now, (int) $sub['id']],
+        );
+
+        $updated = $db->query('SELECT * FROM bot_platform_subscriptions WHERE id = ?', [(int) $sub['id']])->fetch();
+        self::ensurePeriodRow($updated, $now);
+
+        $auditNote = trim((string) ($note ?? ''));
+        if ($auditNote === '') {
+            $auditNote = $isFinite
+                ? "Gifted {$newPlan['name']} for {$durationDays} days"
+                : "Gifted {$newPlan['name']} (unlimited duration)";
+        }
+
+        self::logPlanChange(
+            $userId,
+            $actorUserId,
+            $action,
+            $oldPlanId,
+            $planId,
+            $oldPlan && ! $oldPlan['is_unlimited'] ? (int) $oldPlan['monthly_revenue_limit_cents'] : null,
+            ! $newPlan['is_unlimited'] ? (int) $newPlan['monthly_revenue_limit_cents'] : null,
+            $auditNote,
+            $now,
+        );
+
+        return [
+            'subscription' => $updated,
+            'plan' => $newPlan,
+            'duration_days' => $isFinite ? $durationDays : null,
+            'period_end' => $periodEnd,
+        ];
+    }
+
+    /**
+     * Redeem a platform promo code for a seller account.
+     *
+     * @return array{ok: bool, error?: string, code?: string, plan?: array<string, mixed>, duration_days?: ?int, period_end?: int}
+     */
+    public static function redeemPlatformPromo(int $userId, string $rawCode, ?int $now = null): array
+    {
+        $now ??= time();
+        $code = strtoupper(trim($rawCode));
+        if ($code === '' || ! preg_match('/^[A-Z0-9_-]{2,64}$/D', $code)) {
+            return ['ok' => false, 'error' => 'not_found'];
+        }
+
+        $db = StoreDatabase::platform();
+        $promo = $db->query('SELECT * FROM bot_platform_promo_codes WHERE code = ?', [$code])->fetch();
+        if (! $promo) {
+            return ['ok' => false, 'error' => 'not_found'];
+        }
+        if ((int) $promo['enabled'] !== 1) {
+            return ['ok' => false, 'error' => 'disabled'];
+        }
+        if ($promo['expires_at'] !== null && (int) $promo['expires_at'] <= $now) {
+            return ['ok' => false, 'error' => 'expired'];
+        }
+        $maxUses = (int) $promo['max_uses'];
+        if ($maxUses > 0 && (int) $promo['uses'] >= $maxUses) {
+            return ['ok' => false, 'error' => 'limit_reached'];
+        }
+
+        $alreadyUsed = $db->query(
+            'SELECT 1 FROM bot_platform_promo_redemptions WHERE promo_id = ? AND user_id = ? LIMIT 1',
+            [(int) $promo['id'], $userId],
+        )->fetchColumn();
+        if ($alreadyUsed !== false) {
+            return ['ok' => false, 'error' => 'already_used'];
+        }
+
+        $plan = self::planById((int) $promo['plan_id']);
+        if ($plan === null) {
+            return ['ok' => false, 'error' => 'not_found'];
+        }
+
+        $durationDays = (int) $promo['duration_days'] > 0 ? (int) $promo['duration_days'] : null;
+
+        $db->query(
+            'UPDATE bot_platform_promo_codes SET uses = uses + 1, updated_at = ? WHERE id = ?',
+            [$now, (int) $promo['id']],
+        );
+
+        $grant = self::grantGiftedPlan(
+            $userId,
+            (int) $plan['id'],
+            $durationDays,
+            null,
+            'promo',
+            "Promo code {$code}",
+            $now,
+        );
+
+        $db->query(
+            'INSERT INTO bot_platform_promo_redemptions (promo_id, user_id, plan_id, duration_days, period_end, redeemed_at)
+             VALUES (?, ?, ?, ?, ?, ?)',
+            [(int) $promo['id'], $userId, (int) $plan['id'], $durationDays ?? 0, $durationDays !== null ? $grant['period_end'] : null, $now],
+        );
+
+        return [
+            'ok' => true,
+            'code' => $code,
+            'plan' => $grant['plan'],
+            'duration_days' => $grant['duration_days'],
+            'period_end' => $grant['period_end'],
+        ];
+    }
+
     public static function ownerLocale(int $userId): string
     {
         $lang = StoreDatabase::platform()->query('SELECT lang FROM bot_platform_authors WHERE user_id = ?', [$userId])->fetchColumn();

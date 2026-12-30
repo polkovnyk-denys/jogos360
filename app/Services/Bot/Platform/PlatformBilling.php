@@ -136,7 +136,8 @@ trait PlatformBilling
             ? $this->authorUi($user, 'wal_enabled')
             : $this->authorUi($user, 'wal_disabled');
 
-        $text .= "\n\n".$this->authorUi($user, 'wal_home', [
+        $isFreePlan = ($plan['slug'] ?? '') === 'free' || $price <= 0;
+        $text .= "\n\n".$this->authorUi($user, $isFreePlan ? 'wal_home_free' : 'wal_home', [
             'balance' => RevenueLimitService::formatUsd($balance),
             'plan' => $planName,
             'price' => RevenueLimitService::formatUsd($price),
@@ -146,7 +147,7 @@ trait PlatformBilling
 
         if ($debt > 0) {
             $text .= "\n\n".$this->authorUi($user, 'wal_debt_warning', ['debt' => RevenueLimitService::formatUsd($debt)]);
-        } elseif ($balance < $price && (int) $sub['auto_renew'] === 1) {
+        } elseif (! $isFreePlan && $balance < $price && (int) $sub['auto_renew'] === 1) {
             $text .= "\n\n".$this->authorUi($user, 'wal_shortfall_warning', [
                 'required' => RevenueLimitService::formatUsd($price - $balance),
             ]);
@@ -154,6 +155,7 @@ trait PlatformBilling
 
         $buttons = [
             [['text' => $this->authorUi($user, 'btn_rev_upgrade'), 'callback_data' => 'rev_upgrade']],
+            [['text' => $this->authorUi($user, 'btn_pp_redeem'), 'callback_data' => 'acc_promo']],
             [
                 ['text' => $this->authorUi($user, 'btn_wal_add_funds'), 'callback_data' => 'wal_add'],
                 ['text' => $this->authorUi($user, 'btn_wal_history'), 'callback_data' => 'wal_tx:1'],

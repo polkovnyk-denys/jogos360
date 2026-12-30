@@ -31,6 +31,13 @@
         </div>
     </header>
 
+    @if (session('gift_status'))
+        <div class="alert alert-ok" role="status">{{ session('gift_status') }}</div>
+    @endif
+    @if (session('gift_error'))
+        <div class="alert alert-error" role="alert">{{ session('gift_error') }}</div>
+    @endif
+
     <div class="stat-grid" aria-label="Сводка по пользователям">
         <div class="stat-card">
             <span class="stat-label">Продавцы (авторы)</span>
@@ -112,6 +119,8 @@
                                 <th scope="col">Telegram ID</th>
                                 <th scope="col">Пользователь</th>
                                 <th scope="col">Роль и статус</th>
+                                <th scope="col">Тариф</th>
+                                <th scope="col">Подарить подписку</th>
                                 <th scope="col">Проекты</th>
                                 <th scope="col">Язык / ЧП</th>
                                 <th scope="col">Последний вход</th>
@@ -137,6 +146,39 @@
                                         <span class="ref-code">
                                             {{ $author['active'] ? 'Активен в боте' : 'Ожидает /start' }}
                                         </span>
+                                    </td>
+                                    <td>
+                                        <span class="badge {{ $author['planSlug'] === 'free' ? 'badge-muted' : 'badge-ok' }}">
+                                            {{ $author['planName'] }}
+                                        </span>
+                                        @if ($author['isGifted'])
+                                            <span class="ref-code">Подарок</span>
+                                        @endif
+                                        @if ($author['periodEndFormatted'] !== null)
+                                            <span class="ref-code">до {{ $author['periodEndFormatted'] }}</span>
+                                        @endif
+                                    </td>
+                                    <td>
+                                        <form method="POST" action="{{ route('users.gift-plan', $author['userId']) }}" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:220px;">
+                                            @csrf
+                                            <select name="plan_id" aria-label="Тариф для {{ $author['userId'] }}" style="padding:4px 6px;border-radius:6px;border:1px solid #d1d5db;font-size:12px;">
+                                                @foreach ($directory['plans'] as $plan)
+                                                    <option value="{{ $plan['id'] }}" @selected($plan['slug'] === $author['planSlug'])>{{ $plan['name'] }}</option>
+                                                @endforeach
+                                            </select>
+                                            <select name="duration_preset" aria-label="Срок подписки" style="padding:4px 6px;border-radius:6px;border:1px solid #d1d5db;font-size:12px;">
+                                                <option value="7">7 дней</option>
+                                                <option value="14">14 дней</option>
+                                                <option value="30" selected>30 дней</option>
+                                                <option value="90">90 дней</option>
+                                                <option value="180">180 дней</option>
+                                                <option value="365">365 дней</option>
+                                                <option value="forever">Навсегда</option>
+                                                <option value="custom">Своё (дней)</option>
+                                            </select>
+                                            <input type="number" name="duration_days" min="1" max="3650" placeholder="Дни" aria-label="Количество дней" style="width:64px;padding:4px 6px;border-radius:6px;border:1px solid #d1d5db;font-size:12px;">
+                                            <button type="submit" class="btn-secondary" style="padding:4px 10px;font-size:12px;">🎁 Подарить</button>
+                                        </form>
                                     </td>
                                     <td>
                                         @if ($author['projects'] === [])

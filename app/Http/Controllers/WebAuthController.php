@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Bot\AdminUsersDirectory;
 use App\Services\Bot\CurrencyConverter;
+use App\Services\Bot\Platform\RevenueLimitService;
 use App\Services\Bot\QueueMonitor;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -52,6 +53,52 @@ final class WebAuthController extends Controller
                 $user?->id,
             ),
         ]);
+    }
+
+    public function giftPlan(Request $request, int $telegramId): RedirectResponse
+    {
+        $validated = $request->validate([
+            'plan_id' => ['required', 'integer', 'min:1'],
+            'duration_preset' => ['nullable', 'string'],
+            'duration_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
+            'note' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        $plan = RevenueLimitService::planById((int) $validated['plan_id']);
+        if ($plan === null) {
+            return redirect()
+                ->route('users.index')
+                ->with('gift_error', 'Выбранный тариф не найден.');
+        }
+
+        $preset = (string) ($validated['duration_preset'] ?? '30');
+        $customDays = isset($validated['duration_days']) && $validated['duration_days'] !== ''
+            ? (int) $validated['duration_days']
+            : null;
+
+        $durationDays = match (true) {
+            $preset === 'custom' && $customDays !== null => $customDays > 0 ? $customDays : null,
+            $preset === 'forever' => null,
+            ctype_digit($preset) && (int) $preset > 0 => (int) $preset,
+            default => null,
+        };
+
+        $grant = RevenueLimitService::grantGiftedPlan(
+            $telegramId,
+            (int) $plan['id'],
+            $durationDays,
+            null,
+            'gift',
+            trim((string) ($validated['note'] ?? '')) !== '' ? 'Web gift: '.trim((string) $validated['note']) : 'Web admin gift',
+        );
+
+        $durationLabel = $grant['duration_days'] !== null
+            ? "на {$grant['duration_days']} дн."
+            : 'без ограничения срока';
+
+        return redirect()
+            ->route('users.index')
+            ->with('gift_status', "Пользователю {$telegramId} выдан тариф «{$grant['plan']['name']}» {$durationLabel}.");
     }
 
     public function runTick(Request $request): RedirectResponse

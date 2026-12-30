@@ -9,6 +9,8 @@ use App\Services\Bot\BotLocale;
 use App\Services\Bot\Payments\CheckoutError;
 use App\Services\Bot\Payments\CheckoutService;
 use App\Services\Bot\Persistence\StoreDatabase;
+use App\Services\Bot\Platform\PlanFeatures;
+use App\Services\Bot\Platform\RevenueLimitService;
 use App\Services\Bot\Telegram\TelegramApi;
 use App\Services\Bot\Telegram\TelegramError;
 use Closure;
@@ -797,7 +799,9 @@ final class CourseBot
                 'welcome_setting' => $this->beginSetting($user, $argument),
                 'rule_event' => $this->beginRule($user, $argument),
                 'rule_step' => $this->ruleChoice($user, $argument),
-                'broadcast_scope' => $this->beginBroadcast($user, $argument),
+                'broadcast_scope' => $this->requirePlanFeature($user, 'broadcast', 'cb_menu')
+                    ? $this->beginBroadcast($user, $argument)
+                    : null,
                 'notifications', 'mute', 'unmute' => $this->notifications($user, $action),
                 default => $this->adminAction($user, $action, $id, $argument),
             };
@@ -815,6 +819,62 @@ final class CourseBot
             $this->callbackMessage = null;
             $this->callbackAnswered = false;
         }
+    }
+
+    private function planOwnerId(): ?int
+    {
+        $ownerId = $this->projectMeta['owner_id'] ?? null;
+        if ($ownerId !== null && (int) $ownerId > 0) {
+            return (int) $ownerId;
+        }
+        if ($this->project !== null && $this->project > 0) {
+            return RevenueLimitService::ownerForStore($this->project);
+        }
+
+        return null;
+    }
+
+    private function sellerHasFeature(string $feature): bool
+    {
+        $ownerId = $this->planOwnerId();
+        if ($ownerId === null || $ownerId <= 0) {
+            return true;
+        }
+
+        return PlanFeatures::allowsUser($ownerId, $feature);
+    }
+
+    private function planLockedLabel(string $label, string $feature): string
+    {
+        return $this->sellerHasFeature($feature) ? $label : '🔒 '.$label;
+    }
+
+    private function requirePlanFeature(int $user, string $feature, string $back = 'admin:0'): bool
+    {
+        $ownerId = $this->planOwnerId();
+        if ($ownerId === null || $ownerId <= 0) {
+            return true;
+        }
+        if (PlanFeatures::allowsUser($ownerId, $feature)) {
+            return true;
+        }
+
+        $details = PlanFeatures::denialDetails($ownerId, $feature);
+        $featureName = $this->adminUi($user, 'plan_feature_'.$feature);
+        $params = [
+            'feature' => $featureName,
+            'current' => $details['current_name'],
+            'required' => $details['required_name'],
+        ];
+        $this->answerCallbackAlert($this->adminUi($user, 'plan_feature_locked_alert', $params), true);
+        $buttons = [];
+        if ($this->project !== null) {
+            $buttons[] = [$this->button($this->adminUi($user, 'btn_plan_upgrade'), 'rev_upgrade')];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), $back)];
+        $this->send($user, $this->adminUi($user, 'plan_feature_locked', $params), $buttons);
+
+        return false;
     }
 
     private function answerCallbackAlert(string $text, bool $showAlert = false): void

@@ -16,6 +16,25 @@ trait CourseAdministration
             return;
         }
 
+        $gatedFeature = match ($action) {
+            'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_media', 'cb_form_del_media',
+            'cb_form_preview', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats',
+            'cb_form_export', 'cb_form_toggle', 'cb_form_del' => ['user_auth', 'cb_menu'],
+            'broadcast', 'broadcast_lang', 'broadcast_tag', 'broadcast_course', 'broadcast_tariff',
+            'broadcast_media', 'broadcast_btn', 'broadcast_form', 'broadcast_send',
+            'broadcast_info', 'broadcast_stop' => ['broadcast', 'cb_menu'],
+            'prod_notify', 'prod_notify_card', 'prod_notify_edit', 'prod_notify_del_media',
+            'prod_notify_days', 'prod_notify_toggle', 'prod_notify_preview', 'prod_notify_del',
+            'prod_notify_new', 'prod_notify_type' => ['push_notifications', 'products:0'],
+            'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs',
+            'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info',
+            'cb_promo_toggle', 'cb_promo_del' => ['promo_codes', 'cb_menu'],
+            default => null,
+        };
+        if ($gatedFeature !== null && ! $this->requirePlanFeature($user, $gatedFeature[0], $gatedFeature[1])) {
+            return;
+        }
+
         if (in_array($action, ['edit_lessons', 'sales', 'automation', 'ext_orders'], true)) {
             if (preg_match('/^([0-9]{1,18})\.([0-9]{1,7})$/D', $argument, $matches)) {
                 $course = (int) $matches[1];
