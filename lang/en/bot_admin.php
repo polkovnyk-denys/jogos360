@@ -1162,4 +1162,13 @@ return [
     'admin_notif_msg_subscription_purchase' => "💳 Subscription purchase / upgrade\n\nUser ID: :user_id\nPlan: :plan\nPrice: :price/mo",
     'admin_notif_msg_support' => "📩 New support ticket #:ticket_id\n\nFrom: :name (ID: :user_id)",
     'donations_bot_line' => "\nDirect donation link in bot: :url",
+    'donations_ps_line' => "\nPayment systems: :systems",
+    'donations_ps_none' => "\nPayment systems: Telegram Stars only",
+    'btn_donate_ps' => "💳 Payment systems",
+    'donations_ps_prompt' => "Choose which payment systems should be available for donations:",
+    'donations_ps_empty' => "You have not added any payment systems yet. Add one under Payment Systems first.",
+    'donations_ps_no_details' => "Payment details for this method have not been provided yet.",
+    'donations_currency_line' => "\nCurrency: :currency",
+    'btn_donate_currency' => "💱 Currency (:currency)",
+    'donations_currency_prompt' => "Choose the currency for donations (current: :currency):",
 ];

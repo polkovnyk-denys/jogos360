@@ -1171,4 +1171,13 @@ return [
     'admin_notif_msg_subscription_purchase' => "💳 Покупка / обновление подписки\n\nПользователь: :user_id\nТариф: :plan\nЦена: :price/мес",
     'admin_notif_msg_support' => "📩 Новое обращение в поддержку #:ticket_id\n\nОт: :name (ID: :user_id)",
     'donations_bot_line' => "\nПрямая ссылка на донаты в боте: :url",
+    'donations_ps_line' => "\nПлатёжные системы: :systems",
+    'donations_ps_none' => "\nПлатёжные системы: только Telegram Stars",
+    'btn_donate_ps' => "💳 Платёжные системы",
+    'donations_ps_prompt' => "Выберите платёжные системы, которые будут доступны для донатов:",
+    'donations_ps_empty' => "Вы пока не добавили ни одной платёжной системы. Сначала добавьте её в разделе «Платёжные системы».",
+    'donations_ps_no_details' => "Реквизиты для этой платёжной системы ещё не указаны.",
+    'donations_currency_line' => "\nВалюта: :currency",
+    'btn_donate_currency' => "💱 Валюта (:currency)",
+    'donations_currency_prompt' => "Выберите валюту для донатов (сейчас: :currency):",
 ];

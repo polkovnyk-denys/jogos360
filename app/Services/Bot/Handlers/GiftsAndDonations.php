@@ -46,30 +46,181 @@ trait GiftsAndDonations
         $this->giftSettingsMenu($user);
     }
 
+    private const DONATION_CURRENCIES = ['XTR', 'USD', 'EUR', 'UAH', 'RUB', 'KZT', 'GBP', 'PLN', 'USDT', 'TON', 'BTC'];
+
+    private function donationCurrency(): string
+    {
+        $cur = strtoupper(trim($this->setting('donate_currency', 'XTR')));
+
+        return $cur !== '' ? $cur : 'XTR';
+    }
+
+    private function formatDonationAmount(int $amount, ?string $currency = null): string
+    {
+        $cur = strtoupper(trim($currency ?? $this->donationCurrency()));
+
+        return $cur === 'XTR' ? "{$amount} ⭐" : "{$amount} {$cur}";
+    }
+
     private function donateSettingsMenu(int $user): void
     {
         $this->saveSession($user, null);
         $enabled = $this->donationsEnabled();
+        $currency = $this->donationCurrency();
         $starsTotal = (int) $this->query("SELECT COALESCE(SUM(amount), 0) FROM {{read:donations}} WHERE channel = 'stars' AND state = 'paid'")->fetchColumn();
         $paidCount = (int) $this->query("SELECT COUNT(*) FROM {{read:donations}} WHERE state = 'paid'")->fetchColumn();
         $presets = implode(', ', $this->donationStarPresets());
+        $currencyLabel = $currency === 'XTR' ? 'Telegram Stars (XTR)' : $currency;
         $text = $this->adminUi($user, 'donations_card', [
             'status' => $this->adminUi($user, $enabled ? 'donations_on' : 'donations_off'),
             'presets' => $presets,
             'count' => $paidCount,
         ]).($starsTotal ? " ({$starsTotal} ⭐)" : '');
+        $text .= $this->adminUi($user, 'donations_currency_line', ['currency' => $currencyLabel]);
         $botUsername = $this->botUsername();
         if ($botUsername !== '') {
-            $text .= $this->adminUi($user, 'donations_bot_line', ['url' => $this->telegramStartLink($botUsername, 'donate')]);
+            $text .= $this->adminUi($user, 'donations_bot_line', ['url' => 'https://t.me/'.ltrim($botUsername, '@').'?start=donate']);
         } elseif ($this->checkout !== null) {
             $text .= $this->adminUi($user, 'donations_web_line', ['url' => $this->checkout->link('donate')]);
+        }
+        $selectedPs = $this->storeDonationPaymentSystems();
+        if ($selectedPs !== []) {
+            $names = implode(', ', array_map(static fn (array $ps): string => (string) $ps['title'], $selectedPs));
+            $text .= $this->adminUi($user, 'donations_ps_line', ['systems' => $names]);
+        } else {
+            $text .= $this->adminUi($user, 'donations_ps_none');
         }
         $toggle = $enabled ? 'off' : 'on';
         $this->send($user, $text, [
             [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_donate_toggle:{$toggle}")],
-            [$this->button($this->adminUi($user, 'btn_donate_amounts'), 'cb_donate_amounts')],
+            [
+                $this->button($this->adminUi($user, 'btn_donate_amounts'), 'cb_donate_amounts'),
+                $this->button($this->adminUi($user, 'btn_donate_currency', ['currency' => $currency === 'XTR' ? '⭐' : $currency]), 'cb_donate_cur'),
+            ],
+            [$this->button($this->adminUi($user, 'btn_donate_ps'), 'cb_donate_ps')],
             [$this->button($this->adminUi($user, 'btn_back'), 'cb_menu')],
         ]);
+    }
+
+    private function donateCurrencyMenu(int $user): void
+    {
+        $this->saveSession($user, null);
+        $current = $this->donationCurrency();
+        $available = self::DONATION_CURRENCIES;
+        foreach ($this->storeDonationPaymentSystems() as $ps) {
+            $default = strtoupper(trim((string) ($ps['default_currency'] ?? '')));
+            if ($default !== '' && ! in_array($default, $available, true)) {
+                $available[] = $default;
+            }
+            $decoded = json_decode((string) ($ps['currencies'] ?? '[]'), true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $c) {
+                    $code = strtoupper(trim((string) $c));
+                    if ($code !== '' && ! in_array($code, $available, true)) {
+                        $available[] = $code;
+                    }
+                }
+            }
+        }
+        $buttons = [];
+        $row = [];
+        foreach ($available as $code) {
+            $mark = $code === $current ? '● ' : '';
+            $label = $code === 'XTR' ? "{$mark}XTR (⭐)" : "{$mark}{$code}";
+            $row[] = $this->button($label, "cb_donate_cur_set:{$code}");
+            if (count($row) === 3) {
+                $buttons[] = $row;
+                $row = [];
+            }
+        }
+        if ($row !== []) {
+            $buttons[] = $row;
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate')];
+        $this->send($user, $this->adminUi($user, 'donations_currency_prompt', ['currency' => $current]), $buttons);
+    }
+
+    private function selectDonateCurrency(int $user, string $currency): void
+    {
+        $code = strtoupper(trim($currency));
+        if (preg_match('/^[A-Z0-9]{2,10}$/D', $code)) {
+            $this->setSetting('donate_currency', $code);
+        }
+        $this->donateSettingsMenu($user);
+    }
+
+    /** @return list<int> */
+    private function donationPaymentSystemIds(): array
+    {
+        $raw = $this->setting('donate_payment_system_ids', '[]');
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(array_map('intval', $decoded), static fn (int $id): bool => $id > 0)));
+    }
+
+    /** @param list<int> $ids */
+    private function saveDonationPaymentSystemIds(array $ids): void
+    {
+        $clean = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
+        $this->setSetting('donate_payment_system_ids', json_encode($clean, JSON_THROW_ON_ERROR));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function storeDonationPaymentSystems(): array
+    {
+        $ids = $this->donationPaymentSystemIds();
+        if ($ids === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+
+        return $this->query(
+            "SELECT id, provider, title, default_currency, currencies, details, media_kind, file_id
+             FROM {{read:payment_systems}}
+             WHERE id IN ({$placeholders})
+             ORDER BY id",
+            $ids,
+        )->fetchAll();
+    }
+
+    private function donatePaymentSystemsMenu(int $user): void
+    {
+        $this->saveSession($user, null);
+        $systems = $this->query(
+            'SELECT id, provider, title, default_currency FROM {{read:payment_systems}} ORDER BY id',
+        )->fetchAll();
+        $selected = array_flip($this->donationPaymentSystemIds());
+        $buttons = [];
+        foreach ($systems as $ps) {
+            $id = (int) $ps['id'];
+            $icon = isset($selected[$id]) ? '✅' : '⚪';
+            $cur = trim((string) ($ps['default_currency'] ?? ''));
+            $label = "{$icon} {$ps['title']}".($cur !== '' ? " ({$cur})" : '');
+            $buttons[] = [$this->button($label, "cb_donate_ps_toggle:{$id}")];
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate')];
+        $text = $systems === []
+            ? $this->adminUi($user, 'donations_ps_empty')
+            : $this->adminUi($user, 'donations_ps_prompt');
+        $this->send($user, $text, $buttons);
+    }
+
+    private function toggleDonatePaymentSystem(int $user, int $psId): void
+    {
+        $exists = $this->row('SELECT id FROM {{read:payment_systems}} WHERE id = ?', [$psId]);
+        if ($exists) {
+            $ids = $this->donationPaymentSystemIds();
+            if (in_array($psId, $ids, true)) {
+                $ids = array_values(array_filter($ids, static fn (int $id): bool => $id !== $psId));
+            } else {
+                $ids[] = $psId;
+            }
+            $this->saveDonationPaymentSystemIds($ids);
+        }
+        $this->donatePaymentSystemsMenu($user);
     }
 
     private function toggleDonations(int $user, string $argument): void
@@ -365,15 +516,20 @@ trait GiftsAndDonations
             return;
         }
         $buttons = [];
-        if ($this->paymentsEnabled()) {
+        if ($this->paymentsEnabled() && $this->donationCurrency() === 'XTR') {
             $starButtons = array_map(
-                fn (int $amount): array => $this->button("{$amount} ⭐", "donate_stars:{$amount}"),
+                fn (int $amount): array => $this->button($this->formatDonationAmount($amount, 'XTR'), "donate_stars:{$amount}"),
                 $this->donationStarPresets(),
             );
             foreach (array_chunk($starButtons, 2) as $row) {
                 $buttons[] = $row;
             }
             $buttons[] = [$this->button($this->ui($user, 'donate_custom_stars'), 'donate_stars_custom')];
+        }
+        foreach ($this->storeDonationPaymentSystems() as $ps) {
+            $cur = trim((string) ($ps['default_currency'] ?? ''));
+            $label = "💳 {$ps['title']}".($cur !== '' ? " ({$cur})" : '');
+            $buttons[] = [$this->button($label, "donate_ps:{$ps['id']}")];
         }
         if ($this->checkout !== null && $this->checkout->donationProviders() !== []) {
             $buttons[] = [['text' => $this->ui($user, 'donate_web'), 'url' => $this->checkout->link('donate', ['lang' => $this->language($user)])]];
@@ -383,6 +539,42 @@ trait GiftsAndDonations
         }
         $buttons[] = [$this->accountOrHomeButton($user)];
         $this->send($user, $this->ui($user, 'donate_intro'), $buttons);
+    }
+
+    private function donateWithPaymentSystem(int $user, int $psId): void
+    {
+        if (! $this->donationsEnabled()) {
+            $this->allowProjects ? $this->menu($user) : $this->learnerAccount($user);
+
+            return;
+        }
+        $enabledIds = $this->donationPaymentSystemIds();
+        if (! in_array($psId, $enabledIds, true)) {
+            $this->donateMenu($user);
+
+            return;
+        }
+        $ps = $this->row(
+            'SELECT id, provider, title, default_currency, details FROM {{read:payment_systems}} WHERE id = ?',
+            [$psId],
+        );
+        if (! $ps) {
+            $this->donateMenu($user);
+
+            return;
+        }
+        $details = trim((string) ($ps['details'] ?? ''));
+        $cur = trim((string) ($ps['default_currency'] ?? ''));
+        $text = "💳 {$ps['title']}".($cur !== '' ? " ({$cur})" : '');
+        if ($details !== '') {
+            $text .= "\n\n{$details}";
+        } else {
+            $text .= "\n\n".$this->adminUi($user, 'donations_ps_no_details');
+        }
+        $buttons = [
+            [$this->button($this->adminUi($user, 'btn_back'), 'donate')],
+        ];
+        $this->send($user, $text, $buttons);
     }
 
     private function beginCustomStarsDonate(int $user): void
