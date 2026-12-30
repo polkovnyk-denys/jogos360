@@ -86,7 +86,7 @@
         <div class="stat-card">
             <span class="stat-label" style="display:block;margin-bottom:4px;">Продажи / покупки</span>
             <span class="stat-value" style="display:block;">{{ $totals['sales'] }}</span>
-            <span class="subtext" style="display:block;margin-top:6px;">Продаж сделано: {{ $totals['sales'] }} · Покупок как клиент: {{ $totals['purchasesAsBuyer'] }}</span>
+            <span class="subtext" style="display:block;margin-top:6px;">Продаж сделано: {{ $totals['sales'] }}<br>Покупок как клиент: {{ $totals['purchasesAsBuyer'] }}</span>
         </div>
     </div>
 
