@@ -137,8 +137,8 @@
                                 <th scope="col">Telegram ID</th>
                                 <th scope="col">Пользователь</th>
                                 <th scope="col">Роль и статус</th>
-                                <th scope="col">Тариф</th>
-                                <th scope="col">Подарить подписку</th>
+                                <th scope="col">Тарифный план</th>
+                                <th scope="col">Действие</th>
                                 <th scope="col">Проекты</th>
                                 <th scope="col">Язык / ЧП</th>
                                 <th scope="col">Последний вход</th>
@@ -147,9 +147,15 @@
                         <tbody>
                             @foreach ($directory['authors'] as $author)
                                 <tr>
-                                    <th scope="row">{{ $author['userId'] }}</th>
+                                    <th scope="row">
+                                        <a href="{{ route('users.show', $author['userId']) }}" style="color:var(--brand);text-decoration:none;font-weight:700;">
+                                            {{ $author['userId'] }}
+                                        </a>
+                                    </th>
                                     <td>
-                                        <strong>{{ $author['displayName'] }}</strong>
+                                        <a href="{{ route('users.show', $author['userId']) }}" style="color:var(--text);text-decoration:none;">
+                                            <strong>{{ $author['displayName'] }}</strong>
+                                        </a>
                                         @if ($author['username'] !== null)
                                             <span class="ref-code">{{ $author['username'] }}</span>
                                         @endif
@@ -177,26 +183,18 @@
                                         @endif
                                     </td>
                                     <td>
-                                        <form method="POST" action="{{ route('users.gift-plan', $author['userId']) }}" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:220px;">
-                                            @csrf
-                                            <select name="plan_id" aria-label="Тариф для {{ $author['userId'] }}" style="padding:4px 6px;border-radius:6px;border:1px solid #d1d5db;font-size:12px;">
-                                                @foreach ($directory['plans'] as $plan)
-                                                    <option value="{{ $plan['id'] }}" @selected($plan['slug'] === $author['planSlug'])>{{ $plan['name'] }}</option>
-                                                @endforeach
-                                            </select>
-                                            <select name="duration_preset" aria-label="Срок подписки" style="padding:4px 6px;border-radius:6px;border:1px solid #d1d5db;font-size:12px;">
-                                                <option value="7">7 дней</option>
-                                                <option value="14">14 дней</option>
-                                                <option value="30" selected>30 дней</option>
-                                                <option value="90">90 дней</option>
-                                                <option value="180">180 дней</option>
-                                                <option value="365">365 дней</option>
-                                                <option value="forever">Навсегда</option>
-                                                <option value="custom">Своё (дней)</option>
-                                            </select>
-                                            <input type="number" name="duration_days" min="1" max="3650" placeholder="Дни" aria-label="Количество дней" style="width:64px;padding:4px 6px;border-radius:6px;border:1px solid #d1d5db;font-size:12px;">
-                                            <button type="submit" class="btn-secondary" style="padding:4px 10px;font-size:12px;">🎁 Подарить</button>
-                                        </form>
+                                        <button
+                                            type="button"
+                                            class="btn-secondary"
+                                            style="padding:.45rem .85rem;font-size:.86rem;white-space:nowrap;"
+                                            data-open-plan-modal
+                                            data-user-id="{{ $author['userId'] }}"
+                                            data-user-name="{{ $author['displayName'] }}{{ $author['username'] ? ' ('.$author['username'].')' : '' }}"
+                                            data-plan-slug="{{ $author['planSlug'] }}"
+                                            data-action="{{ route('users.gift-plan', $author['userId']) }}"
+                                        >
+                                            Присвоить тариф
+                                        </button>
                                     </td>
                                     <td>
                                         @if ($author['projects'] === [])
@@ -327,5 +325,135 @@
                 </div>
             @endif
         </section>
+    @endif
+
+    @if ($type === 'authors')
+        <dialog id="assign-plan-modal" aria-labelledby="assign-plan-title" style="padding:0;border:1px solid var(--border);border-radius:1rem;max-width:460px;width:calc(100% - 2rem);box-shadow:0 24px 60px rgb(23 39 42 / 22%);color:var(--text);">
+            <form method="POST" id="assign-plan-form" action="" style="padding:1.5rem;">
+                @csrf
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:1.1rem;">
+                    <div>
+                        <h3 id="assign-plan-title" style="margin:0 0 4px;font-size:1.2rem;">Присвоить тарифный план</h3>
+                        <p id="assign-plan-user" class="subtext" style="margin:0;"></p>
+                    </div>
+                    <button type="button" data-close-plan-modal aria-label="Закрыть" style="border:none;background:#eef4f2;color:var(--text);width:32px;height:32px;border-radius:999px;cursor:pointer;font-size:1.1rem;line-height:1;">×</button>
+                </div>
+
+                <div class="field" style="margin-bottom:1rem;">
+                    <label for="modal-plan-id">Тарифный план</label>
+                    <select id="modal-plan-id" name="plan_id" required style="width:100%;min-height:44px;padding:.5rem .75rem;border:1px solid #6b7f7b;border-radius:.65rem;font:inherit;">
+                        @foreach ($directory['plans'] as $plan)
+                            <option value="{{ $plan['id'] }}" data-slug="{{ $plan['slug'] }}">
+                                {{ $plan['name'] }}
+                                @if ((int) $plan['monthly_price_cents'] > 0)
+                                    — ${{ number_format((int) $plan['monthly_price_cents'] / 100, 0) }}/мес
+                                @endif
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <fieldset style="margin:0 0 1rem;padding:0;border:none;">
+                    <legend style="font-weight:600;margin-bottom:.5rem;">Срок действия</legend>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:.75rem;">
+                        <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:.55rem;cursor:pointer;font-weight:500;font-size:.9rem;">
+                            <input type="radio" name="duration_mode" value="days" checked> В днях
+                        </label>
+                        <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:.55rem;cursor:pointer;font-weight:500;font-size:.9rem;">
+                            <input type="radio" name="duration_mode" value="date"> До даты
+                        </label>
+                        <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:.55rem;cursor:pointer;font-weight:500;font-size:.9rem;">
+                            <input type="radio" name="duration_mode" value="forever"> Навсегда
+                        </label>
+                    </div>
+
+                    <div id="duration-days-panel" style="display:flex;flex-direction:column;gap:8px;">
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                            @foreach ([7, 14, 30, 90, 180, 365] as $preset)
+                                <button type="button" data-days-preset="{{ $preset }}" style="padding:5px 10px;border:1px solid var(--border);border-radius:.5rem;background:var(--surface-alt);color:var(--text);font-size:.85rem;font-weight:600;cursor:pointer;">
+                                    {{ $preset }} дн.
+                                </button>
+                            @endforeach
+                        </div>
+                        <input id="modal-duration-days" type="number" name="duration_days" min="1" max="3650" value="30" placeholder="Количество дней" style="width:100%;min-height:44px;padding:.5rem .75rem;border:1px solid #6b7f7b;border-radius:.65rem;font:inherit;">
+                    </div>
+
+                    <div id="duration-date-panel" hidden>
+                        <input id="modal-expires-date" type="date" name="expires_date" min="{{ date('Y-m-d', strtotime('+1 day')) }}" style="width:100%;min-height:44px;padding:.5rem .75rem;border:1px solid #6b7f7b;border-radius:.65rem;font:inherit;">
+                    </div>
+                </fieldset>
+
+                <div class="field" style="margin-bottom:1.25rem;">
+                    <label for="modal-plan-note">Комментарий (необязательно)</label>
+                    <input id="modal-plan-note" type="text" name="note" maxlength="200" placeholder="Например: подарок за участие в бета-тесте" style="min-height:44px;">
+                </div>
+
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button type="button" class="btn-outline" data-close-plan-modal>Отмена</button>
+                    <button type="submit" class="btn-secondary">Сохранить тариф</button>
+                </div>
+            </form>
+        </dialog>
+
+        <style>
+            #assign-plan-modal::backdrop {
+                background: rgb(23 39 42 / 48%);
+                backdrop-filter: blur(2px);
+            }
+        </style>
+
+        <script>
+            (() => {
+                const dialog = document.getElementById('assign-plan-modal');
+                if (!dialog) return;
+                const form = document.getElementById('assign-plan-form');
+                const userLabel = document.getElementById('assign-plan-user');
+                const planSelect = document.getElementById('modal-plan-id');
+                const daysPanel = document.getElementById('duration-days-panel');
+                const datePanel = document.getElementById('duration-date-panel');
+                const daysInput = document.getElementById('modal-duration-days');
+                const dateInput = document.getElementById('modal-expires-date');
+                const radios = form.querySelectorAll('input[name="duration_mode"]');
+
+                const syncMode = () => {
+                    const mode = form.querySelector('input[name="duration_mode"]:checked')?.value || 'days';
+                    daysPanel.hidden = mode !== 'days';
+                    datePanel.hidden = mode !== 'date';
+                    daysInput.required = mode === 'days';
+                    dateInput.required = mode === 'date';
+                };
+
+                radios.forEach((r) => r.addEventListener('change', syncMode));
+
+                form.querySelectorAll('[data-days-preset]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        daysInput.value = btn.dataset.daysPreset;
+                    });
+                });
+
+                document.querySelectorAll('[data-open-plan-modal]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        form.action = btn.dataset.action;
+                        userLabel.textContent = `${btn.dataset.userName} · ID ${btn.dataset.userId}`;
+                        const slug = btn.dataset.planSlug;
+                        const opt = Array.from(planSelect.options).find((o) => o.dataset.slug === slug);
+                        if (opt) planSelect.value = opt.value;
+                        form.querySelector('input[name="duration_mode"][value="days"]').checked = true;
+                        daysInput.value = '30';
+                        dateInput.value = '';
+                        syncMode();
+                        dialog.showModal();
+                    });
+                });
+
+                dialog.querySelectorAll('[data-close-plan-modal]').forEach((btn) => {
+                    btn.addEventListener('click', () => dialog.close());
+                });
+
+                dialog.addEventListener('click', (e) => {
+                    if (e.target === dialog) dialog.close();
+                });
+            })();
+        </script>
     @endif
 @endsection

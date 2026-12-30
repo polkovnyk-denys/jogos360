@@ -315,6 +315,205 @@ final class AdminUsersDirectory
     }
 
     /**
+     * Collect detailed seller analytics: plan limits, connected bots, /start count,
+     * sales/purchases counts, currencies, payment systems, and recent plan history.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function sellerDetail(int $telegramId, ?int $now = null): ?array
+    {
+        $now ??= time();
+        $tz = QueueMonitor::resolveTimezone();
+        $adminIds = $this->parseAdminIds();
+
+        $row = DB::table('bot_platform_authors as a')
+            ->leftJoin('bot_subscribers as s', function ($join): void {
+                $join->on('s.user_id', '=', 'a.user_id')->where('s.store_id', '=', 0);
+            })
+            ->where('a.user_id', $telegramId)
+            ->first([
+                'a.user_id',
+                'a.seen_at',
+                'a.lang as author_lang',
+                'a.timezone as author_timezone',
+                'a.email as author_email',
+                's.username',
+                's.first_name',
+                's.lang as sub_lang',
+                's.email as sub_email',
+            ]);
+
+        if ($row === null) {
+            return null;
+        }
+
+        $username = trim((string) ($row->username ?? ''), '@ ');
+        $firstName = trim((string) ($row->first_name ?? ''));
+        $email = trim((string) (($row->author_email ?: $row->sub_email) ?? ''));
+        $lang = trim((string) (($row->author_lang ?: $row->sub_lang) ?? ''));
+        $timezone = trim((string) ($row->author_timezone ?? ''));
+        $seenAt = $row->seen_at !== null ? (int) $row->seen_at : null;
+
+        $usage = RevenueLimitService::usageSummary($telegramId, $now);
+        $plan = $usage['plan'];
+        $sub = $usage['subscription'];
+        $projectLabels = QueueMonitor::projectLabels();
+
+        $projectIds = DB::table('bot_project_owners')
+            ->where('user_id', $telegramId)
+            ->orderBy('project_id')
+            ->pluck('project_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+
+        $projects = [];
+        $totalStarts = 0;
+        $totalSales = 0;
+        $totalRevenueTx = 0;
+
+        foreach ($projectIds as $projectId) {
+            $projectRow = DB::table('bot_projects')->where('id', $projectId)->first(['id', 'username', 'enabled']);
+            $botUsername = $projectRow ? trim((string) $projectRow->username, '@ ') : '';
+            $title = $projectLabels[$projectId] ?? "#{$projectId}";
+            $enabled = $projectRow ? (int) $projectRow->enabled === 1 : false;
+            $blockReason = $enabled ? null : (DB::table('bot_bot_settings')
+                ->where('store_id', $projectId)
+                ->where('name', 'admin_block_reason')
+                ->value('value') ?: null);
+
+            $starts = (int) DB::table('bot_subscribers')->where('store_id', $projectId)->count();
+            $subscriptionsSold = (int) DB::table('bot_product_subscriptions')->where('store_id', $projectId)->count();
+            $paymentsPaid = (int) DB::table('bot_payments')->where('store_id', $projectId)->whereNull('refunded_at')->count();
+            $revTxCount = (int) DB::table('bot_platform_revenue_transactions')
+                ->where('store_id', $projectId)
+                ->where('status', 'confirmed')
+                ->count();
+            $salesCount = max($revTxCount, $subscriptionsSold, $paymentsPaid);
+            $productsCount = (int) DB::table('bot_products')->where('store_id', $projectId)->count();
+
+            $tariffCurrencies = DB::table('bot_tariffs')
+                ->where('store_id', $projectId)
+                ->whereNotNull('currency')
+                ->distinct()
+                ->pluck('currency')
+                ->map(static fn ($c): string => strtoupper(trim((string) $c)))
+                ->filter()
+                ->values()
+                ->all();
+
+            $paymentSystems = [];
+            $psCurrencies = [];
+            foreach (DB::table('bot_payment_systems')
+                ->where('store_id', $projectId)
+                ->orderBy('id')
+                ->get(['id', 'provider', 'title', 'default_currency', 'currencies']) as $ps) {
+                $decoded = json_decode((string) $ps->currencies, true);
+                $curList = is_array($decoded)
+                    ? array_values(array_filter(array_map(static fn ($c): string => strtoupper(trim((string) $c)), $decoded)))
+                    : [];
+                $defaultCur = strtoupper(trim((string) ($ps->default_currency ?? '')));
+                if ($defaultCur !== '' && ! in_array($defaultCur, $curList, true)) {
+                    array_unshift($curList, $defaultCur);
+                }
+                foreach ($curList as $cur) {
+                    $psCurrencies[$cur] = true;
+                }
+                $paymentSystems[] = [
+                    'id' => (int) $ps->id,
+                    'provider' => (string) $ps->provider,
+                    'title' => (string) $ps->title,
+                    'defaultCurrency' => $defaultCur !== '' ? $defaultCur : null,
+                    'currencies' => $curList,
+                ];
+            }
+
+            $allCurrencies = array_values(array_unique(array_merge($tariffCurrencies, array_keys($psCurrencies))));
+            sort($allCurrencies);
+
+            $totalStarts += $starts;
+            $totalSales += $salesCount;
+            $totalRevenueTx += $revTxCount;
+
+            $projects[] = [
+                'id' => $projectId,
+                'title' => $title,
+                'botUsername' => $botUsername !== '' ? '@'.$botUsername : null,
+                'enabled' => $enabled,
+                'blockReason' => is_string($blockReason) ? $blockReason : null,
+                'startsCount' => $starts,
+                'salesCount' => $salesCount,
+                'subscriptionsSold' => $subscriptionsSold,
+                'paymentsPaid' => $paymentsPaid,
+                'confirmedTxCount' => $revTxCount,
+                'productsCount' => $productsCount,
+                'currencies' => $allCurrencies,
+                'paymentSystems' => $paymentSystems,
+            ];
+        }
+
+        $purchasesAsBuyer = (int) DB::table('bot_product_subscriptions')->where('user_id', $telegramId)->count();
+
+        $planMap = [];
+        foreach (RevenueLimitService::plans(false) as $p) {
+            $planMap[(int) $p['id']] = (string) $p['name'];
+        }
+
+        $history = DB::table('bot_platform_plan_changes')
+            ->where('user_id', $telegramId)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get()
+            ->map(static function (object $item) use ($planMap, $tz): array {
+                return [
+                    'action' => (string) $item->action,
+                    'fromPlan' => $item->from_plan_id !== null ? ($planMap[(int) $item->from_plan_id] ?? '#'.$item->from_plan_id) : '—',
+                    'toPlan' => $item->to_plan_id !== null ? ($planMap[(int) $item->to_plan_id] ?? '#'.$item->to_plan_id) : '—',
+                    'note' => (string) ($item->note ?? ''),
+                    'createdAt' => QueueMonitor::formatTimestamp((int) $item->created_at, $tz),
+                ];
+            })
+            ->all();
+
+        $isUnlimited = (bool) $usage['is_unlimited'];
+
+        return [
+            'timezone' => $tz->getName(),
+            'userId' => $telegramId,
+            'displayName' => $firstName !== '' ? $firstName : '—',
+            'username' => $username !== '' ? '@'.$username : null,
+            'email' => $email !== '' ? $email : null,
+            'lang' => $lang !== '' ? strtoupper($lang) : '—',
+            'userTimezone' => $timezone !== '' ? $timezone : 'UTC',
+            'isPlatformAdmin' => isset($adminIds[$telegramId]),
+            'active' => $seenAt !== null,
+            'seenFormatted' => $seenAt !== null ? QueueMonitor::formatTimestamp($seenAt, $tz) : 'Ожидает /start',
+            'plan' => [
+                'slug' => (string) ($plan['slug'] ?? 'free'),
+                'name' => (string) ($plan['name'] ?? 'Free'),
+                'isUnlimited' => $isUnlimited,
+                'isGifted' => (int) ($sub['price_cents'] ?? 0) === 0 && (string) ($plan['slug'] ?? 'free') !== 'free',
+                'revenueFormatted' => RevenueLimitService::formatUsd((int) $usage['revenue_cents']),
+                'limitFormatted' => $isUnlimited ? 'Без лимита' : RevenueLimitService::formatUsd((int) $usage['limit_cents']),
+                'remainingFormatted' => $isUnlimited ? '∞' : RevenueLimitService::formatUsd((int) $usage['remaining_cents']),
+                'percent' => $isUnlimited ? 0 : min(100, (int) round((float) ($usage['percent'] ?? 0))),
+                'resetFormatted' => QueueMonitor::formatTimestamp((int) $usage['reset_at'], $tz),
+                'pendingPlanName' => $usage['pending_plan'] !== null ? (string) $usage['pending_plan']['name'] : null,
+            ],
+            'totals' => [
+                'projects' => count($projects),
+                'starts' => $totalStarts,
+                'sales' => $totalSales,
+                'confirmedTx' => $totalRevenueTx,
+                'purchasesAsBuyer' => $purchasesAsBuyer,
+            ],
+            'projects' => $projects,
+            'history' => $history,
+            'plans' => RevenueLimitService::plans(false),
+        ];
+    }
+
+    /**
      * @return array<int, true>
      */
     private function parseAdminIds(): array

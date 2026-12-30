@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Services\Bot\AdminSupportDirectory;
 use App\Services\Bot\AdminUsersDirectory;
 use App\Services\Bot\CurrencyConverter;
 use App\Services\Bot\Platform\RevenueLimitService;
@@ -13,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
@@ -55,41 +57,99 @@ final class WebAuthController extends Controller
         ]);
     }
 
+    public function support(Request $request, AdminSupportDirectory $directory): View
+    {
+        return view('bot.support', [
+            'user' => $request->user(),
+            'section' => 'support',
+            'support' => $directory->snapshot(
+                (string) $request->query('tab', 'stores'),
+                (string) $request->query('status', 'all'),
+                (string) $request->query('store', ''),
+                (string) $request->query('q', ''),
+            ),
+        ]);
+    }
+
+    public function showUser(Request $request, int $telegramId, AdminUsersDirectory $directory): View
+    {
+        $detail = $directory->sellerDetail($telegramId);
+        abort_if($detail === null, 404);
+
+        return view('bot.user-detail', [
+            'user' => $request->user(),
+            'section' => 'users',
+            'seller' => $detail,
+        ]);
+    }
+
     public function giftPlan(Request $request, int $telegramId): RedirectResponse
     {
         $validated = $request->validate([
             'plan_id' => ['required', 'integer', 'min:1'],
+            'duration_mode' => ['nullable', 'in:days,date,forever'],
             'duration_preset' => ['nullable', 'string'],
-            'duration_days' => ['nullable', 'integer', 'min:0', 'max:3650'],
+            'duration_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
+            'expires_date' => ['nullable', 'date_format:Y-m-d'],
             'note' => ['nullable', 'string', 'max:200'],
         ]);
 
         $plan = RevenueLimitService::planById((int) $validated['plan_id']);
         if ($plan === null) {
             return redirect()
-                ->route('users.index')
+                ->route('users.index', ['type' => 'authors'])
                 ->with('gift_error', 'Выбранный тариф не найден.');
         }
 
-        $preset = (string) ($validated['duration_preset'] ?? '30');
-        $customDays = isset($validated['duration_days']) && $validated['duration_days'] !== ''
-            ? (int) $validated['duration_days']
-            : null;
+        $mode = (string) ($validated['duration_mode'] ?? 'days');
+        $durationDays = null;
 
-        $durationDays = match (true) {
-            $preset === 'custom' && $customDays !== null => $customDays > 0 ? $customDays : null,
-            $preset === 'forever' => null,
-            ctype_digit($preset) && (int) $preset > 0 => (int) $preset,
-            default => null,
-        };
+        if ($mode === 'date') {
+            $dateStr = (string) ($validated['expires_date'] ?? '');
+            if ($dateStr === '') {
+                return redirect()
+                    ->route('users.index', ['type' => 'authors'])
+                    ->with('gift_error', 'Выберите дату окончания действия тарифа.');
+            }
+            $tz = QueueMonitor::resolveTimezone();
+            $target = \DateTimeImmutable::createFromFormat('!Y-m-d', $dateStr, $tz);
+            if ($target === false) {
+                return redirect()
+                    ->route('users.index', ['type' => 'authors'])
+                    ->with('gift_error', 'Некорректная дата окончания.');
+            }
+            $endOfDay = $target->setTime(23, 59, 59)->getTimestamp();
+            $diffSeconds = $endOfDay - time();
+            if ($diffSeconds <= 0) {
+                return redirect()
+                    ->route('users.index', ['type' => 'authors'])
+                    ->with('gift_error', 'Дата окончания должна быть в будущем.');
+            }
+            $durationDays = max(1, (int) ceil($diffSeconds / 86400));
+        } elseif ($mode === 'days') {
+            $customDays = isset($validated['duration_days']) && $validated['duration_days'] !== ''
+                ? (int) $validated['duration_days']
+                : null;
+            $preset = (string) ($validated['duration_preset'] ?? '30');
+            if ($customDays !== null && $customDays > 0) {
+                $durationDays = $customDays;
+            } elseif (ctype_digit($preset) && (int) $preset > 0) {
+                $durationDays = (int) $preset;
+            } else {
+                $durationDays = 30;
+            }
+        } else {
+            $durationDays = null;
+        }
 
+        $noteText = trim((string) ($validated['note'] ?? ''));
         $grant = RevenueLimitService::grantGiftedPlan(
             $telegramId,
             (int) $plan['id'],
             $durationDays,
             null,
             'gift',
-            trim((string) ($validated['note'] ?? '')) !== '' ? 'Web gift: '.trim((string) $validated['note']) : 'Web admin gift',
+            $noteText !== '' ? 'Web gift: '.$noteText : 'Web admin gift',
         );
 
         $durationLabel = $grant['duration_days'] !== null
@@ -97,8 +157,96 @@ final class WebAuthController extends Controller
             : 'без ограничения срока';
 
         return redirect()
-            ->route('users.index')
-            ->with('gift_status', "Пользователю {$telegramId} выдан тариф «{$grant['plan']['name']}» {$durationLabel}.");
+            ->route('users.index', ['type' => 'authors'])
+            ->with('gift_status', "Пользователю {$telegramId} присвоен тариф «{$grant['plan']['name']}» {$durationLabel}.");
+    }
+
+    public function messageUser(Request $request, int $telegramId): RedirectResponse
+    {
+        $validated = $request->validate([
+            'message' => ['required', 'string', 'max:4000'],
+        ], [
+            'message.required' => 'Введите текст сообщения.',
+            'message.max' => 'Сообщение не должно превышать 4000 символов.',
+        ]);
+
+        $text = trim((string) $validated['message']);
+        if ($text === '') {
+            return redirect()
+                ->route('users.show', $telegramId)
+                ->with('message_error', 'Введите текст сообщения.');
+        }
+
+        $sent = RevenueLimitService::notifyOwner($telegramId, $text);
+        if (! $sent) {
+            return redirect()
+                ->route('users.show', $telegramId)
+                ->with('message_error', 'Не удалось отправить сообщение через бот. Проверьте BOT_TOKEN и что пользователь запустил бота.');
+        }
+
+        return redirect()
+            ->route('users.show', $telegramId)
+            ->with('message_status', "Сообщение отправлено пользователю {$telegramId} через бот.");
+    }
+
+    public function toggleProjectBlock(Request $request, int $telegramId, int $projectId): RedirectResponse
+    {
+        $owns = DB::table('bot_project_owners')
+            ->where('user_id', $telegramId)
+            ->where('project_id', $projectId)
+            ->exists();
+        abort_if(! $owns, 404);
+
+        $project = DB::table('bot_projects')->where('id', $projectId)->first(['id', 'username', 'enabled']);
+        abort_if($project === null, 404);
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+            'notify_owner' => ['nullable', 'boolean'],
+        ]);
+
+        $currentlyEnabled = (int) $project->enabled === 1;
+        $nextEnabled = $currentlyEnabled ? 0 : 1;
+        $reason = trim((string) ($validated['reason'] ?? ''));
+
+        DB::table('bot_projects')
+            ->where('id', $projectId)
+            ->update(['enabled' => $nextEnabled]);
+
+        if ($nextEnabled === 0) {
+            DB::table('bot_bot_settings')->updateOrInsert(
+                ['store_id' => $projectId, 'name' => 'admin_block_reason'],
+                ['value' => $reason !== '' ? $reason : 'Заблокирован администратором платформы'],
+            );
+        } else {
+            DB::table('bot_bot_settings')
+                ->where('store_id', $projectId)
+                ->where('name', 'admin_block_reason')
+                ->delete();
+        }
+
+        if ($request->boolean('notify_owner')) {
+            $botLabel = trim((string) ($project->username ?? '')) !== ''
+                ? '@'.ltrim((string) $project->username, '@')
+                : "#{$projectId}";
+            if ($nextEnabled === 0) {
+                $msg = "🚫 Ваш бот {$botLabel} был заблокирован администратором платформы.";
+                if ($reason !== '') {
+                    $msg .= "\n\nПричина: {$reason}";
+                }
+            } else {
+                $msg = "✅ Ваш бот {$botLabel} разблокирован администратором платформы и снова активен.";
+            }
+            RevenueLimitService::notifyOwner($telegramId, $msg);
+        }
+
+        $statusMessage = $nextEnabled === 0
+            ? "Бот проекта #{$projectId} заблокирован."
+            : "Бот проекта #{$projectId} разблокирован.";
+
+        return redirect()
+            ->route('users.show', $telegramId)
+            ->with('message_status', $statusMessage);
     }
 
     public function runTick(Request $request): RedirectResponse

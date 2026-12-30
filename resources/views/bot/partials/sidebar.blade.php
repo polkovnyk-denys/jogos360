@@ -36,6 +36,16 @@
                 <li>
                     <a
                         class="sidebar-link"
+                        href="{{ route('support.index') }}"
+                        @if ($active === 'support') aria-current="page" @endif
+                    >
+                        <span class="sidebar-icon" aria-hidden="true">💬</span>
+                        <span>Поддержка</span>
+                    </a>
+                </li>
+                <li>
+                    <a
+                        class="sidebar-link"
                         href="{{ route('home') }}"
                         @if ($active === 'settings') aria-current="page" @endif
                     >
