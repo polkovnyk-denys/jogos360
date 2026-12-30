@@ -138,10 +138,10 @@
                                 <th scope="col">Пользователь</th>
                                 <th scope="col">Роль и статус</th>
                                 <th scope="col">Тарифный план</th>
-                                <th scope="col">Действие</th>
                                 <th scope="col">Проекты</th>
                                 <th scope="col">Язык / ЧП</th>
                                 <th scope="col">Последний вход</th>
+                                <th scope="col" style="width:56px;text-align:center;">Действие</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -183,20 +183,6 @@
                                         @endif
                                     </td>
                                     <td>
-                                        <button
-                                            type="button"
-                                            class="btn-secondary"
-                                            style="padding:.45rem .85rem;font-size:.86rem;white-space:nowrap;"
-                                            data-open-plan-modal
-                                            data-user-id="{{ $author['userId'] }}"
-                                            data-user-name="{{ $author['displayName'] }}{{ $author['username'] ? ' ('.$author['username'].')' : '' }}"
-                                            data-plan-slug="{{ $author['planSlug'] }}"
-                                            data-action="{{ route('users.gift-plan', $author['userId']) }}"
-                                        >
-                                            Присвоить тариф
-                                        </button>
-                                    </td>
-                                    <td>
                                         @if ($author['projects'] === [])
                                             <span class="subtext">Нет проектов</span>
                                         @else
@@ -212,6 +198,24 @@
                                         <span class="ref-code">{{ $author['timezone'] }}</span>
                                     </td>
                                     <td>{{ $author['seenFormatted'] }}</td>
+                                    <td style="text-align:center;">
+                                        <button
+                                            type="button"
+                                            class="btn-outline"
+                                            aria-label="Действия для {{ $author['displayName'] }}"
+                                            aria-haspopup="menu"
+                                            aria-expanded="false"
+                                            style="width:36px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:1.15rem;line-height:1;"
+                                            data-row-menu-btn
+                                            data-user-id="{{ $author['userId'] }}"
+                                            data-user-name="{{ $author['displayName'] }}{{ $author['username'] ? ' ('.$author['username'].')' : '' }}"
+                                            data-plan-slug="{{ $author['planSlug'] }}"
+                                            data-action="{{ route('users.gift-plan', $author['userId']) }}"
+                                            data-profile-url="{{ route('users.show', $author['userId']) }}"
+                                        >
+                                            ⋯
+                                        </button>
+                                    </td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -395,17 +399,35 @@
             </form>
         </dialog>
 
+        <div id="row-action-menu" role="menu" hidden style="position:fixed;z-index:1000;min-width:190px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:.75rem;box-shadow:0 12px 32px rgb(23 39 42 / 16%);display:flex;flex-direction:column;gap:2px;">
+            <button type="button" role="menuitem" id="row-menu-assign-plan" style="display:flex;align-items:center;gap:8px;width:100%;padding:.55rem .75rem;border:none;border-radius:.5rem;background:transparent;color:var(--text);font:inherit;font-size:.9rem;font-weight:500;text-align:left;cursor:pointer;">
+                💳 Присвоить тариф
+            </button>
+            <a role="menuitem" id="row-menu-open-profile" href="#" style="display:flex;align-items:center;gap:8px;width:100%;padding:.55rem .75rem;border-radius:.5rem;color:var(--text);text-decoration:none;font-size:.9rem;font-weight:500;">
+                👤 Открыть профиль
+            </a>
+        </div>
+
         <style>
             #assign-plan-modal::backdrop {
                 background: rgb(23 39 42 / 48%);
                 backdrop-filter: blur(2px);
+            }
+            #row-action-menu[hidden] {
+                display: none !important;
+            }
+            #row-action-menu button:hover,
+            #row-action-menu a:hover {
+                background: var(--surface-alt);
+                color: var(--brand);
             }
         </style>
 
         <script>
             (() => {
                 const dialog = document.getElementById('assign-plan-modal');
-                if (!dialog) return;
+                const menu = document.getElementById('row-action-menu');
+                if (!dialog || !menu) return;
                 const form = document.getElementById('assign-plan-form');
                 const userLabel = document.getElementById('assign-plan-user');
                 const planSelect = document.getElementById('modal-plan-id');
@@ -414,6 +436,9 @@
                 const daysInput = document.getElementById('modal-duration-days');
                 const dateInput = document.getElementById('modal-expires-date');
                 const radios = form.querySelectorAll('input[name="duration_mode"]');
+                const assignItem = document.getElementById('row-menu-assign-plan');
+                const profileItem = document.getElementById('row-menu-open-profile');
+                let activeBtn = null;
 
                 const syncMode = () => {
                     const mode = form.querySelector('input[name="duration_mode"]:checked')?.value || 'days';
@@ -421,6 +446,27 @@
                     datePanel.hidden = mode !== 'date';
                     daysInput.required = mode === 'days';
                     dateInput.required = mode === 'date';
+                };
+
+                const closeMenu = () => {
+                    menu.hidden = true;
+                    if (activeBtn) {
+                        activeBtn.setAttribute('aria-expanded', 'false');
+                        activeBtn = null;
+                    }
+                };
+
+                const openPlanModal = (btn) => {
+                    form.action = btn.dataset.action;
+                    userLabel.textContent = `${btn.dataset.userName} · ID ${btn.dataset.userId}`;
+                    const slug = btn.dataset.planSlug;
+                    const opt = Array.from(planSelect.options).find((o) => o.dataset.slug === slug);
+                    if (opt) planSelect.value = opt.value;
+                    form.querySelector('input[name="duration_mode"][value="days"]').checked = true;
+                    daysInput.value = '30';
+                    dateInput.value = '';
+                    syncMode();
+                    dialog.showModal();
                 };
 
                 radios.forEach((r) => r.addEventListener('change', syncMode));
@@ -431,20 +477,43 @@
                     });
                 });
 
-                document.querySelectorAll('[data-open-plan-modal]').forEach((btn) => {
-                    btn.addEventListener('click', () => {
-                        form.action = btn.dataset.action;
-                        userLabel.textContent = `${btn.dataset.userName} · ID ${btn.dataset.userId}`;
-                        const slug = btn.dataset.planSlug;
-                        const opt = Array.from(planSelect.options).find((o) => o.dataset.slug === slug);
-                        if (opt) planSelect.value = opt.value;
-                        form.querySelector('input[name="duration_mode"][value="days"]').checked = true;
-                        daysInput.value = '30';
-                        dateInput.value = '';
-                        syncMode();
-                        dialog.showModal();
+                document.querySelectorAll('[data-row-menu-btn]').forEach((btn) => {
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        if (activeBtn === btn && !menu.hidden) {
+                            closeMenu();
+                            return;
+                        }
+                        if (activeBtn) activeBtn.setAttribute('aria-expanded', 'false');
+                        activeBtn = btn;
+                        btn.setAttribute('aria-expanded', 'true');
+                        profileItem.href = btn.dataset.profileUrl;
+                        menu.hidden = false;
+                        const rect = btn.getBoundingClientRect();
+                        const menuW = menu.offsetWidth || 190;
+                        const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8));
+                        const top = Math.min(rect.bottom + 6, window.innerHeight - menu.offsetHeight - 8);
+                        menu.style.left = `${left}px`;
+                        menu.style.top = `${top}px`;
                     });
                 });
+
+                assignItem.addEventListener('click', () => {
+                    const targetBtn = activeBtn;
+                    closeMenu();
+                    if (targetBtn) openPlanModal(targetBtn);
+                });
+
+                document.addEventListener('click', (e) => {
+                    if (!menu.hidden && !menu.contains(e.target)) closeMenu();
+                });
+
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape') closeMenu();
+                });
+
+                window.addEventListener('scroll', closeMenu, { passive: true });
+                window.addEventListener('resize', closeMenu);
 
                 dialog.querySelectorAll('[data-close-plan-modal]').forEach((btn) => {
                     btn.addEventListener('click', () => dialog.close());
