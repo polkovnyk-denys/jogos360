@@ -10,8 +10,15 @@
 @section('content')
     @php
         $totals = $directory['totals'];
-        $type = $directory['typeFilter'];
-        $hasFilter = $type !== 'all' || $directory['query'] !== '' || $directory['storeFilter'] !== '';
+        $type = in_array($directory['typeFilter'], ['authors', 'subscribers', 'web'], true)
+            ? $directory['typeFilter']
+            : 'authors';
+        $hasFilter = $directory['query'] !== '' || ($type === 'subscribers' && $directory['storeFilter'] !== '');
+        $tabs = [
+            'authors' => ['label' => 'Продавцы и авторы платформы', 'count' => $totals['authors']],
+            'subscribers' => ['label' => 'Подписчики и покупатели ботов', 'count' => $totals['subscribers']],
+            'web' => ['label' => 'Администраторы', 'count' => $totals['webUsers']],
+        ];
     @endphp
 
     <header class="page-header">
@@ -23,7 +30,7 @@
         <div class="dash-nav">
             <ul>
                 <li>
-                    <a class="btn-outline" href="{{ route('users.index', array_filter(['type' => $type !== 'all' ? $type : null, 'q' => $directory['query'], 'store' => $directory['storeFilter']])) }}">
+                    <a class="btn-outline" href="{{ route('users.index', array_filter(['type' => $type, 'q' => $directory['query'], 'store' => $type === 'subscribers' ? $directory['storeFilter'] : null])) }}">
                         <span aria-hidden="true">🔄</span> Обновить
                     </a>
                 </li>
@@ -58,10 +65,27 @@
         </div>
     </div>
 
+    <nav aria-label="Разделы пользователей" style="display:flex;flex-wrap:wrap;gap:8px;margin-block:0 1.25rem;padding:6px;background:var(--surface-alt);border:1px solid var(--border);border-radius:.85rem;">
+        @foreach ($tabs as $tabKey => $tab)
+            @php $isActive = $type === $tabKey; @endphp
+            <a
+                href="{{ route('users.index', array_filter(['type' => $tabKey, 'q' => $directory['query']])) }}"
+                @if ($isActive) aria-current="page" @endif
+                style="display:inline-flex;align-items:center;gap:8px;padding:.55rem .95rem;border-radius:.65rem;text-decoration:none;font-size:.92rem;font-weight:600;transition:background .15s,color .15s;{{ $isActive ? 'background:var(--brand);color:#fff;box-shadow:0 2px 6px rgb(20 88 79 / 18%);' : 'color:var(--text);background:transparent;' }}"
+            >
+                <span>{{ $tab['label'] }}</span>
+                <span style="display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;border-radius:999px;font-size:.78rem;font-weight:700;{{ $isActive ? 'background:rgb(255 255 255 / 22%);color:#fff;' : 'background:#e6f0ed;color:var(--brand);' }}">
+                    {{ $tab['count'] }}
+                </span>
+            </a>
+        @endforeach
+    </nav>
+
     <section class="section" aria-labelledby="users-filter-heading">
         <h2 id="users-filter-heading" class="visually-hidden">Фильтр пользователей</h2>
         <search>
             <form class="filter-bar" method="GET" action="{{ route('users.index') }}">
+                <input type="hidden" name="type" value="{{ $type }}">
                 <div class="filter-group">
                     <label for="users-search">Поиск (ID, имя, @username, e-mail)</label>
                     <input
@@ -72,32 +96,26 @@
                         placeholder="Например: 700, @alex или email"
                     >
                 </div>
-                <div class="filter-group">
-                    <label for="users-type">Категория</label>
-                    <select id="users-type" name="type">
-                        @foreach ($directory['types'] as $code => $label)
-                            <option value="{{ $code }}" @selected($type === $code)>{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div class="filter-group">
-                    <label for="users-store">Бот / проект (для подписчиков)</label>
-                    <select id="users-store" name="store">
-                        <option value="">Все боты и проекты</option>
-                        @foreach ($directory['stores'] as $storeId => $storeLabel)
-                            <option value="{{ $storeId }}" @selected($directory['storeFilter'] === (string) $storeId)>{{ $storeLabel }}</option>
-                        @endforeach
-                    </select>
-                </div>
+                @if ($type === 'subscribers')
+                    <div class="filter-group">
+                        <label for="users-store">Бот / проект</label>
+                        <select id="users-store" name="store">
+                            <option value="">Все боты и проекты</option>
+                            @foreach ($directory['stores'] as $storeId => $storeLabel)
+                                <option value="{{ $storeId }}" @selected($directory['storeFilter'] === (string) $storeId)>{{ $storeLabel }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                @endif
                 <button type="submit" class="btn-secondary">Применить</button>
                 @if ($hasFilter)
-                    <a class="btn-outline" href="{{ route('users.index') }}">Сбросить</a>
+                    <a class="btn-outline" href="{{ route('users.index', ['type' => $type]) }}">Сбросить</a>
                 @endif
             </form>
         </search>
     </section>
 
-    @if ($type === 'all' || $type === 'authors')
+    @if ($type === 'authors')
         <section class="section" aria-labelledby="authors-heading">
             <div class="section-head">
                 <div>
@@ -205,7 +223,7 @@
         </section>
     @endif
 
-    @if ($type === 'all' || $type === 'subscribers')
+    @if ($type === 'subscribers')
         <section class="section" aria-labelledby="subscribers-heading">
             <div class="section-head">
                 <div>
@@ -265,7 +283,7 @@
         </section>
     @endif
 
-    @if ($type === 'all' || $type === 'web')
+    @if ($type === 'web')
         <section class="section" aria-labelledby="web-users-heading">
             <div class="section-head">
                 <div>

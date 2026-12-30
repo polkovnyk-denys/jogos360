@@ -47,7 +47,7 @@ final class WebAuthController extends Controller
             'user' => $user,
             'section' => 'users',
             'directory' => $directory->snapshot(
-                (string) $request->query('type', 'all'),
+                (string) $request->query('type', 'authors'),
                 (string) $request->query('q', ''),
                 (string) $request->query('store', ''),
                 $user?->id,
