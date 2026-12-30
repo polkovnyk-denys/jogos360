@@ -1161,4 +1161,5 @@ return [
     'admin_notif_msg_new_user' => "👤 Новий користувач у боті\n\nTelegram ID: :user_id",
     'admin_notif_msg_subscription_purchase' => "💳 Покупка / оновлення підписки\n\nКористувач: :user_id\nТариф: :plan\nЦіна: :price/міс",
     'admin_notif_msg_support' => "📩 Нове звернення в підтримку #:ticket_id\n\nВід: :name (ID: :user_id)",
+    'donations_bot_line' => "\nПряме посилання на донати в боті: :url",
 ];

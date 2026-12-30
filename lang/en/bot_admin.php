@@ -1161,4 +1161,5 @@ return [
     'admin_notif_msg_new_user' => "👤 New user registered in the bot\n\nTelegram ID: :user_id",
     'admin_notif_msg_subscription_purchase' => "💳 Subscription purchase / upgrade\n\nUser ID: :user_id\nPlan: :plan\nPrice: :price/mo",
     'admin_notif_msg_support' => "📩 New support ticket #:ticket_id\n\nFrom: :name (ID: :user_id)",
+    'donations_bot_line' => "\nDirect donation link in bot: :url",
 ];

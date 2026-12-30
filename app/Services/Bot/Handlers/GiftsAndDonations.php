@@ -58,7 +58,10 @@ trait GiftsAndDonations
             'presets' => $presets,
             'count' => $paidCount,
         ]).($starsTotal ? " ({$starsTotal} ⭐)" : '');
-        if ($this->checkout !== null) {
+        $botUsername = $this->botUsername();
+        if ($botUsername !== '') {
+            $text .= $this->adminUi($user, 'donations_bot_line', ['url' => $this->telegramStartLink($botUsername, 'donate')]);
+        } elseif ($this->checkout !== null) {
             $text .= $this->adminUi($user, 'donations_web_line', ['url' => $this->checkout->link('donate')]);
         }
         $toggle = $enabled ? 'off' : 'on';

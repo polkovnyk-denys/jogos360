@@ -233,6 +233,11 @@ trait CustomerCourses
             $this->clearBuyerScreen($user);
         }
         $this->sendLearnerKeyboard($user);
+        if ($argument === 'donate') {
+            $this->donateMenu($user);
+
+            return;
+        }
         if (preg_match('/^preview_(prt_[A-Za-z0-9]{12,24})$/D', $argument, $previewProduct)) {
             $this->openProductByPublicId($user, $previewProduct[1], preview: true);
 
