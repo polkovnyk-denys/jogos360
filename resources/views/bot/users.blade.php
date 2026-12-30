@@ -183,14 +183,18 @@
                                         @endif
                                     </td>
                                     <td>
-                                        @if ($author['projects'] === [])
-                                            <span class="subtext">Нет проектов</span>
+                                        @php $projectsCount = count($author['projects']); @endphp
+                                        @if ($projectsCount === 0)
+                                            <span class="badge badge-muted">0</span>
                                         @else
-                                            <ul class="pill-list">
-                                                @foreach ($author['projects'] as $projectTitle)
-                                                    <li class="pill-item">{{ $projectTitle }}</li>
-                                                @endforeach
-                                            </ul>
+                                            <a
+                                                href="{{ route('users.show', $author['userId']) }}#seller-bots-heading"
+                                                class="badge badge-info"
+                                                style="text-decoration:none;"
+                                                title="Открыть список проектов ({{ $projectsCount }})"
+                                            >
+                                                {{ $projectsCount }}
+                                            </a>
                                         @endif
                                     </td>
                                     <td>
