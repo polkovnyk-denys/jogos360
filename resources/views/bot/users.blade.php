@@ -251,7 +251,8 @@
                                 <th scope="col">Telegram ID</th>
                                 <th scope="col">Подписчик</th>
                                 <th scope="col">Бот / проект</th>
-                                <th scope="col">Доступы</th>
+                                <th scope="col" style="text-align:center;">Подписок</th>
+                                <th scope="col" style="text-align:center;">Ресурсов</th>
                                 <th scope="col">Язык / ЧП</th>
                                 <th scope="col">Запуск (/start)</th>
                             </tr>
@@ -270,9 +271,14 @@
                                         @endif
                                     </td>
                                     <td>{{ $sub['storeLabel'] }}</td>
-                                    <td>
-                                        <span class="badge {{ ($sub['subscriptionsCount'] + $sub['grantsCount']) > 0 ? 'badge-ok' : 'badge-muted' }}">
-                                            Подписок: {{ $sub['subscriptionsCount'] }} · Курсов: {{ $sub['grantsCount'] }}
+                                    <td style="text-align:center;">
+                                        <span class="badge {{ $sub['subscriptionsCount'] > 0 ? 'badge-ok' : 'badge-muted' }}">
+                                            {{ $sub['subscriptionsCount'] }}
+                                        </span>
+                                    </td>
+                                    <td style="text-align:center;">
+                                        <span class="badge {{ $sub['grantsCount'] > 0 ? 'badge-ok' : 'badge-muted' }}">
+                                            {{ $sub['grantsCount'] }}
                                         </span>
                                     </td>
                                     <td>
