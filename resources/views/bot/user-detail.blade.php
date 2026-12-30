@@ -49,75 +49,85 @@
 
     <div class="stat-grid" aria-label="Сводка по продавцу">
         <div class="stat-card">
-            <span class="stat-label">Тарифный план</span>
-            <span class="stat-value" style="font-size:1.4rem;">
+            <span class="stat-label" style="display:block;margin-bottom:4px;">Тарифный план</span>
+            <span class="stat-value" style="display:block;font-size:1.4rem;">
                 {{ $plan['name'] }}
                 @if ($plan['isGifted'])
                     <span class="badge badge-ok" style="font-size:.72rem;vertical-align:middle;">Подарок</span>
                 @endif
             </span>
             @if ($plan['pendingPlanName'] !== null)
-                <span class="subtext">Смена на {{ $plan['pendingPlanName'] }}: {{ $plan['resetFormatted'] }}</span>
+                <span class="subtext" style="display:block;margin-top:6px;">→ {{ $plan['pendingPlanName'] }}: {{ $plan['resetFormatted'] }}</span>
             @else
-                <span class="subtext">Сброс периода: {{ $plan['resetFormatted'] }}</span>
+                <span class="subtext" style="display:block;margin-top:6px;">{{ $plan['resetFormatted'] }}</span>
             @endif
         </div>
         <div class="stat-card">
-            <span class="stat-label">Оборот / лимит продаж</span>
-            <span class="stat-value" style="font-size:1.35rem;">{{ $plan['revenueFormatted'] }}</span>
-            <span class="subtext">
-                Лимит: {{ $plan['limitFormatted'] }}
-                @if (! $plan['isUnlimited'])
-                    · Осталось: {{ $plan['remainingFormatted'] }}
+            <span class="stat-label" style="display:block;margin-bottom:4px;">Оборот / лимит продаж</span>
+            <span class="stat-value" style="display:block;font-size:1.35rem;">{{ $plan['revenueFormatted'] }}</span>
+            <span class="subtext" style="display:block;margin-top:6px;">
+                @if ($plan['isUnlimited'])
+                    Без лимита
+                @else
+                    Осталось: {{ $plan['remainingFormatted'] }}
                 @endif
             </span>
             @if (! $plan['isUnlimited'])
-                <div style="margin-top:8px;height:6px;border-radius:999px;background:#e6f0ed;overflow:hidden;">
+                <div style="margin-top:10px;height:6px;border-radius:999px;background:#e6f0ed;overflow:hidden;">
                     <div style="height:100%;width:{{ $plan['percent'] }}%;background:{{ $plan['percent'] >= 90 ? '#b42318' : ($plan['percent'] >= 70 ? '#d97706' : 'var(--brand)') }};border-radius:999px;"></div>
                 </div>
             @endif
         </div>
         <div class="stat-card">
-            <span class="stat-label">Нажатий /start (в ботах)</span>
-            <span class="stat-value">{{ $totals['starts'] }}</span>
-            <span class="subtext">Проектов: {{ $totals['projects'] }}</span>
+            <span class="stat-label" style="display:block;margin-bottom:4px;">Нажатий /start (в ботах)</span>
+            <span class="stat-value" style="display:block;">{{ $totals['starts'] }}</span>
+            <span class="subtext" style="display:block;margin-top:6px;">Проектов: {{ $totals['projects'] }}</span>
         </div>
         <div class="stat-card">
-            <span class="stat-label">Продажи / покупки</span>
-            <span class="stat-value">{{ $totals['sales'] }}</span>
-            <span class="subtext">Продаж сделано: {{ $totals['sales'] }} · Покупок как клиент: {{ $totals['purchasesAsBuyer'] }}</span>
+            <span class="stat-label" style="display:block;margin-bottom:4px;">Продажи / покупки</span>
+            <span class="stat-value" style="display:block;">{{ $totals['sales'] }}</span>
+            <span class="subtext" style="display:block;margin-top:6px;">Продаж сделано: {{ $totals['sales'] }} · Покупок как клиент: {{ $totals['purchasesAsBuyer'] }}</span>
         </div>
     </div>
 
     <section class="section" aria-labelledby="seller-message-heading">
-        <div class="section-head">
-            <div>
-                <h2 id="seller-message-heading">Написать автору через бот</h2>
-                <p class="subtext">Сообщение будет отправлено пользователю {{ $seller['userId'] }} от имени главного бота платформы</p>
+        <details @if ($errors->has('message')) open @endif class="seller-msg-details" style="border:1px solid var(--border);border-radius:.85rem;background:var(--surface);overflow:hidden;">
+            <summary style="padding:1rem 1.25rem;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:12px;list-style:none;">
+                <div>
+                    <h2 id="seller-message-heading" style="margin:0;font-size:1.12rem;">Написать автору через бот</h2>
+                    <p class="subtext" style="margin:4px 0 0;">Сообщение будет отправлено пользователю {{ $seller['userId'] }} от имени главного бота платформы</p>
+                </div>
+                <span class="seller-msg-chevron" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:999px;background:var(--surface-alt);border:1px solid var(--border);color:var(--brand);font-size:.9rem;flex-shrink:0;transition:transform .2s;">▾</span>
+            </summary>
+            <div style="border-top:1px solid var(--border);padding:1.1rem 1.25rem;background:var(--surface-alt);">
+                <form method="POST" action="{{ route('users.message', $seller['userId']) }}" style="display:flex;flex-direction:column;gap:.75rem;width:100%;">
+                    @csrf
+                    <div class="field" style="margin:0;width:100%;">
+                        <label for="seller-message-text">Текст сообщения</label>
+                        <textarea
+                            id="seller-message-text"
+                            name="message"
+                            rows="4"
+                            maxlength="4000"
+                            required
+                            placeholder="Введите сообщение для автора..."
+                            style="width:100%;padding:.7rem .85rem;font:inherit;color:var(--text);background:var(--surface);border:1px solid #6b7f7b;border-radius:.65rem;resize:vertical;"
+                        >{{ old('message') }}</textarea>
+                        @error('message')
+                            <span class="hint" style="color:var(--error);">{{ $message }}</span>
+                        @enderror
+                    </div>
+                    <div>
+                        <button type="submit" class="btn-secondary">✉️ Отправить в Telegram</button>
+                    </div>
+                </form>
             </div>
-        </div>
-        <form method="POST" action="{{ route('users.message', $seller['userId']) }}" style="display:flex;flex-direction:column;gap:.75rem;max-width:720px;">
-            @csrf
-            <div class="field" style="margin:0;">
-                <label for="seller-message-text">Текст сообщения</label>
-                <textarea
-                    id="seller-message-text"
-                    name="message"
-                    rows="4"
-                    maxlength="4000"
-                    required
-                    placeholder="Введите сообщение для автора..."
-                    style="width:100%;padding:.7rem .85rem;font:inherit;color:var(--text);background:var(--surface);border:1px solid #6b7f7b;border-radius:.65rem;resize:vertical;"
-                >{{ old('message') }}</textarea>
-                @error('message')
-                    <span class="hint" style="color:var(--error);">{{ $message }}</span>
-                @enderror
-            </div>
-            <div>
-                <button type="submit" class="btn-secondary">✉️ Отправить в Telegram</button>
-            </div>
-        </form>
+        </details>
     </section>
+    <style>
+        .seller-msg-details summary::-webkit-details-marker { display: none; }
+        .seller-msg-details[open] .seller-msg-chevron { transform: rotate(180deg); }
+    </style>
 
     <section class="section" aria-labelledby="seller-bots-heading">
         <div class="section-head">
