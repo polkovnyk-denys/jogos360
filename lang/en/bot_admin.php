@@ -1151,4 +1151,14 @@ return [
     'pp_err_expired' => "⚠️ This promo code has expired.",
     'pp_err_limit' => "⚠️ This promo code has reached its usage limit.",
     'pp_err_used' => "⚠️ You have already redeemed this promo code.",
+
+    // Admin notification settings
+    'btn_admin_notifs' => "🔔 Notifications",
+    'admin_notif_screen' => "🔔 Admin notification settings\n\nTap an item to toggle notifications on or off:",
+    'admin_notif_type_new_user' => "New user",
+    'admin_notif_type_subscription_purchase' => "Subscription purchase",
+    'admin_notif_type_support' => "Support",
+    'admin_notif_msg_new_user' => "👤 New user registered in the bot\n\nTelegram ID: :user_id",
+    'admin_notif_msg_subscription_purchase' => "💳 Subscription purchase / upgrade\n\nUser ID: :user_id\nPlan: :plan\nPrice: :price/mo",
+    'admin_notif_msg_support' => "📩 New support ticket #:ticket_id\n\nFrom: :name (ID: :user_id)",
 ];

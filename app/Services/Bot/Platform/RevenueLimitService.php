@@ -745,6 +745,14 @@ final class RevenueLimitService
             $now,
         );
 
+        if ($actorId === null || $actorId === $userId) {
+            AdminNotificationSettings::notifyAdmins(AdminNotificationSettings::TYPE_SUBSCRIPTION_PURCHASE, [
+                'user_id' => (string) $userId,
+                'plan' => (string) $newPlan['name'],
+                'price' => self::formatUsdShort((int) $newPlan['monthly_price_cents']),
+            ]);
+        }
+
         return ['ok' => true, 'subscription' => $updatedSub, 'plan' => $newPlan];
     }
 

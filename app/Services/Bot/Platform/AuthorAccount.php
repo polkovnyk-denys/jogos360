@@ -91,6 +91,9 @@ trait AuthorAccount
             $this->query('INSERT OR IGNORE INTO bot_platform_authors (user_id, seen_at) VALUES (?, ?)', [$user, time()]);
             $profile = $this->query('SELECT * FROM bot_platform_authors WHERE user_id = ?', [$user])->fetch();
             WalletService::ensureWallet($user);
+            AdminNotificationSettings::notifyAdmins(AdminNotificationSettings::TYPE_NEW_USER, [
+                'user_id' => (string) $user,
+            ]);
         }
 
         return $profile ?: [

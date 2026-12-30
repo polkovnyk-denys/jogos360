@@ -248,6 +248,11 @@ trait HybridSupport
             [$user, $user, $this->supProjectFor($user), 'ai_active', $this->supLocale($user), $name, $username, $now, $now],
         );
         $id = (int) $this->database->lastInsertId();
+        AdminNotificationSettings::notifyAdmins(AdminNotificationSettings::TYPE_SUPPORT, [
+            'ticket_id' => (string) $id,
+            'user_id' => (string) $user,
+            'name' => $name !== null && $name !== '' ? $name : '—',
+        ]);
 
         return $this->supTicket($id) ?? throw new \RuntimeException('Support ticket was not created.');
     }

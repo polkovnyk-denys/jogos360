@@ -20,6 +20,7 @@ final class ProjectsManager
     use AuthorAccount;
     use HybridSupport;
     use ManagesProjects;
+    use PlatformAdminNotifications;
     use PlatformBilling;
     use PlatformPromoCodes;
     use PlatformWalletUi;
@@ -189,6 +190,9 @@ final class ProjectsManager
                 return true;
             }
             if ($callback && $this->handleAdminPromoCallback($user, $data, $callback)) {
+                return true;
+            }
+            if ($callback && $this->handleAdminNotifCallback($user, $data, $callback)) {
                 return true;
             }
             if ($callback && $this->handleAdminWalletCallback($user, $data, $callback)) {

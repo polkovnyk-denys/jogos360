@@ -1151,4 +1151,14 @@ return [
     'pp_err_expired' => "⚠️ Термін дії цього промокоду закінчився.",
     'pp_err_limit' => "⚠️ Ліміт активацій цього промокоду вичерпано.",
     'pp_err_used' => "⚠️ Ви вже використали цей промокод.",
+
+    // Admin notification settings
+    'btn_admin_notifs' => "🔔 Сповіщення",
+    'admin_notif_screen' => "🔔 Налаштування сповіщень адміністратора\n\nНатисніть на пункт, щоб увімкнути або вимкнути надсилання сповіщень:",
+    'admin_notif_type_new_user' => "Новий користувач",
+    'admin_notif_type_subscription_purchase' => "Покупка підписки",
+    'admin_notif_type_support' => "Підтримка",
+    'admin_notif_msg_new_user' => "👤 Новий користувач у боті\n\nTelegram ID: :user_id",
+    'admin_notif_msg_subscription_purchase' => "💳 Покупка / оновлення підписки\n\nКористувач: :user_id\nТариф: :plan\nЦіна: :price/міс",
+    'admin_notif_msg_support' => "📩 Нове звернення в підтримку #:ticket_id\n\nВід: :name (ID: :user_id)",
 ];

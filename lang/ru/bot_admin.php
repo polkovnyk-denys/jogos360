@@ -1160,4 +1160,14 @@ return [
     'pp_err_expired' => "⚠️ Срок действия этого промокода истёк.",
     'pp_err_limit' => "⚠️ Лимит активаций этого промокода исчерпан.",
     'pp_err_used' => "⚠️ Вы уже использовали этот промокод.",
+
+    // Admin notification settings
+    'btn_admin_notifs' => "🔔 Уведомления",
+    'admin_notif_screen' => "🔔 Настройки уведомлений администратора\n\nНажмите на пункт, чтобы включить или выключить отправку уведомлений:",
+    'admin_notif_type_new_user' => "Новый пользователь",
+    'admin_notif_type_subscription_purchase' => "Покупка подписки",
+    'admin_notif_type_support' => "Поддержка",
+    'admin_notif_msg_new_user' => "👤 Новый пользователь в боте\n\nTelegram ID: :user_id",
+    'admin_notif_msg_subscription_purchase' => "💳 Покупка / обновление подписки\n\nПользователь: :user_id\nТариф: :plan\nЦена: :price/мес",
+    'admin_notif_msg_support' => "📩 Новое обращение в поддержку #:ticket_id\n\nОт: :name (ID: :user_id)",
 ];
