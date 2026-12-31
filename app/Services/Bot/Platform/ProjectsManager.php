@@ -23,6 +23,7 @@ final class ProjectsManager
     use PlatformAdminNotifications;
     use PlatformBilling;
     use PlatformPromoCodes;
+    use PlatformTags;
     use PlatformWalletUi;
 
     public function __construct(
@@ -195,10 +196,13 @@ final class ProjectsManager
             if ($callback && $this->handleAdminNotifCallback($user, $data, $callback)) {
                 return true;
             }
+            if ($callback && $this->handleAdminTagCallback($user, $data, $callback)) {
+                return true;
+            }
             if ($callback && $this->handleAdminWalletCallback($user, $data, $callback)) {
                 return true;
             }
-            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && ($this->handleAdminBillingInput($user, (string) $previousInputState, $text) || $this->handleAdminPromoInput($user, (string) $previousInputState, $text) || $this->handleAdminWalletInput($user, (string) $previousInputState, $text))) {
+            if ($callback === null && $message && $replyAction === null && $command === '' && isset($message['text']) && ($this->handleAdminBillingInput($user, (string) $previousInputState, $text) || $this->handleAdminPromoInput($user, (string) $previousInputState, $text) || $this->handleAdminTagInput($user, (string) $previousInputState, $text) || $this->handleAdminWalletInput($user, (string) $previousInputState, $text))) {
                 return true;
             }
             if (in_array($command, ['/add_author', '/assign_author'], true)) {
@@ -216,7 +220,43 @@ final class ProjectsManager
             }
             if ($data === 'announce_a:all') {
                 $this->answer($callback);
-                $this->beginAnnouncement($user);
+                $this->beginAnnouncement($user, 'all');
+
+                return true;
+            }
+            if ($data === 'announce_a:any_sub') {
+                $this->answer($callback);
+                $this->beginAnnouncement($user, 'any_sub');
+
+                return true;
+            }
+            if ($data === 'announce_pick_plan') {
+                $this->answer($callback);
+                $this->showAnnouncementPlanPicker($user);
+
+                return true;
+            }
+            if (preg_match('/^announce_a:plan:([1-9][0-9]{0,17})$/D', $data, $planAnn)) {
+                $this->answer($callback);
+                $this->beginAnnouncement($user, 'plan:'.$planAnn[1]);
+
+                return true;
+            }
+            if ($data === 'announce_pick_tag') {
+                $this->answer($callback);
+                $this->showAnnouncementTagPicker($user);
+
+                return true;
+            }
+            if (preg_match('/^announce_a:tag_idx:([0-9]{1,5})$/D', $data, $tagAnn)) {
+                $this->answer($callback);
+                $tags = $this->platformTagsList();
+                $pickedTag = $tags[(int) $tagAnn[1]] ?? null;
+                if ($pickedTag !== null) {
+                    $this->beginAnnouncement($user, 'tag:'.$pickedTag);
+                } else {
+                    $this->announcementMenu($user);
+                }
 
                 return true;
             }

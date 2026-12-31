@@ -698,6 +698,7 @@ trait ManagesProjects
             ],
             [
                 ['text' => $this->authorUi($admin, 'btn_admin_notifs'), 'callback_data' => 'admin_notifs'],
+                ['text' => $this->authorUi($admin, 'btn_ptag_admin'), 'callback_data' => 'admin_tags'],
             ],
         ];
 

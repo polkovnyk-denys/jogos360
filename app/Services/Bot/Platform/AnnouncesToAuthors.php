@@ -18,6 +18,11 @@ trait AnnouncesToAuthors
         $this->query('DELETE FROM bot_announcement_drafts WHERE author_id = ?', [$admin]);
         $buttons = [
             [['text' => $this->authorUi($admin, 'ann_new'), 'callback_data' => 'announce_a:all']],
+            [['text' => $this->authorUi($admin, 'btn_ann_any_sub'), 'callback_data' => 'announce_a:any_sub']],
+            [
+                ['text' => $this->authorUi($admin, 'btn_ann_by_plan'), 'callback_data' => 'announce_pick_plan'],
+                ['text' => $this->authorUi($admin, 'btn_ann_by_tag'), 'callback_data' => 'announce_pick_tag'],
+            ],
         ];
         $recent = $this->query('SELECT id, body FROM bot_platform_announcements ORDER BY id DESC LIMIT 8')->fetchAll();
         foreach ($recent as $item) {
@@ -28,17 +33,96 @@ trait AnnouncesToAuthors
         $this->send($admin, $this->authorUi($admin, 'ann_intro'), $buttons);
     }
 
-    private function beginAnnouncement(int $admin): void
+    private function showAnnouncementPlanPicker(int $admin): void
+    {
+        $buttons = [];
+        foreach (RevenueLimitService::plans(false) as $plan) {
+            $buttons[] = [['text' => "📊 {$plan['name']}", 'callback_data' => "announce_a:plan:{$plan['id']}"]];
+        }
+        $buttons[] = [['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']];
+        $this->send($admin, $this->authorUi($admin, 'ann_pick_plan'), $buttons);
+    }
+
+    private function showAnnouncementTagPicker(int $admin): void
+    {
+        $tags = $this->platformTagsList();
+        if ($tags === []) {
+            $this->send($admin, $this->authorUi($admin, 'ann_no_tags'), [
+                [['text' => $this->authorUi($admin, 'btn_ptag_admin'), 'callback_data' => 'admin_tags']],
+                [['text' => $this->authorUi($admin, 'btn_back'), 'callback_data' => 'announcements']],
+            ]);
+
+            return;
+        }
+        $buttons = [];
+        foreach ($tags as $idx => $tag) {
+            $buttons[] = [['text' => "🏷 {$tag}", 'callback_data' => "announce_a:tag_idx:{$idx}"]];
+        }
+        $buttons[] = [['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']];
+        $this->send($admin, $this->authorUi($admin, 'ann_pick_tag'), $buttons);
+    }
+
+    private function beginAnnouncement(int $admin, string $audience = 'all'): void
     {
         $this->select($admin, null);
         $this->query(
-            "INSERT INTO bot_announcement_drafts (author_id, audience) VALUES (?, 'all')
-             ON CONFLICT(author_id) DO UPDATE SET audience = 'all', body = NULL, nonce = NULL, recipients = NULL",
-            [$admin],
+            'INSERT INTO bot_announcement_drafts (author_id, audience) VALUES (?, ?)
+             ON CONFLICT(author_id) DO UPDATE SET audience = excluded.audience, body = NULL, nonce = NULL, recipients = NULL',
+            [$admin, $audience],
         );
         $this->send($admin, $this->authorUi($admin, 'ann_prompt'), [
             [['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']],
         ]);
+    }
+
+    /** @return list<int> */
+    private function announcementRecipients(string $audience): array
+    {
+        if ($audience === 'any_sub') {
+            $rows = $this->query(
+                "SELECT DISTINCT a.user_id
+                 FROM bot_platform_authors a
+                 JOIN bot_platform_subscriptions s ON s.user_id = a.user_id
+                 JOIN bot_platform_plans p ON p.id = s.plan_id
+                 WHERE a.seen_at IS NOT NULL AND s.status = 'active' AND LOWER(p.slug) <> 'free'
+                 ORDER BY a.user_id",
+            )->fetchAll(PDO::FETCH_COLUMN);
+
+            return array_values(array_map('intval', $rows));
+        }
+
+        if (preg_match('/^plan:([1-9][0-9]{0,17})$/D', $audience, $m)) {
+            $rows = $this->query(
+                "SELECT DISTINCT a.user_id
+                 FROM bot_platform_authors a
+                 JOIN bot_platform_subscriptions s ON s.user_id = a.user_id
+                 WHERE a.seen_at IS NOT NULL AND s.status = 'active' AND s.plan_id = ?
+                 ORDER BY a.user_id",
+                [(int) $m[1]],
+            )->fetchAll(PDO::FETCH_COLUMN);
+
+            return array_values(array_map('intval', $rows));
+        }
+
+        if (str_starts_with($audience, 'tag:')) {
+            $tag = substr($audience, 4);
+            $rows = $this->query(
+                'SELECT DISTINCT a.user_id
+                 FROM bot_platform_authors a
+                 JOIN bot_subscriber_tags t ON t.user_id = a.user_id AND t.store_id = 0
+                 WHERE a.seen_at IS NOT NULL AND t.tag = ?
+                 ORDER BY a.user_id',
+                [$tag],
+            )->fetchAll(PDO::FETCH_COLUMN);
+
+            return array_values(array_map('intval', $rows));
+        }
+
+        $rows = $this->query(
+            'SELECT user_id FROM bot_platform_authors WHERE seen_at IS NOT NULL ORDER BY user_id',
+        )->fetchAll(PDO::FETCH_COLUMN);
+
+        return array_values(array_map('intval', $rows));
     }
 
     private function announcementText(string $body, string $locale = 'ru'): string
@@ -53,13 +137,14 @@ trait AnnouncesToAuthors
 
             return;
         }
-        $audience = $this->query('SELECT user_id FROM bot_platform_authors WHERE seen_at IS NOT NULL ORDER BY user_id')->fetchAll(PDO::FETCH_COLUMN);
+        $targetAudience = (string) ($draft['audience'] ?? 'all');
+        $audience = $this->announcementRecipients($targetAudience);
         $recipients = json_encode($audience, JSON_THROW_ON_ERROR);
-        $samePreview = $draft['audience'] === 'all' && $draft['body'] === $body && $draft['recipients'] === $recipients;
+        $samePreview = $draft['audience'] === $targetAudience && $draft['body'] === $body && $draft['recipients'] === $recipients;
         $nonce = $samePreview ? $draft['nonce'] : bin2hex(random_bytes(12));
         $count = count($audience);
-        $this->query("UPDATE bot_announcement_drafts SET audience = 'all', body = ?, nonce = ?, recipients = ? WHERE author_id = ?",
-            [$body, $nonce, $recipients, $admin]);
+        $this->query('UPDATE bot_announcement_drafts SET audience = ?, body = ?, nonce = ?, recipients = ? WHERE author_id = ?',
+            [$targetAudience, $body, $nonce, $recipients, $admin]);
         $buttons = [[['text' => $this->authorUi($admin, 'btn_cancel'), 'callback_data' => 'announcements']]];
         if ($count) {
             array_unshift($buttons, [['text' => $this->authorUi($admin, 'btn_ann_send', ['count' => $count]), 'callback_data' => "announce_send:{$nonce}"]]);
@@ -72,11 +157,6 @@ trait AnnouncesToAuthors
     {
         $draft = $this->query('SELECT * FROM bot_announcement_drafts WHERE author_id = ? AND nonce = ?', [$admin, $nonce])->fetch();
         if (! $draft) {
-            return;
-        }
-        if ($draft['audience'] !== 'all') {
-            $this->previewAnnouncement($admin, $draft, $draft['body']);
-
             return;
         }
         $audience = json_decode($draft['recipients'], true, flags: JSON_THROW_ON_ERROR);
