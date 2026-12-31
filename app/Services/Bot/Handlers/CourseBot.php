@@ -352,7 +352,7 @@ final class CourseBot
                 'cb_utm', 'cb_utm_new', 'cb_utm_target', 'cb_utm_info', 'cb_utm_del',
                 'cb_forms', 'cb_form_new', 'cb_form_info', 'cb_form_media', 'cb_form_del_media', 'cb_form_preview', 'cb_form_q_text', 'cb_form_q_choice', 'cb_form_stats', 'cb_form_export', 'cb_form_toggle', 'cb_form_del',
                 'cb_ref', 'cb_protect', 'cb_protect_toggle', 'cb_sub', 'cb_sub_toggle', 'cb_sub_add', 'cb_sub_res', 'cb_sub_pick', 'cb_sub_del',
-                'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts', 'cb_donate_cur', 'cb_donate_cur_set', 'cb_donate_ps', 'cb_donate_ps_toggle',
+                'cb_gift', 'cb_gift_toggle', 'cb_donate', 'cb_donate_toggle', 'cb_donate_amounts', 'cb_donate_cur', 'cb_donate_cur_set', 'cb_donate_ps', 'cb_donate_ps_toggle', 'cb_donate_msg', 'cb_donate_msg_text', 'cb_donate_msg_reset', 'cb_donate_msg_media', 'cb_donate_msg_del_media', 'cb_donate_msg_preview',
                 'cb_promo', 'cb_promo_new', 'cb_promo_target', 'cb_promo_tariffs', 'cb_promo_tariff_toggle', 'cb_promo_tariffs_all', 'cb_promo_info', 'cb_promo_toggle', 'cb_promo_del',
                 'cb_display', 'cb_display_set',
                 'pa', 'stats', 'stats_custom', 'stats_export',
@@ -645,7 +645,7 @@ final class CourseBot
             $content = null;
             if (($session['type'] === 'lesson' && $session['step'] === 'content')
                 || ($session['type'] === 'broadcast' && in_array($session['step'] ?? '', ['text', 'media'], true))
-                || in_array($session['type'], ['custom_msg', 'prod_media', 'prod_notify_msg', 'ps_media', 'form_media'], true)) {
+                || in_array($session['type'], ['custom_msg', 'prod_media', 'prod_notify_msg', 'ps_media', 'form_media', 'donate_msg_media'], true)) {
                 $content = $this->lessonContent($message);
                 if ($content && $content[1] !== null) {
                     if ($this->control !== null && ! $this->hasBot()) {
@@ -770,6 +770,9 @@ final class CourseBot
                 'gift_stars' => $this->buyGiftWithStars($user, $id),
                 'gift_test' => $this->buyTestGift($user, $id),
                 'donate' => $this->donateMenu($user),
+                'donate_amount' => $this->donateSelectPaymentSystem($user, $id),
+                'donate_custom' => $this->beginCustomStarsDonate($user),
+                'donate_ps_pay' => $this->donateWithPaymentSystemPair($user, $argument),
                 'donate_ps' => $this->donateWithPaymentSystem($user, $id),
                 'donate_stars' => $this->donateWithStars($user, $id),
                 'donate_stars_custom' => $this->beginCustomStarsDonate($user),
