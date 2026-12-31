@@ -51,13 +51,13 @@ final class PlanFeatures
         'api' => self::PLAN_FREE,
         'referral' => self::PLAN_FREE,
         'statistics' => self::PLAN_FREE,
+        'push_notifications' => self::PLAN_FREE,
 
         // Creator+
         'user_auth' => self::PLAN_CREATOR,
         'broadcast' => self::PLAN_CREATOR,
 
         // Scale+
-        'push_notifications' => self::PLAN_SCALE,
         'permissions' => self::PLAN_SCALE,
 
         // Unlimited only

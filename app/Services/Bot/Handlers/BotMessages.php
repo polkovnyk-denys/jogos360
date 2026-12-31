@@ -24,17 +24,6 @@ trait BotMessages
         'privacy_policy' => 'Политика конфиденциальности',
         'public_offer' => 'Публичная оферта',
         'subscription_offer' => 'Публичная оферта о подписке',
-        'notify_before_3d' => 'Напоминание за 3 дня',
-        'notify_before_1d' => 'Напоминание за 1 день',
-        'notify_on_expiry' => 'Окончание подписки',
-        'notify_recovery' => 'Возврат после окончания',
-    ];
-
-    private const PLAN_GATED_SLOTS = [
-        'notify_before_3d' => 'push_notifications',
-        'notify_before_1d' => 'push_notifications',
-        'notify_on_expiry' => 'push_notifications',
-        'notify_recovery' => 'push_notifications',
     ];
 
     private const LEGAL_SLOTS = [
@@ -97,10 +86,6 @@ trait BotMessages
                 ? BotLocale::text($locale, 'home_intro')
                 : BotLocale::text($locale, 'project_home_intro'),
             'user_agreement', 'privacy_policy', 'public_offer', 'subscription_offer' => BotLocale::text($locale, 'legal_'.$slot),
-            'notify_before_3d' => BotLocale::adminText($locale, 'notify_tpl_3d_body'),
-            'notify_before_1d' => BotLocale::adminText($locale, 'notify_tpl_1d_body'),
-            'notify_on_expiry' => BotLocale::adminText($locale, 'notify_tpl_end_body'),
-            'notify_recovery' => BotLocale::adminText($locale, 'notify_tpl_recovery_body'),
             default => BotLocale::text($locale, $slot),
         };
     }
@@ -287,11 +272,7 @@ trait BotMessages
             $customized = ($row && (($row['body'] ?? '') !== '' || ($row['media_kind'] ?? '') !== '' || ($row['url'] ?? '') !== ''))
                 || ($slot === 'tariff_plans' && $this->tariffPlansDelayMinutes() > 0);
             $prefix = ! $enabled ? '⏸ ' : ($customized ? '● ' : '');
-            $label = $prefix.$this->adminUi($user, 'slot_'.$slot);
-            if (isset(self::PLAN_GATED_SLOTS[$slot])) {
-                $label = $this->planLockedLabel($label, self::PLAN_GATED_SLOTS[$slot]);
-            }
-            $buttons[] = [$this->button($label, "cb_msg_slot:{$slot}.{$locale}")];
+            $buttons[] = [$this->button($prefix.$this->adminUi($user, 'slot_'.$slot), "cb_msg_slot:{$slot}.{$locale}")];
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_msgs_lang', ['name' => BotLocale::NAMES[$locale]]), 'cb_msgs:langs')];
         $buttons[] = [$this->button($this->adminUi($user, 'btn_msgs_welcome'), 'cb_msgs:welcome')];
@@ -307,11 +288,6 @@ trait BotMessages
     {
         [$slot, $locale] = array_pad(explode('.', $argument, 2), 2, $this->sellingLocale());
         if (! isset(self::BOT_MESSAGE_SLOTS[$slot]) || ! BotLocale::supports($locale)) {
-            $this->saveSession($user, null);
-
-            return;
-        }
-        if (isset(self::PLAN_GATED_SLOTS[$slot]) && ! $this->requirePlanFeature($user, self::PLAN_GATED_SLOTS[$slot], "cb_msgs:lang.{$locale}")) {
             $this->saveSession($user, null);
 
             return;

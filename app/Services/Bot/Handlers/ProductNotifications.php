@@ -364,32 +364,7 @@ trait ProductNotifications
             if (! $due) {
                 continue;
             }
-            $slotKey = match (true) {
-                $row['trigger_type'] === 'before_expiry' && (int) $row['offset_days'] === 3 => 'notify_before_3d',
-                $row['trigger_type'] === 'before_expiry' && (int) $row['offset_days'] === 1 => 'notify_before_1d',
-                $row['trigger_type'] === 'on_expiry' => 'notify_on_expiry',
-                $row['trigger_type'] === 'recovery' => 'notify_recovery',
-                default => null,
-            };
-            $slotOverride = null;
-            if ($slotKey !== null && $this->sellerHasFeature('push_notifications')) {
-                if (! $this->isSlotEnabled($slotKey)) {
-                    continue;
-                }
-                $buyerLocale = $this->language($user);
-                $slotOverride = $this->botMessageSlot($buyerLocale, $slotKey)
-                    ?? $this->botMessageSlot($this->sellingLocale(), $slotKey);
-            }
-            $bodyTemplate = ($slotOverride && ($slotOverride['body'] ?? '') !== '')
-                ? (string) $slotOverride['body']
-                : (string) $row['body'];
-            $sendKind = ($slotOverride && ($slotOverride['media_kind'] ?? '') !== '' && ($slotOverride['file_id'] ?? '') !== '')
-                ? (string) $slotOverride['media_kind']
-                : (string) $row['kind'];
-            $sendFileId = ($slotOverride && ($slotOverride['media_kind'] ?? '') !== '' && ($slotOverride['file_id'] ?? '') !== '')
-                ? (string) $slotOverride['file_id']
-                : (string) ($row['file_id'] ?? '');
-            $text = strtr($bodyTemplate, [
+            $text = strtr($row['body'], [
                 ':product' => $row['product_title'],
                 ':expires' => $this->date($expiresAt, $user),
             ]);
@@ -397,8 +372,8 @@ trait ProductNotifications
                 ? [[$this->button($this->ui($user, 'btn_renew_product'), "product:{$row['product_id']}")]]
                 : [];
             try {
-                if ($sendKind !== 'text' && $sendKind !== '' && $sendFileId !== '') {
-                    $this->sendMaterial($user, $sendKind, $sendFileId, $text, $buttons, $this->protectContentEnabled());
+                if ($row['kind'] !== 'text' && ($row['file_id'] ?? '') !== '') {
+                    $this->sendMaterial($user, $row['kind'], $row['file_id'], $text, $buttons, $this->protectContentEnabled());
                 } else {
                     $this->send($user, $text, $buttons, protected: $this->protectContentEnabled(), boldHeading: false);
                 }

@@ -21,13 +21,13 @@ final class PlanFeaturesTest extends TestCase
             'api' => [true, true, true, true],
             'referral' => [true, true, true, true],
             'statistics' => [true, true, true, true],
+            'push_notifications' => [true, true, true, true],
 
             // Creator+
             'user_auth' => [false, true, true, true],
             'broadcast' => [false, true, true, true],
 
             // Scale+
-            'push_notifications' => [false, false, true, true],
             'permissions' => [false, false, true, true],
 
             // Unlimited only

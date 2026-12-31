@@ -269,18 +269,20 @@ trait CourseAdministration
             $buttons[] = [$this->button($this->adminUi($user, 'btn_support_inbox'), 'support_inbox:0')];
         }
         if ($this->project !== null) {
-            $buttons[] = [
-                $this->button($this->adminUi($user, 'btn_statistics'), 'stats:month'),
-                $this->button($this->adminUi($user, 'btn_project_settings'), 'project_settings'),
-            ];
+            if (isset($this->projectMeta['manager_id'])) {
+                $buttons = [
+                    [$this->button($this->adminUi($user, 'btn_statistics'), 'stats:month')],
+                    [$this->button($this->adminUi($user, 'pa_title'), 'pa')],
+                ];
+            } else {
+                $buttons[] = [
+                    $this->button($this->adminUi($user, 'btn_statistics'), 'stats:month'),
+                    $this->button($this->adminUi($user, 'pa_title'), 'pa'),
+                ];
+                $buttons[] = [$this->button($this->adminUi($user, 'btn_project_settings'), 'project_settings')];
+            }
         } else {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_statistics'), 'stats:month')];
-        }
-        if ($this->project !== null) {
-            if (isset($this->projectMeta['manager_id'])) {
-                $buttons = [[$this->button($this->adminUi($user, 'btn_statistics'), 'stats:month')]];
-            }
-            $buttons[] = [$this->button($this->adminUi($user, 'pa_title'), 'pa')];
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_home'), 'menu')];
         $cabinet = $this->adminUi($user, 'admin_cabinet_title');
