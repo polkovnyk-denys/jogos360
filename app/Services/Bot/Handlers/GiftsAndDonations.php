@@ -88,6 +88,17 @@ trait GiftsAndDonations
         } else {
             $text .= $this->adminUi($user, 'donations_ps_none');
         }
+        $customText = $this->setting('donate_msg_text', '');
+        $mediaKind = $this->setting('donate_msg_media_kind', '');
+        $fileId = $this->setting('donate_msg_file_id', '');
+        $hasMedia = $mediaKind !== '' && $fileId !== '';
+        $textPreview = $customText !== ''
+            ? $customText
+            : $this->adminUi($user, 'donations_msg_default_note');
+        $text .= "\n\n".$this->adminUi($user, 'donations_msg_inline', [
+            'media' => $this->productMediaLabel($user, $hasMedia ? $mediaKind : null),
+            'text' => $textPreview,
+        ]);
         $toggle = $enabled ? 'off' : 'on';
         $this->send($user, $text, [
             [$this->button($this->adminUi($user, $enabled ? 'btn_disable' : 'btn_enable'), "cb_donate_toggle:{$toggle}")],
@@ -96,7 +107,15 @@ trait GiftsAndDonations
                 $this->button($this->adminUi($user, 'btn_donate_currency', ['currency' => $currency]), 'cb_donate_cur'),
             ],
             [$this->button($this->adminUi($user, 'btn_donate_ps'), 'cb_donate_ps')],
-            [$this->button($this->adminUi($user, 'btn_donate_msg'), 'cb_donate_msg')],
+            [
+                $this->button($this->adminUi($user, 'btn_donate_msg_text'), 'cb_donate_msg_text'),
+                $this->button($this->adminUi($user, 'btn_donate_msg_reset'), 'cb_donate_msg_reset'),
+            ],
+            [
+                $this->button($this->adminUi($user, 'btn_donate_msg_media'), 'cb_donate_msg_media'),
+                $this->button($this->adminUi($user, 'btn_donate_msg_del_media'), 'cb_donate_msg_del_media'),
+            ],
+            [$this->button($this->adminUi($user, 'btn_prod_preview'), 'cb_donate_msg_preview')],
             [$this->button($this->adminUi($user, 'btn_back'), 'cb_menu')],
         ]);
     }
@@ -140,43 +159,14 @@ trait GiftsAndDonations
 
     private function donateMessageMenu(int $user): void
     {
-        $this->saveSession($user, null);
-        $customText = $this->setting('donate_msg_text', '');
-        $mediaKind = $this->setting('donate_msg_media_kind', '');
-        $fileId = $this->setting('donate_msg_file_id', '');
-        $hasMedia = $mediaKind !== '' && $fileId !== '';
-
-        $textPreview = $customText !== ''
-            ? $customText
-            : $this->adminUi($user, 'donations_msg_default_note');
-
-        $body = $this->adminUi($user, 'donations_msg_card', [
-            'media' => $this->productMediaLabel($user, $hasMedia ? $mediaKind : null),
-            'text' => $textPreview,
-        ]);
-
-        $buttons = [
-            [$this->button($this->adminUi($user, 'btn_donate_msg_text'), 'cb_donate_msg_text')],
-            [
-                $hasMedia
-                    ? $this->button($this->adminUi($user, 'btn_donate_msg_del_media'), 'cb_donate_msg_del_media')
-                    : $this->button($this->adminUi($user, 'btn_donate_msg_media'), 'cb_donate_msg_media'),
-                $this->button($this->adminUi($user, 'btn_prod_preview'), 'cb_donate_msg_preview'),
-            ],
-        ];
-        if ($customText !== '') {
-            $buttons[] = [$this->button($this->adminUi($user, 'btn_donate_msg_reset'), 'cb_donate_msg_reset')];
-        }
-        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate')];
-
-        $this->send($user, $body, $buttons);
+        $this->donateSettingsMenu($user);
     }
 
     private function beginDonateMessageText(int $user): void
     {
         $this->saveSession($user, ['type' => 'donate_msg_text']);
         $this->send($user, $this->adminUi($user, 'donations_msg_text_prompt'), [
-            [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate_msg')],
+            [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate')],
         ]);
     }
 
@@ -185,27 +175,27 @@ trait GiftsAndDonations
         $trimmed = trim($text);
         if ($trimmed === '' || mb_strlen($trimmed) > 3000) {
             $this->send($user, $this->adminUi($user, 'donations_msg_text_invalid'), [
-                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate_msg')],
+                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate')],
             ]);
 
             return;
         }
         $this->setSetting('donate_msg_text', $trimmed);
         $this->saveSession($user, null);
-        $this->donateMessageMenu($user);
+        $this->donateSettingsMenu($user);
     }
 
     private function resetDonateMessageText(int $user): void
     {
         $this->setSetting('donate_msg_text', '');
-        $this->donateMessageMenu($user);
+        $this->donateSettingsMenu($user);
     }
 
     private function beginDonateMessageMedia(int $user): void
     {
         $this->saveSession($user, ['type' => 'donate_msg_media']);
         $this->send($user, $this->adminUi($user, 'donations_msg_media_prompt'), [
-            [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate_msg')],
+            [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate')],
         ]);
     }
 
@@ -214,7 +204,7 @@ trait GiftsAndDonations
         $content ??= $this->lessonContent($message);
         if ($content === null || $content[0] === 'text' || ! is_string($content[1]) || $content[1] === '') {
             $this->send($user, $this->adminUi($user, 'prod_media_invalid'), [
-                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate_msg')],
+                [$this->button($this->adminUi($user, 'btn_cancel'), 'cb_donate')],
             ]);
 
             return;
@@ -223,14 +213,14 @@ trait GiftsAndDonations
         $this->setSetting('donate_msg_media_kind', $kind);
         $this->setSetting('donate_msg_file_id', $fileId);
         $this->saveSession($user, null);
-        $this->donateMessageMenu($user);
+        $this->donateSettingsMenu($user);
     }
 
     private function deleteDonateMessageMedia(int $user): void
     {
         $this->setSetting('donate_msg_media_kind', '');
         $this->setSetting('donate_msg_file_id', '');
-        $this->donateMessageMenu($user);
+        $this->donateSettingsMenu($user);
     }
 
     private function sendDonatePrompt(int $user, array $buttons, bool $preview = false): void
@@ -255,7 +245,7 @@ trait GiftsAndDonations
     private function previewDonateMessage(int $user): void
     {
         $this->sendDonatePrompt($user, [
-            [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate_msg')],
+            [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate')],
         ], preview: true);
     }
 
