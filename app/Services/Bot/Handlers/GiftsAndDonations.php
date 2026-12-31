@@ -242,11 +242,27 @@ trait GiftsAndDonations
         $this->send($user, $text, $buttons);
     }
 
+    private function donateAmountButtons(int $user): array
+    {
+        $currency = $this->donationCurrency();
+        $buttons = [];
+        $presetButtons = array_map(
+            fn (int $amount): array => $this->button($this->formatDonationAmount($amount, $currency), "donate_amount:{$amount}"),
+            $this->donationStarPresets(),
+        );
+        foreach (array_chunk($presetButtons, 2) as $row) {
+            $buttons[] = $row;
+        }
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_donate_custom_amount'), 'donate_custom')];
+
+        return $buttons;
+    }
+
     private function previewDonateMessage(int $user): void
     {
-        $this->sendDonatePrompt($user, [
-            [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate')],
-        ], preview: true);
+        $buttons = $this->donateAmountButtons($user);
+        $buttons[] = [$this->button($this->adminUi($user, 'btn_back'), 'cb_donate')];
+        $this->sendDonatePrompt($user, $buttons, preview: true);
     }
 
     private function selectDonateCurrency(int $user, string $currency): void
@@ -624,17 +640,7 @@ trait GiftsAndDonations
 
             return;
         }
-        $currency = $this->donationCurrency();
-        $buttons = [];
-        $presetButtons = array_map(
-            fn (int $amount): array => $this->button($this->formatDonationAmount($amount, $currency), "donate_amount:{$amount}"),
-            $this->donationStarPresets(),
-        );
-        foreach (array_chunk($presetButtons, 2) as $row) {
-            $buttons[] = $row;
-        }
-        $buttons[] = [$this->button($this->adminUi($user, 'btn_donate_custom_amount'), 'donate_custom')];
-        $this->sendDonatePrompt($user, $buttons);
+        $this->sendDonatePrompt($user, $this->donateAmountButtons($user));
     }
 
     private function donateSelectPaymentSystem(int $user, int $amount): void
