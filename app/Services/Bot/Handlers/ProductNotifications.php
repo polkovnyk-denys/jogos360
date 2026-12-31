@@ -81,6 +81,8 @@ trait ProductNotifications
         }
 
         $trigger = match ($note['trigger_type']) {
+            'sub_start' => $this->adminUi($user, 'notify_trigger_sub_start'),
+            'after_start' => $this->adminUi($user, 'notify_trigger_after_start', ['days' => $note['offset_days']]),
             'before_expiry' => $this->adminUi($user, 'notify_trigger_before', ['days' => $note['offset_days']]),
             'on_expiry' => $this->adminUi($user, 'notify_trigger_on_end'),
             default => $this->adminUi($user, 'notify_trigger_recovery', ['days' => $note['offset_days']]),
@@ -104,7 +106,7 @@ trait ProductNotifications
         if ($note['file_id'] !== null && $note['file_id'] !== '') {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_prod_media_del'), "prod_notify_del_media:{$id}")];
         }
-        if ($note['trigger_type'] !== 'on_expiry') {
+        if (! in_array($note['trigger_type'], ['on_expiry', 'sub_start'], true)) {
             $buttons[] = [$this->button($this->adminUi($user, 'btn_notify_days'), "prod_notify_days:{$id}")];
         }
         $buttons[] = [
@@ -176,7 +178,7 @@ trait ProductNotifications
     private function beginNotificationDays(int $user, int $id): void
     {
         $note = $this->getProductNotification($id);
-        if (! $note || $note['trigger_type'] === 'on_expiry') {
+        if (! $note || in_array($note['trigger_type'], ['on_expiry', 'sub_start'], true)) {
             return;
         }
         $this->saveSession($user, ['type' => 'prod_notify_days', 'notification_id' => $id]);
@@ -249,13 +251,11 @@ trait ProductNotifications
         if (! $product) {
             return;
         }
-        $this->saveSession($user, ['type' => 'prod_notify_create', 'step' => 'type', 'product_id' => $productId]);
+        $this->saveSession($user, ['type' => 'prod_notify_create', 'step' => 'title', 'product_id' => $productId]);
         $text = $this->productHeader($user, $product)
             ."\n\n".$this->adminUi($user, 'notify_new_heading')
-            ."\n\n".$this->adminUi($user, 'notify_choose_trigger');
+            ."\n\n".$this->adminUi($user, 'notify_title_prompt');
         $this->send($user, $text, [
-            [$this->button($this->adminUi($user, 'btn_notify_before'), 'prod_notify_type:before_expiry')],
-            [$this->button($this->adminUi($user, 'btn_notify_after'), 'prod_notify_type:recovery')],
             [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$productId}.0")],
         ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
     }
@@ -264,19 +264,59 @@ trait ProductNotifications
     {
         $session = $this->adminSessionData($user);
         if (($session['type'] ?? '') !== 'prod_notify_create' || ($session['step'] ?? '') !== 'type'
-            || ! in_array($trigger, ['before_expiry', 'recovery'], true)) {
+            || ! in_array($trigger, ['sub_start', 'after_start', 'before_expiry', 'on_expiry', 'recovery'], true)) {
             return;
         }
+        $productId = (int) $session['product_id'];
+        $product = $this->getProduct($productId);
+        $header = $product ? $this->productHeader($user, $product)."\n\n" : '';
+        $heading = $this->adminUi($user, 'notify_new_heading').': '.($session['title'] ?? '');
+
+        if (in_array($trigger, ['sub_start', 'on_expiry'], true)) {
+            $this->saveSession($user, [...$session, 'step' => 'body', 'trigger' => $trigger, 'days' => 0]);
+            $text = $header.$heading."\n\n".$this->adminUi($user, 'notify_msg_prompt');
+            $this->send($user, $text, [
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$productId}.0")],
+            ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
+
+            return;
+        }
+
         $this->saveSession($user, [...$session, 'step' => 'days', 'trigger' => $trigger]);
-        $this->send($user, $this->adminUi($user, 'notify_days_prompt'), [
-            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$session['product_id']}.0")],
-        ]);
+        $text = $header.$heading."\n\n".$this->adminUi($user, 'notify_days_prompt');
+        $this->send($user, $text, [
+            [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$productId}.0")],
+        ], entities: $this->boldEntitiesForLines($text, ['🗂', '📚', '🆕']) ?: null);
     }
 
     private function notificationCreateInput(int $user, array $session, string $text): void
     {
         $step = $session['step'] ?? '';
         $productId = (int) ($session['product_id'] ?? 0);
+        $product = $this->getProduct($productId);
+        $header = $product ? $this->productHeader($user, $product)."\n\n" : '';
+
+        if ($step === 'title') {
+            if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
+                $this->send($user, $this->adminUi($user, 'tariff_title_invalid'));
+
+                return;
+            }
+            $this->saveSession($user, [...$session, 'step' => 'type', 'title' => $text]);
+            $msg = $header
+                .$this->adminUi($user, 'notify_new_heading').": {$text}"
+                ."\n\n".$this->adminUi($user, 'notify_choose_trigger');
+            $this->send($user, $msg, [
+                [$this->button($this->adminUi($user, 'btn_notify_sub_start'), 'prod_notify_type:sub_start')],
+                [$this->button($this->adminUi($user, 'btn_notify_after_start'), 'prod_notify_type:after_start')],
+                [$this->button($this->adminUi($user, 'btn_notify_before'), 'prod_notify_type:before_expiry')],
+                [$this->button($this->adminUi($user, 'btn_notify_on_expiry'), 'prod_notify_type:on_expiry')],
+                [$this->button($this->adminUi($user, 'btn_notify_after'), 'prod_notify_type:recovery')],
+                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$productId}.0")],
+            ], entities: $this->boldEntitiesForLines($msg, ['🗂', '📚', '🆕']) ?: null);
+
+            return;
+        }
         if ($step === 'days') {
             $days = filter_var($text, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 365]]);
             if ($days === false) {
@@ -284,23 +324,13 @@ trait ProductNotifications
 
                 return;
             }
-            $this->saveSession($user, [...$session, 'step' => 'title', 'days' => $days]);
-            $this->send($user, $this->adminUi($user, 'notify_title_prompt'), [
+            $this->saveSession($user, [...$session, 'step' => 'body', 'days' => $days]);
+            $msg = $header
+                .$this->adminUi($user, 'notify_new_heading').': '.($session['title'] ?? '')
+                ."\n\n".$this->adminUi($user, 'notify_msg_prompt');
+            $this->send($user, $msg, [
                 [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$productId}.0")],
-            ]);
-
-            return;
-        }
-        if ($step === 'title') {
-            if ($text === '' || mb_strlen($text) > 60 || str_contains($text, "\n")) {
-                $this->send($user, $this->adminUi($user, 'tariff_title_invalid'));
-
-                return;
-            }
-            $this->saveSession($user, [...$session, 'step' => 'body', 'title' => $text]);
-            $this->send($user, $this->adminUi($user, 'notify_msg_prompt'), [
-                [$this->button($this->adminUi($user, 'btn_cancel_stop'), "prod_notify:{$productId}.0")],
-            ]);
+            ], entities: $this->boldEntitiesForLines($msg, ['🗂', '📚', '🆕']) ?: null);
 
             return;
         }
@@ -314,7 +344,7 @@ trait ProductNotifications
                 $this->query(
                     "INSERT INTO bot_product_notifications (store_id, id, product_id, trigger_type, offset_days, title, kind, file_id, body, enabled, is_default)
                      VALUES ({{store}}, {{next:product_notifications}}, ?, ?, ?, ?, 'text', NULL, ?, 1, 0)",
-                    [$productId, $session['trigger'], (int) $session['days'], $session['title'], $text],
+                    [$productId, $session['trigger'], (int) ($session['days'] ?? 0), $session['title'], $text],
                 );
 
                 return (int) $this->database->lastInsertId();
@@ -332,11 +362,12 @@ trait ProductNotifications
         $now = time();
         $rows = $this->query(
             "SELECT n.id AS notification_id, n.product_id, n.trigger_type, n.offset_days, n.kind, n.file_id, n.body,
-                    s.user_id, s.expires_at, p.title AS product_title
+                    s.user_id, s.started_at, s.expires_at, p.title AS product_title
              FROM {{read:product_subscriptions:s}}
              JOIN {{read:product_notifications:n}} ON n.product_id = s.product_id AND n.enabled = 1
              JOIN {{read:products:p}} ON p.id = s.product_id
-             WHERE s.revoked = 0 AND s.expires_at IS NOT NULL
+             WHERE s.revoked = 0
+               AND (s.expires_at IS NOT NULL OR n.trigger_type IN ('sub_start', 'after_start'))
                AND NOT EXISTS (SELECT 1 FROM {{read:subscribers:b}} WHERE b.user_id = s.user_id AND b.blocked = 1)
                AND s.id = (
                    SELECT MAX(sub_latest.id) FROM {{read:product_subscriptions:sub_latest}}
@@ -347,19 +378,24 @@ trait ProductNotifications
                )
                AND NOT EXISTS (
                    SELECT 1 FROM {{read:product_notification_logs:l}}
-                   WHERE l.notification_id = n.id AND l.user_id = s.user_id AND l.target_at = s.expires_at
+                   WHERE l.notification_id = n.id AND l.user_id = s.user_id
+                     AND l.target_at = CASE WHEN n.trigger_type IN ('sub_start', 'after_start') THEN s.started_at ELSE COALESCE(s.expires_at, 0) END
                )
              LIMIT 100",
         )->fetchAll();
 
         foreach ($rows as $row) {
             $user = (int) $row['user_id'];
-            $expiresAt = (int) $row['expires_at'];
+            $startedAt = (int) $row['started_at'];
+            $expiresAt = $row['expires_at'] !== null ? (int) $row['expires_at'] : 0;
             $offset = (int) $row['offset_days'] * BotConfig::DAY;
+            $targetAt = in_array($row['trigger_type'], ['sub_start', 'after_start'], true) ? $startedAt : $expiresAt;
             $due = match ($row['trigger_type']) {
-                'before_expiry' => $offset > 0 && $now >= $expiresAt - $offset && $now < $expiresAt,
-                'on_expiry' => $now >= $expiresAt && $now <= $expiresAt + 7 * BotConfig::DAY,
-                default => $offset > 0 && $now >= $expiresAt + $offset && $now <= $expiresAt + $offset + 14 * BotConfig::DAY,
+                'sub_start' => $now >= $startedAt && $now <= $startedAt + BotConfig::DAY,
+                'after_start' => $offset > 0 && $now >= $startedAt + $offset && $now <= $startedAt + $offset + 7 * BotConfig::DAY,
+                'before_expiry' => $expiresAt > 0 && $offset > 0 && $now >= $expiresAt - $offset && $now < $expiresAt,
+                'on_expiry' => $expiresAt > 0 && $now >= $expiresAt && $now <= $expiresAt + 7 * BotConfig::DAY,
+                default => $expiresAt > 0 && $offset > 0 && $now >= $expiresAt + $offset && $now <= $expiresAt + $offset + 14 * BotConfig::DAY,
             };
             if (! $due) {
                 continue;
@@ -380,7 +416,7 @@ trait ProductNotifications
                 $this->query(
                     'INSERT OR IGNORE INTO bot_product_notification_logs (store_id, notification_id, user_id, target_at, sent_at)
                      VALUES ({{store}}, ?, ?, ?, ?)',
-                    [(int) $row['notification_id'], $user, $expiresAt, $now],
+                    [(int) $row['notification_id'], $user, $targetAt, $now],
                 );
                 QueueMonitor::record(
                     'product_notification',

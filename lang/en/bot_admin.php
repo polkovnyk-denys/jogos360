@@ -1207,4 +1207,9 @@ return [
     'ann_pick_plan' => "Choose the plan whose users will receive this announcement:",
     'ann_pick_tag' => "Choose the tag whose users will receive this announcement:",
     'ann_no_tags' => "No tags exist yet. Create one under Tags first.",
+    'btn_notify_sub_start' => "Subscription start",
+    'btn_notify_after_start' => "After subscription start",
+    'btn_notify_on_expiry' => "Subscription expired",
+    'notify_trigger_sub_start' => "Subscription start",
+    'notify_trigger_after_start' => ":days days after subscription start",
 ];
