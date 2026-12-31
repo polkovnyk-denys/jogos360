@@ -236,7 +236,7 @@ trait GiftsAndDonations
     private function sendDonatePrompt(int $user, array $buttons, bool $preview = false): void
     {
         $customText = $this->setting('donate_msg_text', '');
-        $text = $customText !== '' ? $customText : $this->ui($user, 'donate_intro');
+        $text = $customText !== '' ? $customText : $this->adminUi($user, 'donations_buyer_intro');
         $mediaKind = $this->setting('donate_msg_media_kind', '');
         $fileId = $this->setting('donate_msg_file_id', '');
         if ($mediaKind !== '' && $fileId !== '' && $this->hasBot()) {
@@ -644,10 +644,6 @@ trait GiftsAndDonations
             $buttons[] = $row;
         }
         $buttons[] = [$this->button($this->adminUi($user, 'btn_donate_custom_amount'), 'donate_custom')];
-        if ($this->isTestPaymentEnabled()) {
-            $buttons[] = [$this->button($this->ui($user, 'donate_test'), 'donate_test')];
-        }
-        $buttons[] = [$this->accountOrHomeButton($user)];
         $this->sendDonatePrompt($user, $buttons);
     }
 
